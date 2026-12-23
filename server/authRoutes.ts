@@ -106,6 +106,21 @@ function pruneExpiredSessions(map: Map<string, ServerSessionRecord>): void {
   }
 }
 
+// Bound the in-memory approval-token map (it is not lockout state, but it grows
+// per login request): drop expired entries first, then cap total size.
+const MAX_APPROVAL_TOKENS = 500;
+function pruneApprovalTokens(map: Map<string, { requestId: string; expiresAtMs: number }>): void {
+  const now = Date.now();
+  for (const [k, v] of map.entries()) {
+    if (v.expiresAtMs <= now) map.delete(k);
+  }
+  while (map.size >= MAX_APPROVAL_TOKENS) {
+    const oldest = map.keys().next().value;
+    if (!oldest) break;
+    map.delete(oldest);
+  }
+}
+
 function isRequestHttps(req: Request, isElectronRuntime: boolean): boolean {
   if (isElectronRuntime) return false;
   const appOrigin = normalizeAppOrigin(process.env.APP_URL);
@@ -116,8 +131,10 @@ function isRequestHttps(req: Request, isElectronRuntime: boolean): boolean {
 }
 
 function getClientLockoutKey(req: Request, secret: string): string {
-  const forwarded = String(req.headers["x-forwarded-for"] || "").split(",")[0]?.trim();
-  const ip = forwarded || req.ip || req.socket.remoteAddress || "unknown";
+  // trust proxy is enabled on the app; req.ip now reflects the real client
+  // behind Render's single reverse proxy (and is no longer spoofable via a
+  // raw X-Forwarded-For first hop).
+  const ip = req.ip || req.socket?.remoteAddress || "unknown";
   return `ip_${hashIdentifier(ip, secret)}`;
 }
 
@@ -154,14 +171,16 @@ export interface AuthMiddlewareBundle {
   requireFullAuth: (req: Request, res: Response, next: NextFunction) => void;
   requireAdmin: (req: Request, res: Response, next: NextFunction) => void;
   requireCsrfOrigin: (req: Request, res: Response, next: NextFunction) => void;
+  /** The backing store (single firebase-admin app + local fallback) — shared with ML routes. */
+  store: AuthAndSyncStore;
 }
 
 export function registerAuthAndSyncRoutes(
   app: Express,
-  opts: { isElectronRuntime: boolean }
+  opts: { isElectronRuntime: boolean; store?: AuthAndSyncStore }
 ): AuthMiddlewareBundle {
   const mem = getGlobalAuthMemory();
-  const store = new AuthAndSyncStore();
+  const store = opts.store ?? new AuthAndSyncStore();
 
   const resolveSession = async (req: Request): Promise<ServerSessionRecord | null> => {
     const cookies = parseCookies(req.headers.cookie);
@@ -464,8 +483,7 @@ export function registerAuthAndSyncRoutes(
       return;
     }
 
-    const forwarded = String(req.headers["x-forwarded-for"] || "").split(",")[0]?.trim();
-    const ip = forwarded || req.ip || req.socket.remoteAddress || "unknown";
+    const ip = req.ip || req.socket?.remoteAddress || "unknown";
     const userAgent = String(req.headers["user-agent"] || "unknown");
 
     const loginReq = await store.createLoginRequest({
@@ -480,6 +498,7 @@ export function registerAuthAndSyncRoutes(
     // Send email alert to Administrator
     const appOrigin = normalizeAppOrigin(process.env.APP_URL) || `${req.protocol}://${req.headers.host}`;
     const approveToken = crypto.randomBytes(24).toString("hex");
+    pruneApprovalTokens(mem.approvalTokens);
     mem.approvalTokens.set(approveToken, {
       requestId: loginReq.requestId,
       expiresAtMs: Date.now() + 30 * 60 * 1000,
@@ -651,7 +670,10 @@ export function registerAuthAndSyncRoutes(
   });
 
   // Verify Admin Second Password and dispatch OTP
-  app.post("/api/auth/approve-with-second-password", async (req: Request, res: Response) => {
+  app.post(
+    "/api/auth/approve-with-second-password",
+    requireCsrfOrigin,
+    async (req: Request, res: Response) => {
     const body = (req.body || {}) as {
       requestId?: unknown;
       token?: unknown;
@@ -1143,6 +1165,7 @@ export function registerAuthAndSyncRoutes(
     requireFullAuth,
     requireAdmin,
     requireCsrfOrigin,
+    store,
   };
 }
 

@@ -5,3 +5,6 @@ dist-server/
 .env
 .DS_Store
 *.log
+.market-radar-store.json
+release/
+build/

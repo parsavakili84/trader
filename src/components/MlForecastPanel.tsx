@@ -16,11 +16,27 @@ import {
 } from "lucide-react";
 import type { MlDirectionalForecast, RlPolicyAction } from "../quant/types";
 
+export interface MlPipelinePanelInfo {
+  status: "warmup" | "calibrated" | "degraded" | "none";
+  modelVersion: number | null;
+  sampleCount: number;
+  oosAccuracyPct: number;
+  oosBrier: number;
+  storageBackend: "firestore" | "local-fallback" | "unknown";
+  busy: boolean;
+  lastMessage: string | null;
+}
+
 interface MlForecastPanelProps {
   symbol: string;
   forecast: MlDirectionalForecast;
   lang: "en" | "fa";
   onResetRlMemory?: () => void;
+  /** Durable Firestore pipeline status + controls (server-trusted). */
+  mlPipeline?: MlPipelinePanelInfo | null;
+  onMlRetrain?: () => void;
+  onMlRollback?: () => void;
+  onMlExport?: () => void;
 }
 
 function fmtUsd(v: number): string {
@@ -33,6 +49,10 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
   forecast,
   lang,
   onResetRlMemory,
+  mlPipeline,
+  onMlRetrain,
+  onMlRollback,
+  onMlExport,
 }) => {
   const isFa = lang === "fa";
   const bear = forecast.bearishReversal;
@@ -295,6 +315,119 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
               ? `لبه آماری مرزی (دقت ${forecast.oosAccuracyPct.toFixed(1)}% / Brier ${forecast.oosBrierScore.toFixed(3)}) — مدل با وزن مشورتی نرم (${forecast.effectiveVoteWeightPct ?? 0}%) در برآیند مشارکت دارد.`
               : "دقت خارج‌نمونه مدل کمتر از آستانه آماری است — وزن جهت‌دهی AI در برآیند خنثی (۰) لحاظ می‌شود."
             : forecast.guardrailReason}
+        </div>
+      )}
+
+      {/* Durable ML pipeline status + controls (server-trusted Firestore/local state) */}
+      {(mlPipeline || onMlRetrain || onMlRollback || onMlExport) && (
+        <div
+          data-testid="ml-pipeline-card"
+          className="rounded-md border border-slate-800 bg-[#0D131D] p-3 text-xs space-y-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/70 pb-2">
+            <span className="font-semibold text-amber-300 flex items-center gap-1.5">
+              <Cpu className="h-3.5 w-3.5 text-amber-400" />
+              {isFa ? "پیش‌ساز پایدار یادگیری ماشین:" : "Durable ML Pipeline:"}
+            </span>
+            <span
+              data-testid="ml-pipeline-status"
+              className={`rounded border px-2 py-0.5 text-[10px] font-mono font-semibold ${
+                mlPipeline?.status === "calibrated"
+                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
+                  : mlPipeline?.status === "degraded"
+                    ? "border-rose-500/50 bg-rose-500/15 text-rose-300"
+                    : "border-slate-600 bg-slate-800/40 text-slate-300"
+              }`}
+            >
+              {isFa
+                ? mlPipeline?.status === "calibrated"
+                  ? "کالیبره‌شده"
+                  : mlPipeline?.status === "degraded"
+                    ? "تجزیه‌یافته"
+                    : mlPipeline?.status === "warmup"
+                      ? "دوره گرم‌شدن"
+                      : "مدل ثبت‌شده ندارد"
+                : (mlPipeline?.status ?? "none").toUpperCase()}
+            </span>
+          </div>
+
+          <div
+            dir="ltr"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums text-[11px] text-slate-300"
+          >
+            <span>
+              {isFa ? "نمونه‌ها" : "Samples"}{" "}
+              {(mlPipeline?.sampleCount ?? 0).toLocaleString("en-US")}
+            </span>
+            <span aria-hidden="true" className="text-slate-600">·</span>
+            <span>
+              OOS {Number(mlPipeline?.oosAccuracyPct ?? 0).toFixed(1)}% / Brier{" "}
+              {Number(mlPipeline?.oosBrier ?? 0.25).toFixed(3)}
+            </span>
+            <span aria-hidden="true" className="text-slate-600">·</span>
+            <span
+              data-testid="ml-pipeline-storage"
+              className={
+                mlPipeline?.storageBackend === "firestore"
+                  ? "text-emerald-300"
+                  : "text-amber-300"
+              }
+            >
+              {mlPipeline?.storageBackend === "firestore"
+                ? "Firestore"
+                : isFa
+                  ? "پشتیبان محلی"
+                  : "Local fallback"}
+            </span>
+            {(mlPipeline?.modelVersion ?? 0) > 0 && (
+              <>
+                <span aria-hidden="true" className="text-slate-600">·</span>
+                <span>v{mlPipeline?.modelVersion}</span>
+              </>
+            )}
+          </div>
+
+          {mlPipeline?.lastMessage && (
+            <div className="rounded bg-slate-900/60 px-2 py-1 text-[10.5px] text-slate-400" dir="auto">
+              {mlPipeline.lastMessage}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            {onMlRetrain && (
+              <button
+                type="button"
+                data-testid="ml-retrain-btn"
+                disabled={mlPipeline?.busy}
+                onClick={onMlRetrain}
+                className="rounded border border-sky-600/60 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/25 disabled:opacity-40 transition-colors"
+              >
+                {isFa ? "بازآموزی مدل" : "Retrain"}
+              </button>
+            )}
+            {onMlRollback && (
+              <button
+                type="button"
+                data-testid="ml-rollback-btn"
+                disabled={mlPipeline?.busy}
+                onClick={onMlRollback}
+                className="rounded border border-amber-600/60 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300 hover:bg-amber-500/25 disabled:opacity-40 transition-colors flex items-center gap-1"
+              >
+                <RotateCcw className="h-3 w-3" />
+                {isFa ? "بازگشت نسخه" : "Rollback"}
+              </button>
+            )}
+            {onMlExport && (
+              <button
+                type="button"
+                data-testid="ml-export-btn"
+                onClick={onMlExport}
+                className="rounded border border-slate-700 bg-slate-800/60 px-2 py-0.5 text-[10px] font-semibold text-slate-300 hover:bg-slate-800 transition-colors"
+              >
+                {isFa ? "خروجی نسخه" : "Export"}
+              </button>
+            )}
+          </div>
         </div>
       )}
 

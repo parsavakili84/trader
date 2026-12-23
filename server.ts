@@ -14,6 +14,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { GoogleGenAI } from "@google/genai";
 import type { OhlcBar, Timeframe, Venue } from "./src/quant/types";
 import { registerAuthAndSyncRoutes } from "./server/authRoutes";
+import { registerMlRoutes } from "./server/ml/mlRoutes";
 import { isAllowedRequestOrigin } from "./server/authSecurity";
 
 declare const __dirname: string | undefined;
@@ -41,6 +42,8 @@ const rawPort = process.env.PORT;
 const parsedPort = rawPort !== undefined && rawPort !== "" ? Number(rawPort) : 3000;
 const PORT = Number.isFinite(parsedPort) && parsedPort >= 0 ? parsedPort : 3000;
 const HOST = process.env.HOST?.trim() || "0.0.0.0";
+
+const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-helium";
 
 const ALLOWED_VENUES = new Set<Venue>(["binance", "bybit"]);
 const ALLOWED_INTERVALS = new Set<Timeframe>(["5m", "15m", "1h", "4h", "1d"]);
@@ -519,6 +522,24 @@ async function createServer() {
   const isElectronRuntime = process.env.MARKET_RADAR_ELECTRON === "1";
   const app = express();
   app.disable("x-powered-by");
+  // Render fronts the app with a single reverse proxy; trust exactly one hop so
+  // req.ip / req.ips reflect the real client behind X-Forwarded-For and the
+  // brute-force lockout key is not spoofable.
+  app.set("trust proxy", 1);
+  // Lightweight security headers. HSTS only when actually serving over HTTPS in prod.
+  const isProdHeader = process.env.NODE_ENV === "production" || isElectronRuntime;
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    if (isProdHeader && req.secure) {
+      res.setHeader(
+        "Strict-Transport-Security",
+        "max-age=63072000; includeSubDomains; preload"
+      );
+    }
+    next();
+  });
   app.use(express.json({ limit: "128kb" }));
   app.use(express.urlencoded({ extended: false, limit: "128kb" }));
 
@@ -550,6 +571,9 @@ async function createServer() {
   });
 
   const authGate = registerAuthAndSyncRoutes(app, { isElectronRuntime });
+  // Durable ML/NN persistence (Firestore + local fallback), sharing the SAME
+  // store (single firebase-admin app) as the auth/sync routes.
+  registerMlRoutes(app, authGate, authGate.store);
 
   const handleHealthCheck = (_req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate, max-age=0");
@@ -1307,7 +1331,7 @@ async function createServer() {
     try {
       const safeJson = JSON.stringify(body.snapshotSummary).slice(0, 12000);
       const interaction = await ai.interactions.create({
-        model: "gemini-helium",
+        model: GEMINI_MODEL,
         store: false,
         system_instruction:
           "You are a calm, strictly read-only quantitative market research reviewer. " +
@@ -1358,7 +1382,7 @@ async function createServer() {
         ok: true,
         briefing: {
           source: "gemini",
-          model: "gemini-helium",
+          model: GEMINI_MODEL,
           generatedAtUtc: new Date().toISOString(),
           summary: String(parsed.summary || ""),
           contradictions: Array.isArray(parsed.contradictions) ? parsed.contradictions.map(String) : [],
@@ -1443,7 +1467,16 @@ export class ErrorOverlay {}
     app.use(vite.middlewares);
   } else if (fs.existsSync(distDir)) {
     app.use(express.static(distDir));
-    app.get("*", (_req: Request, res: Response) => {
+    app.get("*", (req: Request, res: Response) => {
+      const p = req.path;
+      if (p.startsWith("/api/")) {
+        res.status(404).json({ error: "Not found" });
+        return;
+      }
+      if (p.startsWith("/auth/")) {
+        res.status(404).end();
+        return;
+      }
       res.sendFile(path.join(distDir, "index.html"));
     });
   }

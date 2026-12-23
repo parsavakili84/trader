@@ -83,6 +83,15 @@ import {
   type AuthSessionState,
   type SessionUser,
 } from "./lib/authApi";
+import {
+  fetchMlStatus,
+  pushMlSamples,
+  rollbackMl,
+  triggerMlTrain,
+  exportMlCheckpoint,
+} from "./lib/mlApi";
+import type { MlPipelinePanelInfo } from "./components/MlForecastPanel";
+import { collectMlTrainingSamples } from "./quant/mlPipeline";
 import { AuthGate } from "./components/AuthGate";
 import {
   buildWatchlistRowFromSnapshot,
@@ -339,6 +348,158 @@ export const App: React.FC = () => {
   const [trainingRuns, setTrainingRuns] = useState<HistoricalTrainingRunRecord[]>(() =>
     loadLocalTrainingRuns(selectedSymbol)
   );
+
+  // Durable ML/NN pipeline status & actions (authenticated server-backed Firestore/local store)
+  const [mlPipeline, setMlPipeline] = useState<MlPipelinePanelInfo | null>(null);
+  const mlLastPushedRef = useRef<string>("");
+
+  const refreshMlPipelineStatus = async (
+    sym: string,
+    tf: string,
+    messageOverride?: string | null
+  ) => {
+    const res = await fetchMlStatus(sym, tf);
+    if (!res) {
+      setMlPipeline((prev) =>
+        prev
+          ? { ...prev, busy: false, lastMessage: messageOverride ?? prev.lastMessage }
+          : null
+      );
+      return;
+    }
+    setMlPipeline({
+      status: res.model?.status ?? "none",
+      modelVersion: res.model?.modelVersion ?? null,
+      sampleCount: res.sampleCount ?? res.model?.sampleCount ?? 0,
+      oosAccuracyPct: res.model?.oosAccuracyPct ?? 0,
+      oosBrier: res.model?.oosBrier ?? 0.25,
+      storageBackend: res.storageBackend ?? "unknown",
+      busy: false,
+      lastMessage: messageOverride ?? res.storageNotice ?? null,
+    });
+  };
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setMlPipeline(null);
+      return;
+    }
+    let cancelled = false;
+    void fetchMlStatus(selectedSymbol, selectedTimeframe).then((res) => {
+      if (cancelled || !res) return;
+      setMlPipeline({
+        status: res.model?.status ?? "none",
+        modelVersion: res.model?.modelVersion ?? null,
+        sampleCount: res.sampleCount ?? res.model?.sampleCount ?? 0,
+        oosAccuracyPct: res.model?.oosAccuracyPct ?? 0,
+        oosBrier: res.model?.oosBrier ?? 0.25,
+        storageBackend: res.storageBackend ?? "unknown",
+        busy: false,
+        lastMessage: res.storageNotice ?? null,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, selectedSymbol, selectedTimeframe]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !snapshot || snapshot.bars.length < 80) return;
+    const lastBarTs = snapshot.bars[snapshot.bars.length - 1]?.closeTime ?? 0;
+    const pushKey = `${snapshot.symbol}_${snapshot.timeframe}_${lastBarTs}`;
+    if (mlLastPushedRef.current === pushKey) return;
+    mlLastPushedRef.current = pushKey;
+
+    const collected = collectMlTrainingSamples({
+      bars: snapshot.bars,
+      indicators: snapshot.indicators,
+      structureEvents: snapshot.structureEvents,
+      zones: snapshot.zones,
+      symbol: snapshot.symbol,
+      timeframe: snapshot.timeframe,
+      horizonBars: 8,
+      nowMs: Date.now(),
+      maxRows: 200,
+    });
+    if (!collected.samples.length) return;
+    void pushMlSamples(snapshot.symbol, snapshot.timeframe, 8, collected.samples).then((res) => {
+      if (res?.ok && res.inserted > 0) {
+        void refreshMlPipelineStatus(snapshot.symbol, snapshot.timeframe);
+      }
+    });
+  }, [isAuthenticated, snapshot]);
+
+  const handleMlRetrain = async () => {
+    if (!isAuthenticated) return;
+    setMlPipeline((prev) => ({
+      status: prev?.status ?? "none",
+      modelVersion: prev?.modelVersion ?? null,
+      sampleCount: prev?.sampleCount ?? 0,
+      oosAccuracyPct: prev?.oosAccuracyPct ?? 0,
+      oosBrier: prev?.oosBrier ?? 0.25,
+      storageBackend: prev?.storageBackend ?? "unknown",
+      busy: true,
+      lastMessage: lang === "fa" ? "در حال بازآموزی مدل..." : "Retraining ML model...",
+    }));
+    try {
+      if (snapshot && snapshot.bars.length >= 80) {
+        const collected = collectMlTrainingSamples({
+          bars: snapshot.bars,
+          indicators: snapshot.indicators,
+          structureEvents: snapshot.structureEvents,
+          zones: snapshot.zones,
+          symbol: snapshot.symbol,
+          timeframe: snapshot.timeframe,
+          horizonBars: 8,
+          nowMs: Date.now(),
+          maxRows: 250,
+        });
+        if (collected.samples.length) {
+          await pushMlSamples(snapshot.symbol, snapshot.timeframe, 8, collected.samples);
+        }
+      }
+      const res = await triggerMlTrain(selectedSymbol, selectedTimeframe, { horizonBars: 8 });
+      const msg = res.ok
+        ? res.promoted
+          ? `v${res.modelVersion ?? "?"} promoted (${res.oosAccuracyPct.toFixed(1)}% OOS)`
+          : res.reason
+        : res.error || "Retrain rejected.";
+      await refreshMlPipelineStatus(selectedSymbol, selectedTimeframe, msg);
+    } catch {
+      await refreshMlPipelineStatus(selectedSymbol, selectedTimeframe, "Retrain request failed.");
+    }
+  };
+
+  const handleMlRollback = async () => {
+    if (!isAuthenticated) return;
+    setMlPipeline((prev) => (prev ? { ...prev, busy: true } : prev));
+    const res = await rollbackMl(selectedSymbol, selectedTimeframe, "newest");
+    const msg = res.ok
+      ? `Rolled back to v${res.modelVersion ?? "?"}`
+      : res.error || "Rollback failed.";
+    await refreshMlPipelineStatus(selectedSymbol, selectedTimeframe, msg);
+  };
+
+  const handleMlExport = async () => {
+    if (!isAuthenticated) return;
+    const cp = await exportMlCheckpoint(selectedSymbol, selectedTimeframe);
+    if (!cp) {
+      setMlPipeline((prev) =>
+        prev ? { ...prev, lastMessage: "No persisted checkpoint to export." } : prev
+      );
+      return;
+    }
+    const blob = new Blob([JSON.stringify(cp, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `ml-checkpoint-${selectedSymbol}-${selectedTimeframe}-v${cp.modelVersion}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setMlPipeline((prev) =>
+      prev ? { ...prev, lastMessage: `Exported v${cp.modelVersion} JSON.` } : prev
+    );
+  };
   const [trainingProgress, setTrainingProgress] = useState<HistoricalTrainingProgress>(() =>
     createIdleTrainingProgress()
   );
@@ -2034,6 +2195,28 @@ export const App: React.FC = () => {
                 onResetRlMemory={() => {
                   void handleResetSavedMemory();
                 }}
+                mlPipeline={isAuthenticated ? mlPipeline : null}
+                onMlRetrain={
+                  isAuthenticated
+                    ? () => {
+                        void handleMlRetrain();
+                      }
+                    : undefined
+                }
+                onMlRollback={
+                  isAuthenticated
+                    ? () => {
+                        void handleMlRollback();
+                      }
+                    : undefined
+                }
+                onMlExport={
+                  isAuthenticated
+                    ? () => {
+                        void handleMlExport();
+                      }
+                    : undefined
+                }
               />
             </div>
           </div>

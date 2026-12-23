@@ -90,6 +90,12 @@ interface LocalStoreSchema {
   loginRequests: Record<string, StoredLoginRequest>;
   lockouts: Record<string, LockoutRecord>;
   userSyncData: Record<string, Record<string, unknown>>;
+  /** ML model checkpoints: `${owner}__${SYM__tf}` → sanitized checkpoint doc. */
+  mlModels: Record<string, Record<string, unknown>>;
+  /** Daily sample batches: `${owner}__${SYM__tf}__YYYY-MM-DD` → { day, rows, count }. */
+  mlSampleBatches: Record<string, Record<string, unknown>>;
+  /** Training runs: `${owner}__${SYM__tf}__${ts}` → run doc. */
+  mlRuns: Record<string, Record<string, unknown>>;
 }
 
 interface FirestoreLike {
@@ -172,6 +178,9 @@ export class AuthAndSyncStore {
           loginRequests: parsed.loginRequests && typeof parsed.loginRequests === "object" ? parsed.loginRequests : {},
           lockouts: parsed.lockouts && typeof parsed.lockouts === "object" ? parsed.lockouts : {},
           userSyncData: parsed.userSyncData && typeof parsed.userSyncData === "object" ? parsed.userSyncData : {},
+          mlModels: parsed.mlModels && typeof parsed.mlModels === "object" ? parsed.mlModels : {},
+          mlSampleBatches: parsed.mlSampleBatches && typeof parsed.mlSampleBatches === "object" ? parsed.mlSampleBatches : {},
+          mlRuns: parsed.mlRuns && typeof parsed.mlRuns === "object" ? parsed.mlRuns : {},
         };
       }
     } catch {
@@ -183,6 +192,9 @@ export class AuthAndSyncStore {
       loginRequests: {},
       lockouts: {},
       userSyncData: {},
+      mlModels: {},
+      mlSampleBatches: {},
+      mlRuns: {},
     };
   }
 
@@ -210,6 +222,31 @@ export class AuthAndSyncStore {
     this.storageNotice = isPerm
       ? "Firestore Admin SDK access is awaiting IAM role (roles/datastore.user) or project upgrade; using hashed server-side fallback store until granted."
       : "Firestore Admin SDK unavailable; using hashed server-side fallback store.";
+    // The local file lives on ephemeral disk (e.g. Render); surface it in prod.
+    if (
+      process.env.NODE_ENV === "production" &&
+      process.env.MARKET_RADAR_ELECTRON !== "1"
+    ) {
+      console.warn(
+        `[authStore] falling back to local file store at ${this.localFilePath} — data is NOT durable across deploys/restarts; configure GOOGLE_APPLICATION_CREDENTIALS for Firestore.`
+      );
+    }
+  }
+
+  private resolveProjectConfig(): { projectId: string; databaseId?: string } {
+    // Prefer explicit env so Render can point at its own project/DB without
+    // baking credentials into the tracked firebase-applet-config.json.
+    const envProject =
+      process.env.FIREBASE_PROJECT_ID?.trim() ||
+      process.env.GOOGLE_CLOUD_PROJECT?.trim();
+    const envDb = process.env.FIRESTORE_DATABASE_ID?.trim();
+    if (envProject) {
+      return { projectId: envProject, databaseId: envDb || undefined };
+    }
+    return {
+      projectId: firebaseConfig?.projectId ?? "",
+      databaseId: firebaseConfig?.firestoreDatabaseId,
+    };
   }
 
   async ensureInitialized(): Promise<void> {
@@ -217,8 +254,7 @@ export class AuthAndSyncStore {
     if (this.initPromise) return this.initPromise;
 
     this.initPromise = (async () => {
-      const projectId = firebaseConfig?.projectId;
-      const databaseId = firebaseConfig?.firestoreDatabaseId;
+      const { projectId, databaseId } = this.resolveProjectConfig();
       if (!projectId || projectId === "remixed-project-id") {
         this.markFallback("Firebase projectId not configured");
         return;
@@ -227,9 +263,26 @@ export class AuthAndSyncStore {
       try {
         const appMod = await import("firebase-admin/app");
         const fsMod = await import("firebase-admin/firestore");
+        const gacJson = process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON?.trim();
+        const gacPath = process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim();
+        let cred: import("firebase-admin/app").Credential | undefined;
+        if (gacJson) {
+          // Inline service-account JSON secret: parse first, then restore an
+          // escaped private key (stored as literal "\n") to real newlines.
+          const parsed = JSON.parse(gacJson) as { private_key?: unknown };
+          if (typeof parsed.private_key === "string") {
+            parsed.private_key = parsed.private_key.replace(/\\n/g, "\n");
+          }
+          cred = appMod.cert(parsed as import("firebase-admin/app").ServiceAccount);
+        } else if (gacPath) {
+          // Standard ADC service-account file path (e.g. mounted secret on Render).
+          cred = appMod.cert(gacPath);
+        }
         const app = appMod.getApps().length
           ? appMod.getApp()
-          : appMod.initializeApp({ projectId });
+          : cred
+            ? appMod.initializeApp({ projectId, credential: cred })
+            : appMod.initializeApp({ projectId });
         const dbInstance =
           databaseId && databaseId !== "(default)"
             ? fsMod.getFirestore(app, databaseId)
