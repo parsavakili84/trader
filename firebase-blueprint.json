@@ -1,0 +1,595 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user root document anchoring private ML/RL model memory, training runs, preferences, chart drawings, and alert journal.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document path variable."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional display label for the signed-in researcher."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "RlModelMemory": {
+      "title": "RlModelMemory",
+      "description": "Persistent Deep ML meta-ensemble, multi-year pooled logistic prior weights, and Loss-Averse Q-Learning RL policy memory per symbol.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Normalized market symbol (e.g., XAUUSD, PAXGUSDT)."
+        },
+        "version": {
+          "type": "number",
+          "description": "Schema version of persisted model memory (2)."
+        },
+        "episodesLearned": {
+          "type": "number",
+          "description": "Cumulative causal RL episodes trained across historical and live scans."
+        },
+        "scansCount": {
+          "type": "number",
+          "description": "Total live and historical scan passes applied to this memory."
+        },
+        "logBrierEma": {
+          "type": "number",
+          "description": "Exponential moving average OOS Brier score for calibrated Logistic model."
+        },
+        "dlBrierEma": {
+          "type": "number",
+          "description": "Exponential moving average OOS Brier score for Deep Residual MLP."
+        },
+        "totalBarsTrained": {
+          "type": "number",
+          "description": "Total historical OHLCV bars trained chronologically."
+        },
+        "deepTrainingCompleted": {
+          "type": "boolean",
+          "description": "Whether at least one multi-year historical backfill training run completed."
+        },
+        "earliestBarUtc": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO-8601 UTC timestamp of the oldest historical candle learned."
+        },
+        "latestBarUtc": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO-8601 UTC timestamp of the newest candle learned."
+        },
+        "trainedTimeframes": {
+          "type": "array",
+          "description": "Bounded list (max 5) of timeframes included in multi-year historical training."
+        },
+        "qTable": {
+          "type": "object",
+          "description": "Native nested map of discrete market regime states to action Q-values."
+        },
+        "visits": {
+          "type": "object",
+          "description": "Native nested map of state-action visit counts for UCB exploration."
+        },
+        "summaryMetrics": {
+          "type": "object",
+          "description": "Latest aggregate walk-forward performance metrics map."
+        },
+        "multiYearMl": {
+          "type": ["object", "null"],
+          "description": "Optional persisted multi-year pooled logistic prior weights (12-dim weights, bias, means, stds, and OOS calibration metrics)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of initial model memory creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest learned update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "symbol",
+        "version",
+        "episodesLearned",
+        "scansCount",
+        "logBrierEma",
+        "dlBrierEma",
+        "totalBarsTrained",
+        "deepTrainingCompleted",
+        "earliestBarUtc",
+        "latestBarUtc",
+        "trainedTimeframes",
+        "qTable",
+        "visits",
+        "summaryMetrics",
+        "multiYearMl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HistoricalTrainingRun": {
+      "title": "HistoricalTrainingRun",
+      "description": "Immutable record of a completed multi-year chronological walk-forward training session.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Market symbol trained."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["COMPLETED"],
+          "maxLength": 16,
+          "description": "Terminal run status."
+        },
+        "timeframes": {
+          "type": "array",
+          "description": "Bounded list (1-5) of timeframes covered in this run."
+        },
+        "earliestBarUtc": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Oldest candle timestamp processed."
+        },
+        "latestBarUtc": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Most recent candle timestamp processed."
+        },
+        "totalBarsTrained": {
+          "type": "number",
+          "description": "Total historical candles processed across timeframes."
+        },
+        "episodesAdded": {
+          "type": "number",
+          "description": "New causal RL episodes learned during this run."
+        },
+        "totalEpisodes": {
+          "type": "number",
+          "description": "Cumulative learned episodes after this run."
+        },
+        "rlCumulativeNetR": {
+          "type": "number",
+          "description": "Walk-forward RL cumulative net return in R-multiples."
+        },
+        "baselineCumulativeNetR": {
+          "type": "number",
+          "description": "Naive baseline cumulative net return in R-multiples."
+        },
+        "rlMaxDrawdownR": {
+          "type": "number",
+          "description": "Walk-forward RL maximum drawdown in R-multiples."
+        },
+        "oosAccuracyPct": {
+          "type": "number",
+          "description": "Purged out-of-sample directional accuracy percentage."
+        },
+        "oosBrierScore": {
+          "type": "number",
+          "description": "Purged out-of-sample Brier score."
+        },
+        "avgMaeR": {
+          "type": "number",
+          "description": "Average Max Adverse Excursion in R-multiples."
+        },
+        "dataSource": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Human-readable historical feed source summary."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the run completed."
+        }
+      },
+      "required": [
+        "ownerId",
+        "symbol",
+        "status",
+        "timeframes",
+        "earliestBarUtc",
+        "latestBarUtc",
+        "totalBarsTrained",
+        "episodesAdded",
+        "totalEpisodes",
+        "rlCumulativeNetR",
+        "baselineCumulativeNetR",
+        "rlMaxDrawdownR",
+        "oosAccuracyPct",
+        "oosBrierScore",
+        "avgMaeR",
+        "dataSource",
+        "createdAt"
+      ]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Cross-device synced user settings including language, watchlist, workspace tab, spread, blackout window, and alert filters.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lang": {
+          "type": "string",
+          "enum": ["en", "fa"]
+        },
+        "watchlistPreset": {
+          "type": "string",
+          "enum": ["gold_focus", "crypto_majors", "custom"]
+        },
+        "symbols": {
+          "type": "array",
+          "description": "Bounded list (1-12) of tracked symbols."
+        },
+        "primaryVenue": {
+          "type": "string",
+          "enum": ["binance", "bybit"]
+        },
+        "timeframeProfile": {
+          "type": "string",
+          "enum": ["swing", "intraday", "position"]
+        },
+        "scanIntervalSec": {
+          "type": "number"
+        },
+        "preferredMode": {
+          "type": "string",
+          "enum": ["live", "demo"]
+        },
+        "wizardCompleted": {
+          "type": "boolean"
+        },
+        "auditorSpreadUsd": {
+          "type": "number"
+        },
+        "blackoutWindowMin": {
+          "type": "number"
+        },
+        "activeWorkspaceTab": {
+          "type": "string",
+          "enum": ["overview", "ai_history", "smc_macro", "research"]
+        },
+        "notifSettings": {
+          "type": "object",
+          "description": "Alert notification filter configuration."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "lang",
+        "watchlistPreset",
+        "symbols",
+        "primaryVenue",
+        "timeframeProfile",
+        "scanIntervalSec",
+        "preferredMode",
+        "wizardCompleted",
+        "auditorSpreadUsd",
+        "blackoutWindowMin",
+        "activeWorkspaceTab",
+        "notifSettings",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChartDrawingSet": {
+      "title": "ChartDrawingSet",
+      "description": "Per-symbol and timeframe manual chart annotations (trendlines, horizontal levels, zones, rulers).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "scopeKey": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9]{3,16}__[a-z0-9]{2,8}$"
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "timeframe": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 8,
+          "pattern": "^[a-z0-9]+$"
+        },
+        "drawings": {
+          "type": "array",
+          "description": "Bounded list (max 60) of native chart drawing objects."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "scopeKey",
+        "symbol",
+        "timeframe",
+        "drawings",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AlertJournalEntry": {
+      "title": "AlertJournalEntry",
+      "description": "Audited causal alert journal entry tracking signal levels and realized R outcomes.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "entryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "timeframe": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 8,
+          "pattern": "^[a-z0-9]+$"
+        },
+        "signalTimeSec": { "type": "number" },
+        "sourceEngine": { "type": "string", "maxLength": 32 },
+        "tier": { "type": "string", "maxLength": 24 },
+        "direction": { "type": "string", "enum": ["BULLISH", "BEARISH"] },
+        "score": { "type": "number" },
+        "regime": { "type": "string", "maxLength": 32 },
+        "entryPrice": { "type": "number" },
+        "invalidationLevel": { "type": "number" },
+        "target1_5R": { "type": "number" },
+        "target2R": { "type": "number" },
+        "supportingSummary": { "type": "string", "maxLength": 240 },
+        "conflictSummary": { "type": "string", "maxLength": 240 },
+        "outcomeStatus": {
+          "type": "string",
+          "enum": ["PENDING", "WIN_2R", "WIN_1R", "LOSS_INVALIDATED", "EXPIRED_FLAT", "INCOMPLETE_GAP"]
+        },
+        "netR": { "type": ["number", "null"] },
+        "mfeR": { "type": ["number", "null"] },
+        "maeR": { "type": ["number", "null"] },
+        "recordedAtUtc": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "entryId",
+        "symbol",
+        "timeframe",
+        "signalTimeSec",
+        "sourceEngine",
+        "tier",
+        "direction",
+        "score",
+        "regime",
+        "entryPrice",
+        "invalidationLevel",
+        "target1_5R",
+        "target2R",
+        "supportingSummary",
+        "conflictSummary",
+        "outcomeStatus",
+        "netR",
+        "mfeR",
+        "maeR",
+        "recordedAtUtc",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AudioPreferences": {
+      "title": "AudioPreferences",
+      "description": "Cross-device synced custom Web Audio alert chime tones, waveforms, frequencies, volume, and duration.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "volumePct": { "type": "number" },
+        "durationMs": { "type": "number" },
+        "profiles": {
+          "type": "object",
+          "description": "Tone profiles map keyed by BULLISH_WATCH, BEARISH_WARNING, and MACRO_ALERT."
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "volumePct", "durationMs", "profiles", "createdAt", "updatedAt"]
+    },
+    "PaperTradeRecord": {
+      "title": "PaperTradeRecord",
+      "description": "Auto-tracked read-only paper trade synced across devices with immutable entry levels and mutable outcome status.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tradeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dedupKey": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "symbol": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "timeframe": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 8,
+          "pattern": "^[a-z0-9]+$"
+        },
+        "direction": { "type": "string", "enum": ["BUY", "SELL"] },
+        "strength": { "type": "string", "maxLength": 32 },
+        "openedAtUtc": { "type": "string", "maxLength": 40 },
+        "openedBarTime": { "type": "number" },
+        "entryPrice": { "type": "number" },
+        "stopLossPrice": { "type": "number" },
+        "target1_5R": { "type": "number" },
+        "target2R": { "type": "number" },
+        "riskUsd": { "type": "number" },
+        "lotSize": { "type": "number" },
+        "units": { "type": "number" },
+        "unitLabel": { "type": "string", "maxLength": 16 },
+        "currentPrice": { "type": "number" },
+        "unrealizedR": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["OPEN", "HIT_2R", "HIT_1_5R", "HIT_SL", "CLOSED_MANUAL"]
+        },
+        "closedAtUtc": { "type": ["string", "null"], "maxLength": 40 },
+        "realizedR": { "type": ["number", "null"] },
+        "realizedUsd": { "type": ["number", "null"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "tradeId",
+        "dedupKey",
+        "symbol",
+        "timeframe",
+        "direction",
+        "strength",
+        "openedAtUtc",
+        "openedBarTime",
+        "entryPrice",
+        "stopLossPrice",
+        "target1_5R",
+        "target2R",
+        "riskUsd",
+        "lotSize",
+        "units",
+        "unitLabel",
+        "currentPrice",
+        "unrealizedR",
+        "status",
+        "closedAtUtc",
+        "realizedR",
+        "realizedUsd",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-isolated root user profile document."
+    },
+    "/users/{userId}/modelMemories/{symbolId}": {
+      "schema": { "$ref": "#/entities/RlModelMemory" },
+      "description": "Per-symbol learned RL policy Q-table, visits, multi-year ML prior weights, and meta-ensemble metrics."
+    },
+    "/users/{userId}/trainingRuns/{runId}": {
+      "schema": { "$ref": "#/entities/HistoricalTrainingRun" },
+      "description": "Immutable chronological log of multi-year historical training runs."
+    },
+    "/users/{userId}/settings/{prefId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "User settings documents: 'preferences' (UserPreferences) and 'audioPreferences' (AudioPreferences)."
+    },
+    "/users/{userId}/chartDrawings/{scopeId}": {
+      "schema": { "$ref": "#/entities/ChartDrawingSet" },
+      "description": "Manual chart annotations synced per symbol and timeframe."
+    },
+    "/users/{userId}/journalEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/AlertJournalEntry" },
+      "description": "Audited causal alert journal entries with mutable outcome resolution."
+    },
+    "/users/{userId}/paperTrades/{tradeId}": {
+      "schema": { "$ref": "#/entities/PaperTradeRecord" },
+      "description": "Auto-tracked read-only paper trade positions synced across devices."
+    }
+  }
+}

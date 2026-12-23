@@ -1,0 +1,2119 @@
+import React, { useEffect, useRef, useState, useMemo, useCallback } from "react";
+import {
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  Pencil,
+  Undo2,
+  Trash2,
+  TrendingUp as TrendIcon,
+  Minus,
+  Square,
+  Ruler,
+  MousePointer2,
+  X,
+} from "lucide-react";
+import { selectMajorSwingCallouts } from "../quant/structure";
+import {
+  type ChartDrawing,
+  type ChartDrawingPoint,
+  type DrawingTool,
+  distToSegmentPx,
+  loadDrawingsForScope,
+  saveDrawingsForScope,
+} from "../quant/chartDrawings";
+import { classifyAssetClass } from "../quant/multiAssetQuant";
+import type {
+  AlertCard,
+  AnalysisSnapshot,
+  AuditedSignalRow,
+  ConfluenceVerdict,
+} from "../quant/types";
+
+type LayerPreset = "clean" | "mirza" | "ifvg" | "liquidity" | "all";
+
+export interface ChartTradeLevels {
+  action: "BUY" | "SELL" | "HOLD";
+  entryAnchor: number;
+  zoneLow: number;
+  zoneHigh: number;
+  invalidationLevel: number;
+  target1_5R: number;
+  target2R: number;
+}
+
+interface CandlestickChartProps {
+  snapshot: AnalysisSnapshot;
+  unifiedVerdict?: ConfluenceVerdict | null;
+  tradeLevels?: ChartTradeLevels | null;
+  highlightedAlert: AlertCard | null;
+  onClearAlertHighlight?: () => void;
+  highlightedAuditSignal?: AuditedSignalRow | null;
+  onClearAuditHighlight?: () => void;
+  lang?: "en" | "fa";
+  drawingsSyncNonce?: number;
+  onDrawingsCommitted?: (symbol: string, timeframe: string, drawings: ChartDrawing[]) => void;
+}
+
+function fmtPrice(p: number): string {
+  if (!Number.isFinite(p)) return "—";
+  const d = p >= 1000 ? 2 : p >= 10 ? 3 : 5;
+  return p.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+}
+
+function fmtTime(sec: number, showDate: boolean): string {
+  const d = new Date(sec * 1000);
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mi = String(d.getUTCMinutes()).padStart(2, "0");
+  return showDate ? `${mm}/${dd} ${hh}:${mi}` : `${hh}:${mi}`;
+}
+
+export const CandlestickChart: React.FC<CandlestickChartProps> = ({
+  snapshot,
+  unifiedVerdict = null,
+  tradeLevels = null,
+  highlightedAlert,
+  onClearAlertHighlight,
+  highlightedAuditSignal = null,
+  onClearAuditHighlight,
+  lang = "en",
+  drawingsSyncNonce = 0,
+  onDrawingsCommitted,
+}) => {
+  const isFa = lang === "fa";
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // Clean SMC is active by default
+  const [activePreset, setActivePreset] = useState<LayerPreset>("clean");
+  const [showStructure, setShowStructure] = useState(true);
+  const [showStructureFvg, setShowStructureFvg] = useState(true);
+  const [showAllRawFvgs, setShowAllRawFvgs] = useState(false);
+  const [showSwingCallouts, setShowSwingCallouts] = useState(true);
+  const [showZones, setShowZones] = useState(false);
+  const [showVolumeProfile, setShowVolumeProfile] = useState(false);
+  const [showLevels, setShowLevels] = useState(true);
+  const [showLiquidity, setShowLiquidity] = useState(false);
+  const [showIfvg, setShowIfvg] = useState(false);
+  const [showMirzaOb, setShowMirzaOb] = useState(false);
+  const [showRsiPane, setShowRsiPane] = useState(false);
+  const [showPredictCone, setShowPredictCone] = useState(true);
+
+  const [visibleCount, setVisibleCount] = useState(95);
+  const [panOffset, setPanOffset] = useState(0);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [hoverCoords, setHoverCoords] = useState<{ x: number; y: number } | null>(null);
+  const [size, setSize] = useState({ width: 820, height: 450 });
+
+  // Interactive Drawing Tools state (persisted per symbol + timeframe)
+  const [drawings, setDrawings] = useState<ChartDrawing[]>(() =>
+    loadDrawingsForScope(snapshot.symbol, snapshot.timeframe)
+  );
+  const [undoStack, setUndoStack] = useState<ChartDrawing[][]>([]);
+  const [activeTool, setActiveTool] = useState<DrawingTool>("none");
+  const [drawMenuOpen, setDrawMenuOpen] = useState(false);
+  const [draftStart, setDraftStart] = useState<ChartDrawingPoint | null>(null);
+  const [draftPreview, setDraftPreview] = useState<ChartDrawingPoint | null>(null);
+  const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
+
+  // Drag-pan state when cursor tool is "none"
+  const panDragRef = useRef<{
+    active: boolean;
+    startX: number;
+    startOffset: number;
+  }>({ active: false, startX: 0, startOffset: 0 });
+
+  // Sync persisted drawings when symbol, timeframe, or cloud sync nonce changes
+  useEffect(() => {
+    setDrawings(loadDrawingsForScope(snapshot.symbol, snapshot.timeframe));
+    setUndoStack([]);
+    setDraftStart(null);
+    setDraftPreview(null);
+    setSelectedDrawingId(null);
+    setPanOffset(0);
+    setHoverIdx(null);
+  }, [snapshot.symbol, snapshot.timeframe, drawingsSyncNonce]);
+
+  const commitDrawings = useCallback(
+    (next: ChartDrawing[]) => {
+      setUndoStack((prev) => [...prev.slice(-19), drawings]);
+      setDrawings(next);
+      saveDrawingsForScope(snapshot.symbol, snapshot.timeframe, next);
+      onDrawingsCommitted?.(snapshot.symbol, snapshot.timeframe, next);
+    },
+    [drawings, snapshot.symbol, snapshot.timeframe, onDrawingsCommitted]
+  );
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setDrawings(last);
+      saveDrawingsForScope(snapshot.symbol, snapshot.timeframe, last);
+      onDrawingsCommitted?.(snapshot.symbol, snapshot.timeframe, last);
+      return prev.slice(0, -1);
+    });
+  }, [snapshot.symbol, snapshot.timeframe, onDrawingsCommitted]);
+
+  const handleClearDrawings = useCallback(() => {
+    if (drawings.length === 0) return;
+    commitDrawings([]);
+    setSelectedDrawingId(null);
+  }, [drawings.length, commitDrawings]);
+
+  // Keyboard shortcuts: Ctrl+Z / Cmd+Z undo, Delete/Backspace selected drawing, Escape cancel
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT")
+      ) {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        handleUndo();
+      } else if (e.key === "Escape") {
+        setDraftStart(null);
+        setDraftPreview(null);
+        setDrawMenuOpen(false);
+        setActiveTool("none");
+        setSelectedDrawingId(null);
+      } else if ((e.key === "Delete" || e.key === "Backspace") && selectedDrawingId) {
+        e.preventDefault();
+        commitDrawings(drawings.filter((d) => d.id !== selectedDrawingId));
+        setSelectedDrawingId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleUndo, selectedDrawingId, drawings, commitDrawings]);
+
+  const applyPreset = (preset: LayerPreset) => {
+    setActivePreset(preset);
+    if (preset === "clean") {
+      setShowStructure(true);
+      setShowStructureFvg(true);
+      setShowAllRawFvgs(false);
+      setShowSwingCallouts(true);
+      setShowZones(false);
+      setShowVolumeProfile(false);
+      setShowLevels(true);
+      setShowLiquidity(false);
+      setShowIfvg(false);
+      setShowMirzaOb(false);
+      setShowPredictCone(true);
+    } else if (preset === "mirza") {
+      setShowStructure(true);
+      setShowStructureFvg(true);
+      setShowAllRawFvgs(false);
+      setShowSwingCallouts(true);
+      setShowZones(true);
+      setShowVolumeProfile(false);
+      setShowLevels(true);
+      setShowLiquidity(false);
+      setShowIfvg(false);
+      setShowMirzaOb(true);
+      setShowPredictCone(true);
+    } else if (preset === "ifvg") {
+      setShowStructure(true);
+      setShowStructureFvg(true);
+      setShowAllRawFvgs(false);
+      setShowSwingCallouts(true);
+      setShowZones(false);
+      setShowVolumeProfile(false);
+      setShowLevels(true);
+      setShowLiquidity(false);
+      setShowIfvg(true);
+      setShowMirzaOb(false);
+      setShowPredictCone(true);
+    } else if (preset === "liquidity") {
+      setShowStructure(true);
+      setShowStructureFvg(true);
+      setShowAllRawFvgs(false);
+      setShowSwingCallouts(true);
+      setShowZones(false);
+      setShowVolumeProfile(true);
+      setShowLevels(true);
+      setShowLiquidity(true);
+      setShowIfvg(false);
+      setShowMirzaOb(false);
+      setShowPredictCone(false);
+    } else {
+      setShowStructure(true);
+      setShowStructureFvg(true);
+      setShowAllRawFvgs(true);
+      setShowSwingCallouts(true);
+      setShowZones(true);
+      setShowVolumeProfile(true);
+      setShowLevels(true);
+      setShowLiquidity(true);
+      setShowIfvg(true);
+      setShowMirzaOb(true);
+      setShowPredictCone(true);
+    }
+  };
+
+  // Auto-pan chart if user clicks an audited historical signal in SignalAuditorPanel
+  useEffect(() => {
+    if (!highlightedAuditSignal || snapshot.bars.length === 0) return;
+    const total = snapshot.bars.length;
+    const targetEnd = Math.min(total, highlightedAuditSignal.barIndex + 32);
+    const nextOffset = Math.max(0, total - targetEnd);
+    setPanOffset(nextOffset);
+  }, [highlightedAuditSignal, snapshot.bars.length]);
+
+  // Responsive ResizeObserver
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      const w = Math.max(320, Math.floor(el.clientWidth));
+      const h = showRsiPane ? 540 : 450;
+      setSize({ width: w, height: h });
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [showRsiPane]);
+
+  const bars = snapshot.bars;
+  const totalBars = bars.length;
+
+  const { startIdx, endIdx } = useMemo(() => {
+    const count = Math.min(totalBars, Math.max(35, visibleCount));
+    const clampedOffset = Math.max(0, Math.min(Math.max(0, totalBars - count), panOffset));
+    const end = totalBars - clampedOffset;
+    const start = Math.max(0, end - count);
+    return { startIdx: start, endIdx: end };
+  }, [totalBars, visibleCount, panOffset]);
+
+  // Compute plot metrics identically for rendering and pointer conversion
+  const chartGeom = useMemo(() => {
+    const W = size.width;
+    const H = size.height;
+    const padLeft = 12;
+    const padRight = 82;
+    const padTop = 22;
+    const padBottom = 28;
+    const rsiHeight = showRsiPane ? 96 : 0;
+    const rsiGap = showRsiPane ? 14 : 0;
+    const priceHeight = H - padTop - padBottom - rsiHeight - rsiGap;
+    const plotW = W - padLeft - padRight;
+
+    const slice = bars.slice(startIdx, endIdx);
+    const count = slice.length;
+    const futureSlots =
+      panOffset === 0 && showPredictCone && (snapshot.mlForecast.predictions?.length ?? 0) > 0
+        ? 13
+        : 0;
+    const totalSlots = count + futureSlots;
+    let minP = Infinity;
+    let maxP = -Infinity;
+    let maxVol = 0;
+
+    for (const b of slice) {
+      if (b.low < minP) minP = b.low;
+      if (b.high > maxP) maxP = b.high;
+      if (b.volume > maxVol) maxVol = b.volume;
+    }
+    if (!Number.isFinite(minP) || !Number.isFinite(maxP)) {
+      minP = 3400;
+      maxP = 3600;
+    }
+    const candleSpan = Math.max(1e-6, maxP - minP);
+    const maxExpand = candleSpan * 1.15;
+    const expandBound = (val: number) => {
+      if (!Number.isFinite(val) || val <= 0) return;
+      if (val < minP && minP - val <= maxExpand) minP = val;
+      if (val > maxP && val - maxP <= maxExpand) maxP = val;
+    };
+    if (showLevels && !highlightedAuditSignal) {
+      if (highlightedAlert) {
+        expandBound(highlightedAlert.invalidationLevel);
+        expandBound(highlightedAlert.target1R);
+        expandBound(highlightedAlert.target2R);
+      } else if (tradeLevels && tradeLevels.action !== "HOLD") {
+        expandBound(tradeLevels.invalidationLevel);
+        expandBound(tradeLevels.target1_5R);
+        expandBound(tradeLevels.target2R);
+        expandBound(tradeLevels.zoneLow);
+        expandBound(tradeLevels.zoneHigh);
+        expandBound(tradeLevels.entryAnchor);
+      } else if (unifiedVerdict && unifiedVerdict.direction !== "NEUTRAL") {
+        expandBound(unifiedVerdict.invalidationLevel);
+        expandBound(unifiedVerdict.target1_5R);
+        expandBound(unifiedVerdict.target2R);
+        expandBound(unifiedVerdict.zoneLow);
+        expandBound(unifiedVerdict.zoneHigh);
+      }
+    }
+    if (highlightedAuditSignal) {
+      minP = Math.min(
+        minP,
+        highlightedAuditSignal.invalidationLevel,
+        highlightedAuditSignal.target2R
+      );
+      maxP = Math.max(
+        maxP,
+        highlightedAuditSignal.invalidationLevel,
+        highlightedAuditSignal.target2R
+      );
+    }
+    if (showVolumeProfile && snapshot.volumeProfile.bins.length > 0) {
+      minP = Math.min(minP, snapshot.volumeProfile.val);
+      maxP = Math.max(maxP, snapshot.volumeProfile.vah);
+    }
+    if (showPredictCone && snapshot.mlForecast.predictions?.length && panOffset === 0) {
+      for (const pred of snapshot.mlForecast.predictions) {
+        if (Number.isFinite(pred.predictedPriceLow)) minP = Math.min(minP, pred.predictedPriceLow);
+        if (Number.isFinite(pred.predictedPriceHigh)) maxP = Math.max(maxP, pred.predictedPriceHigh);
+      }
+    }
+    const rawSpan = Math.max(1e-6, maxP - minP);
+    minP -= rawSpan * 0.12;
+    maxP += rawSpan * 0.12;
+    const span = maxP - minP;
+
+    return {
+      W,
+      H,
+      padLeft,
+      padRight,
+      padTop,
+      padBottom,
+      rsiHeight,
+      rsiGap,
+      priceHeight,
+      plotW,
+      slice,
+      count,
+      futureSlots,
+      totalSlots,
+      minP,
+      maxP,
+      maxVol,
+      span,
+    };
+  }, [
+    size,
+    showRsiPane,
+    bars,
+    startIdx,
+    endIdx,
+    panOffset,
+    showPredictCone,
+    snapshot.mlForecast.predictions,
+    showLevels,
+    tradeLevels,
+    unifiedVerdict,
+    highlightedAlert,
+    highlightedAuditSignal,
+    showVolumeProfile,
+    snapshot.volumeProfile,
+  ]);
+
+  const activeBarIndex =
+    hoverIdx !== null && hoverIdx >= 0 && hoverIdx < totalBars ? hoverIdx : totalBars - 1;
+  const activeBar = bars[activeBarIndex];
+  const prevRefBar = bars[Math.max(0, activeBarIndex - 1)];
+  const barPctChange =
+    activeBar && prevRefBar && prevRefBar.close > 0
+      ? ((activeBar.close - prevRefBar.close) / prevRefBar.close) * 100
+      : 0;
+  const activeRsi = snapshot.indicators.rsi14[activeBarIndex];
+  const activeRvol = snapshot.indicators.rvol20[activeBarIndex];
+  const activeEma20 = snapshot.indicators.ema20[activeBarIndex];
+
+  // Coordinate helpers for drawings & hover
+  const timeToX = useCallback(
+    (timeSec: number): number => {
+      const { padLeft, plotW, count, totalSlots } = chartGeom;
+      const slots = totalSlots || count;
+      if (slots <= 0 || totalBars === 0) return padLeft;
+      const stepX = plotW / slots;
+      // Binary/linear search closest bar
+      let bestIdx = startIdx;
+      let bestDiff = Infinity;
+      for (let i = 0; i < totalBars; i++) {
+        const diff = Math.abs(bars[i].time - timeSec);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestIdx = i;
+        }
+      }
+      const stepSec =
+        totalBars > 1 ? Math.max(60, bars[totalBars - 1].time - bars[totalBars - 2].time) : 3600;
+      const fractionalShift = (timeSec - bars[bestIdx].time) / stepSec;
+      return padLeft + (bestIdx + fractionalShift - startIdx + 0.5) * stepX;
+    },
+    [chartGeom, totalBars, bars, startIdx]
+  );
+
+  const xyToPoint = useCallback(
+    (clientX: number, clientY: number): ChartDrawingPoint | null => {
+      const canvas = canvasRef.current;
+      if (!canvas || totalBars === 0) return null;
+      const rect = canvas.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
+      const { padLeft, padTop, plotW, priceHeight, count, totalSlots, minP, maxP, span } = chartGeom;
+      const slots = totalSlots || count;
+      if (slots <= 0) return null;
+      const clampedX = Math.max(padLeft, Math.min(padLeft + plotW, x));
+      const clampedY = Math.max(padTop, Math.min(padTop + priceHeight, y));
+      const stepX = plotW / slots;
+      const relIdx = Math.round((clampedX - padLeft) / stepX - 0.5);
+      const globalIdx = Math.max(0, Math.min(totalBars - 1, startIdx + relIdx));
+      const price = maxP - ((clampedY - padTop) / priceHeight) * span;
+      return {
+        time: bars[globalIdx].time,
+        price: Math.max(minP, Math.min(maxP, price)),
+      };
+    },
+    [chartGeom, totalBars, startIdx, bars]
+  );
+
+  // Main Canvas Draw Loop
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || totalBars === 0) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const {
+      W,
+      H,
+      padLeft,
+      padTop,
+      padBottom,
+      rsiHeight,
+      rsiGap,
+      priceHeight,
+      plotW,
+      slice,
+      count,
+      minP,
+      maxP,
+      maxVol,
+      span,
+    } = chartGeom;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(W * dpr);
+    canvas.height = Math.floor(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    ctx.fillStyle = "#0B0F14";
+    ctx.fillRect(0, 0, W, H);
+    if (count === 0) return;
+
+    const priceToY = (p: number) => padTop + ((maxP - p) / span) * priceHeight;
+    const stepX = plotW / (chartGeom.totalSlots || count);
+    const idxToX = (globalIdx: number) => padLeft + (globalIdx - startIdx + 0.5) * stepX;
+
+    // 1. Subtle Symbol Watermark
+    ctx.save();
+    ctx.fillStyle = "rgba(148, 163, 184, 0.055)";
+    ctx.font = "700 32px ui-sans-serif, system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(
+      `${snapshot.symbol} · ${snapshot.timeframe.toUpperCase()}`,
+      padLeft + plotW / 2,
+      padTop + priceHeight * 0.48
+    );
+    ctx.restore();
+
+    // 2. Crisp Gridlines + Right Price Axis
+    ctx.strokeStyle = "#151D2B";
+    ctx.lineWidth = 1;
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.fillStyle = "#6E7E95";
+    ctx.textAlign = "left";
+    const gridSteps = 5;
+    for (let g = 0; g <= gridSteps; g++) {
+      const p = minP + (span * g) / gridSteps;
+      const y = Math.round(priceToY(p)) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(padLeft, y);
+      ctx.lineTo(padLeft + plotW, y);
+      ctx.stroke();
+      ctx.fillText(fmtPrice(p), padLeft + plotW + 6, y + 3.5);
+    }
+
+    // Shared vertical collision tracker for right-side price tags (Liquidity + Volume Profile)
+    const rightTagYs: number[] = [];
+    const reserveRightTagY = (y: number): boolean => {
+      if (rightTagYs.some((oy) => Math.abs(oy - y) < 14)) return false;
+      rightTagYs.push(y);
+      return true;
+    };
+
+    // 3. Gold Institutional Liquidity Levels (optional preset)
+    if (showLiquidity && snapshot.liquidity) {
+      const liq = snapshot.liquidity;
+      const drawLiq = (price: number | null, color: string, label: string, dash: number[]) => {
+        if (price === null) return;
+        const y = Math.round(priceToY(price)) + 0.5;
+        if (y < padTop || y > padTop + priceHeight) return;
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.1;
+        ctx.setLineDash(dash);
+        ctx.beginPath();
+        ctx.moveTo(padLeft, y);
+        ctx.lineTo(padLeft + plotW, y);
+        ctx.stroke();
+        ctx.restore();
+
+        if (!reserveRightTagY(y)) return;
+        ctx.font = "9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+        const tw = ctx.measureText(label).width;
+        ctx.fillStyle = "rgba(11, 15, 20, 0.88)";
+        ctx.fillRect(padLeft + plotW - tw - 10, y - 12, tw + 8, 11);
+        ctx.fillStyle = color;
+        ctx.textAlign = "right";
+        ctx.fillText(label, padLeft + plotW - 6, y - 3);
+      };
+
+      drawLiq(liq.pdh, "rgba(251, 191, 36, 0.72)", `PDH ${fmtPrice(liq.pdh ?? 0)}`, [6, 4]);
+      drawLiq(liq.pdl, "rgba(251, 191, 36, 0.72)", `PDL ${fmtPrice(liq.pdl ?? 0)}`, [6, 4]);
+      drawLiq(liq.asiaHigh, "rgba(56, 189, 248, 0.65)", "Asia H", [2, 3]);
+      drawLiq(liq.asiaLow, "rgba(56, 189, 248, 0.65)", "Asia L", [2, 3]);
+      drawLiq(liq.nearestRound50Above, "rgba(148, 163, 184, 0.35)", `$${liq.nearestRound50Above}`, [2, 6]);
+      drawLiq(liq.nearestRound50Below, "rgba(148, 163, 184, 0.35)", `$${liq.nearestRound50Below}`, [2, 6]);
+    }
+
+    // 4. Volume Profile (optional)
+    if (showVolumeProfile && snapshot.volumeProfile.bins.length > 0) {
+      const vp = snapshot.volumeProfile;
+      const maxBinVol = Math.max(...vp.bins.map((b) => b.volume), 1);
+      const vpWidth = Math.min(82, plotW * 0.14);
+
+      for (const bin of vp.bins) {
+        const yTop = priceToY(bin.priceHigh);
+        const yBot = priceToY(bin.priceLow);
+        if (yBot < padTop || yTop > padTop + priceHeight) continue;
+        const barW = (bin.volume / maxBinVol) * vpWidth;
+        ctx.fillStyle = bin.inValueArea
+          ? "rgba(56, 189, 248, 0.13)"
+          : "rgba(100, 116, 139, 0.08)";
+        ctx.fillRect(
+          padLeft + plotW - barW,
+          Math.max(padTop, yTop),
+          barW,
+          Math.max(1.5, Math.min(padTop + priceHeight, yBot) - Math.max(padTop, yTop) - 0.5)
+        );
+      }
+
+      const drawVpLine = (price: number, color: string, label: string, dashed: boolean) => {
+        const y = Math.round(priceToY(price)) + 0.5;
+        if (y < padTop || y > padTop + priceHeight) return;
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = dashed ? 1 : 1.25;
+        if (dashed) ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(padLeft, y);
+        ctx.lineTo(padLeft + plotW, y);
+        ctx.stroke();
+        ctx.restore();
+
+        if (!reserveRightTagY(y)) return;
+        ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+        const tw = ctx.measureText(label).width;
+        ctx.fillStyle = "rgba(11, 15, 20, 0.88)";
+        ctx.fillRect(padLeft + plotW - tw - 8, y - 13, tw + 6, 12);
+        ctx.fillStyle = color;
+        ctx.textAlign = "right";
+        ctx.fillText(label, padLeft + plotW - 5, y - 4);
+      };
+
+      drawVpLine(vp.poc, "#F59E0B", `POC ${fmtPrice(vp.poc)}`, false);
+      drawVpLine(vp.vah, "rgba(56, 189, 248, 0.65)", "VAH", true);
+      drawVpLine(vp.val, "rgba(56, 189, 248, 0.65)", "VAL", true);
+    }
+
+    // 5. Structure-Linked FVG Boxes (Clean SMC default) + Optional Order Blocks / Raw Noise FVGs
+    const fvgLabelYOccupied: number[] = [];
+    const renderZone = (z: (typeof snapshot.zones)[number], isRawNoise: boolean) => {
+      const endBar = z.mitigated && z.mitigatedAtIndex !== null ? z.mitigatedAtIndex : endIdx - 1;
+      if (z.startIndex >= endIdx || endBar < startIdx) return;
+
+      const x1 = Math.max(padLeft, idxToX(z.startIndex));
+      const x2 =
+        z.mitigated && z.mitigatedAtIndex !== null
+          ? Math.min(padLeft + plotW, idxToX(z.mitigatedAtIndex))
+          : padLeft + plotW;
+      if (x2 <= x1) return;
+
+      const yTop = Math.max(padTop, priceToY(z.top));
+      const yBot = Math.min(padTop + priceHeight, priceToY(z.bottom));
+      if (yBot <= yTop) return;
+
+      const isBull = z.direction === "BULLISH";
+      const isFresh = z.lifecycle === "FRESH" || !z.mitigated;
+
+      if (isRawNoise) {
+        ctx.fillStyle = isBull ? "rgba(16, 185, 129, 0.04)" : "rgba(244, 63, 94, 0.04)";
+        ctx.fillRect(x1, yTop, x2 - x1, Math.max(2, yBot - yTop));
+        ctx.strokeStyle = isBull ? "rgba(16, 185, 129, 0.18)" : "rgba(244, 63, 94, 0.18)";
+        ctx.lineWidth = 0.6;
+        ctx.strokeRect(x1, yTop, x2 - x1, Math.max(2, yBot - yTop));
+        return;
+      }
+
+      ctx.fillStyle = isBull
+        ? isFresh
+          ? "rgba(16, 185, 129, 0.14)"
+          : "rgba(16, 185, 129, 0.07)"
+        : isFresh
+          ? "rgba(244, 63, 94, 0.14)"
+          : "rgba(244, 63, 94, 0.07)";
+      ctx.fillRect(x1, yTop, x2 - x1, Math.max(3, yBot - yTop));
+
+      ctx.strokeStyle = isBull
+        ? isFresh
+          ? "rgba(52, 211, 153, 0.58)"
+          : "rgba(52, 211, 153, 0.28)"
+        : isFresh
+          ? "rgba(251, 113, 133, 0.58)"
+          : "rgba(251, 113, 133, 0.28)";
+      ctx.lineWidth = isFresh ? 1 : 0.75;
+      ctx.strokeRect(x1, yTop, x2 - x1, Math.max(3, yBot - yTop));
+
+      if (yBot - yTop >= 11) {
+        const lblY = Math.min(padTop + priceHeight - 4, yTop + 11);
+        const collides = fvgLabelYOccupied.some((oy) => Math.abs(oy - lblY) < 18);
+        if (!collides) {
+          fvgLabelYOccupied.push(lblY);
+          const tag =
+            z.kind === "ORDER_BLOCK"
+              ? "OB"
+              : z.isStructureLinked
+                ? `${z.linkedStructureType ?? "BOS"}·FVG`
+                : "FVG";
+          ctx.font = "600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+          const tw = ctx.measureText(tag).width;
+          // Anchor toward the clear rightmost side of the zone box so candles near x1 never pierce the tag
+          const preferredRight = Math.min(padLeft + plotW - tw - 10, x2 - tw - 8);
+          const tx = Math.max(x1 + 4, preferredRight);
+          ctx.fillStyle = "rgba(11, 15, 20, 0.92)";
+          ctx.fillRect(tx - 3, lblY - 9, tw + 6, 12);
+          ctx.strokeStyle = isBull ? "rgba(52, 211, 153, 0.45)" : "rgba(251, 113, 133, 0.45)";
+          ctx.lineWidth = 0.75;
+          ctx.strokeRect(tx - 3, lblY - 9, tw + 6, 12);
+          ctx.fillStyle = isBull ? "#6EE7B7" : "#FDA4AF";
+          ctx.textAlign = "left";
+          ctx.fillText(tag, tx, lblY);
+        }
+      }
+    };
+
+    if (showAllRawFvgs) {
+      for (const z of snapshot.zones.filter((zn) => zn.kind === "FVG" && !zn.isStructureLinked)) {
+        renderZone(z, true);
+      }
+    }
+    if (showStructureFvg) {
+      const linked = snapshot.zones.filter(
+        (z) => z.kind === "FVG" && z.isStructureLinked && z.lifecycle !== "INVALIDATED"
+      );
+      for (const z of linked.slice(-6)) {
+        renderZone(z, false);
+      }
+    }
+    if (showZones) {
+      const obs = snapshot.zones.filter((z) => z.kind === "ORDER_BLOCK" && z.lifecycle !== "INVALIDATED");
+      for (const z of obs.slice(-6)) {
+        renderZone(z, false);
+      }
+    }
+
+    // 6. Active IFVG V2 shaded rectangles
+    if (showIfvg && snapshot.smcPlaybook.ifvgZones.length > 0) {
+      for (const iz of snapshot.smcPlaybook.ifvgZones.slice(0, 2)) {
+        if (iz.status === "EXPIRED") continue;
+        const yTop = Math.max(padTop, priceToY(iz.upper));
+        const yBot = Math.min(padTop + priceHeight, priceToY(iz.lower));
+        if (yBot <= yTop) continue;
+        const startBar = bars.findIndex((b) => b.time >= iz.invertedTime);
+        const x1 = startBar >= startIdx && startBar < endIdx ? idxToX(startBar) : padLeft + plotW * 0.45;
+        const x2 = padLeft + plotW;
+        if (x2 <= x1) continue;
+
+        const isBull = iz.invertedDirection === "BULLISH";
+        ctx.save();
+        ctx.fillStyle = isBull ? "rgba(56, 189, 248, 0.14)" : "rgba(168, 85, 247, 0.14)";
+        ctx.fillRect(x1, yTop, x2 - x1, Math.max(3, yBot - yTop));
+        ctx.strokeStyle = isBull ? "rgba(56, 189, 248, 0.7)" : "rgba(168, 85, 247, 0.7)";
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 2]);
+        ctx.strokeRect(x1, yTop, x2 - x1, Math.max(3, yBot - yTop));
+        ctx.restore();
+
+        const lblY = Math.min(padTop + priceHeight - 4, yTop + 11);
+        if (!fvgLabelYOccupied.some((oy) => Math.abs(oy - lblY) < 14)) {
+          fvgLabelYOccupied.push(lblY);
+          const lblText = `${isBull ? "BULL" : "BEAR"} IFVG${iz.retested ? " ✓" : ""}`;
+          ctx.font = "bold 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+          const tw = ctx.measureText(lblText).width;
+          ctx.fillStyle = "rgba(11, 15, 20, 0.84)";
+          ctx.fillRect(x1 + 2, lblY - 9, tw + 6, 11);
+          ctx.fillStyle = isBull ? "#7DD3FC" : "#D8B4FE";
+          ctx.textAlign = "left";
+          ctx.fillText(lblText, x1 + 4, lblY);
+        }
+      }
+    }
+
+    // 7. Mirza 1H OB POI highlight
+    if (showMirzaOb && snapshot.smcPlaybook.mirzaOb.active) {
+      const m = snapshot.smcPlaybook.mirzaOb;
+      const yTop = Math.max(padTop, priceToY(m.poiUpper));
+      const yBot = Math.min(padTop + priceHeight, priceToY(m.poiLower));
+      if (yBot > yTop) {
+        ctx.save();
+        ctx.fillStyle = "rgba(245, 158, 11, 0.11)";
+        ctx.fillRect(padLeft + plotW * 0.55, yTop, plotW * 0.45, Math.max(3, yBot - yTop));
+        ctx.strokeStyle = "rgba(245, 158, 11, 0.75)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(padLeft + plotW * 0.55, yTop, plotW * 0.45, Math.max(3, yBot - yTop));
+        ctx.restore();
+
+        const lblY = Math.min(padTop + priceHeight - 4, yTop + 11);
+        if (!fvgLabelYOccupied.some((oy) => Math.abs(oy - lblY) < 14)) {
+          fvgLabelYOccupied.push(lblY);
+          const lblText = `Mirza 1H OB (${m.direction})`;
+          ctx.font = "bold 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+          const tw = ctx.measureText(lblText).width;
+          const tx = padLeft + plotW * 0.55 + 4;
+          ctx.fillStyle = "rgba(11, 15, 20, 0.84)";
+          ctx.fillRect(tx - 2, lblY - 9, tw + 6, 11);
+          ctx.fillStyle = "#FCD34D";
+          ctx.textAlign = "left";
+          ctx.fillText(lblText, tx, lblY);
+        }
+      }
+    }
+
+    // 8. Subtle Bottom Volume Histogram
+    const volMaxH = priceHeight * 0.14;
+    const candleW = Math.max(2, Math.min(11, stepX * 0.68));
+    for (let i = 0; i < count; i++) {
+      const b = slice[i];
+      const x = idxToX(startIdx + i);
+      const vh = maxVol > 0 ? (b.volume / maxVol) * volMaxH : 0;
+      const up = b.close >= b.open;
+      ctx.fillStyle = up ? "rgba(16, 185, 129, 0.16)" : "rgba(244, 63, 94, 0.16)";
+      ctx.fillRect(x - candleW / 2, padTop + priceHeight - vh, candleW, vh);
+    }
+
+    // 9. EMA 20 / 50 (only outside Clean SMC clutter, or subtle in all/mirza)
+    if (activePreset !== "clean") {
+      const drawEma = (series: (number | null)[], color: string) => {
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        let started = false;
+        for (let i = startIdx; i < endIdx; i++) {
+          const val = series[i];
+          if (val === null) continue;
+          const x = idxToX(i);
+          const y = priceToY(val);
+          if (!started) {
+            ctx.moveTo(x, y);
+            started = true;
+          } else {
+            ctx.lineTo(x, y);
+          }
+        }
+        ctx.stroke();
+        ctx.restore();
+      };
+      drawEma(snapshot.indicators.ema20, "rgba(56, 189, 248, 0.6)");
+      drawEma(snapshot.indicators.ema50, "rgba(168, 85, 247, 0.45)");
+    }
+
+    // 10. Candlesticks
+    for (let i = 0; i < count; i++) {
+      const b = slice[i];
+      const x = idxToX(startIdx + i);
+      const up = b.close >= b.open;
+      const color = up ? "#10B981" : "#F43F5E";
+      const yHigh = priceToY(b.high);
+      const yLow = priceToY(b.low);
+      const yOpen = priceToY(b.open);
+      const yClose = priceToY(b.close);
+
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(x) + 0.5, yHigh);
+      ctx.lineTo(Math.round(x) + 0.5, yLow);
+      ctx.stroke();
+
+      const bodyTop = Math.min(yOpen, yClose);
+      const bodyH = Math.max(1.5, Math.abs(yClose - yOpen));
+      ctx.fillStyle = color;
+      ctx.fillRect(x - candleW / 2, bodyTop, candleW, bodyH);
+    }
+
+    // 11. Automatic Major Swing High / Low Price Callouts + Collision-Free BOS/CHoCH Labels
+    const occupiedLabels: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+
+    if (showSwingCallouts) {
+      const callouts = selectMajorSwingCallouts(
+        snapshot.pivots,
+        startIdx,
+        endIdx,
+        totalBars,
+        7
+      );
+      ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+
+      for (const pv of callouts) {
+        const cx = idxToX(pv.index);
+        if (cx < padLeft + 26 || cx > padLeft + plotW - 26) continue;
+
+        const priceText = fmtPrice(pv.price);
+        const tw = ctx.measureText(priceText).width;
+        const boxW = tw + 10;
+        const boxH = 15;
+        const anchorY = priceToY(pv.price);
+        const isHigh = pv.kind === "HIGH";
+
+        const boxX = Math.max(padLeft + 2, Math.min(padLeft + plotW - boxW - 2, cx - boxW / 2));
+        const boxY = isHigh
+          ? Math.max(padTop + 2, anchorY - 22)
+          : Math.min(padTop + priceHeight - boxH - 2, anchorY + 7);
+
+        const overlaps = occupiedLabels.some(
+          (b) =>
+            !(boxX + boxW + 4 < b.x1 || boxX - 4 > b.x2 || boxY + boxH + 3 < b.y1 || boxY - 3 > b.y2)
+        );
+        if (overlaps) continue;
+        occupiedLabels.push({ x1: boxX, y1: boxY, x2: boxX + boxW, y2: boxY + boxH });
+
+        ctx.fillStyle = isHigh ? "#CBD5E1" : "#94A3B8";
+        ctx.beginPath();
+        if (isHigh) {
+          ctx.moveTo(cx, anchorY - 2);
+          ctx.lineTo(cx - 3.5, anchorY - 7);
+          ctx.lineTo(cx + 3.5, anchorY - 7);
+        } else {
+          ctx.moveTo(cx, anchorY + 2);
+          ctx.lineTo(cx - 3.5, anchorY + 7);
+          ctx.lineTo(cx + 3.5, anchorY + 7);
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = "rgba(15, 23, 36, 0.92)";
+        ctx.fillRect(boxX, boxY, boxW, boxH);
+        ctx.strokeStyle = isHigh ? "rgba(148, 163, 184, 0.45)" : "rgba(100, 116, 139, 0.45)";
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+        ctx.fillStyle = "#E2E8F0";
+        ctx.textAlign = "center";
+        ctx.fillText(priceText, boxX + boxW / 2, boxY + 11);
+      }
+    }
+
+    // 12. BOS / CHoCH Horizontal Structural Breaks (thinned to major spaced breaks, collision-checked)
+    if (showStructure) {
+      const rawVisible = snapshot.structureEvents.filter(
+        (ev) => ev.index >= startIdx && ev.index < endIdx
+      );
+      const spacedEvents: typeof rawVisible = [];
+      for (const ev of rawVisible) {
+        const prev = spacedEvents[spacedEvents.length - 1];
+        if (!prev || ev.index - prev.index >= 5) {
+          spacedEvents.push(ev);
+        } else if (ev.type === "CHoCH" && prev.type !== "CHoCH") {
+          spacedEvents[spacedEvents.length - 1] = ev;
+        }
+      }
+      const visibleEvents = spacedEvents.slice(-4);
+      for (const ev of visibleEvents) {
+        const refIdx =
+          ev.referencePivotIndex ??
+          bars.findIndex((b) => b.time >= ev.referencePivotTime);
+        const rawStart = refIdx >= 0 ? idxToX(refIdx) : idxToX(ev.index) - stepX * 9;
+        const xStart = Math.max(padLeft, rawStart);
+        const xEnd = Math.min(padLeft + plotW, idxToX(ev.index));
+        if (xEnd - xStart < 10) continue;
+
+        const y = Math.round(priceToY(ev.breakLevel)) + 0.5;
+        if (y < padTop + 8 || y > padTop + priceHeight - 8) continue;
+
+        const isChoch = ev.type === "CHoCH";
+        const color = isChoch
+          ? "#F59E0B"
+          : ev.direction === "BULLISH"
+            ? "#34D399"
+            : "#FB7185";
+
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(xStart, y);
+        ctx.lineTo(xEnd, y);
+        ctx.stroke();
+        ctx.restore();
+
+        const midX = (xStart + xEnd) / 2;
+        ctx.font = "bold 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+        const tw = ctx.measureText(ev.type).width;
+        const boxW = tw + 8;
+        const boxH = 13;
+        const candidates =
+          ev.direction === "BULLISH"
+            ? [y - 14, y + 3]
+            : [y + 3, y - 14];
+
+        for (const candTop of candidates) {
+          const boxY = Math.max(padTop + 2, Math.min(padTop + priceHeight - boxH - 2, candTop));
+          const boxX = midX - boxW / 2;
+          const overlaps = occupiedLabels.some(
+            (b) =>
+              !(boxX + boxW + 3 < b.x1 || boxX - 3 > b.x2 || boxY + boxH + 2 < b.y1 || boxY - 2 > b.y2)
+          );
+          if (!overlaps) {
+            occupiedLabels.push({ x1: boxX, y1: boxY, x2: boxX + boxW, y2: boxY + boxH });
+            ctx.fillStyle = "rgba(11, 15, 20, 0.9)";
+            ctx.fillRect(boxX, boxY, boxW, boxH);
+            ctx.fillStyle = color;
+            ctx.textAlign = "center";
+            ctx.fillText(ev.type, midX, boxY + 10);
+            break;
+          }
+        }
+      }
+    }
+
+    // 13. Single-Source-of-Truth Plotted Levels: Executive Trade Levels (default) / Unified Verdict / Highlighted Watch Card
+    if (showLevels && !highlightedAuditSignal) {
+      const pendingLabels: Array<{
+        price: number;
+        lineY: number;
+        color: string;
+        bgTint: string;
+        text: string;
+        dash: number[];
+        lineWidth: number;
+      }> = [];
+
+      const queueTradeLevel = (
+        price: number,
+        color: string,
+        bgTint: string,
+        label: string,
+        dash: number[],
+        lineWidth = 1.25
+      ) => {
+        if (!Number.isFinite(price) || price <= 0) return;
+        const y = Math.round(priceToY(price)) + 0.5;
+        if (y < padTop || y > padTop + priceHeight) return;
+        const currencyPfx = classifyAssetClass(snapshot.symbol) === "FOREX" ? "" : "$";
+        pendingLabels.push({
+          price,
+          lineY: y,
+          color,
+          bgTint,
+          text: `${label} ${currencyPfx}${fmtPrice(price)}`,
+          dash,
+          lineWidth,
+        });
+      };
+
+      const flushTradeLevels = () => {
+        // Draw dashed horizontal lines first so label pills sit crisply on top
+        for (const item of pendingLabels) {
+          ctx.save();
+          ctx.strokeStyle = item.color;
+          ctx.lineWidth = item.lineWidth;
+          ctx.setLineDash(item.dash);
+          ctx.beginPath();
+          ctx.moveTo(padLeft, item.lineY);
+          ctx.lineTo(padLeft + plotW, item.lineY);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Resolve vertical collisions by nudging close labels apart (keep all 4 visible on the clear left edge)
+        const boxH = 14;
+        const minGap = 16;
+        const minBoxY = padTop + 3;
+        const maxBoxY = padTop + priceHeight - boxH - 3;
+
+        const sorted = [...pendingLabels].sort((a, b) => a.lineY - b.lineY);
+        const placedYs = sorted.map((it) =>
+          Math.max(minBoxY, Math.min(maxBoxY, it.lineY - boxH / 2))
+        );
+        // Forward pass: push overlapping lower pills down
+        for (let i = 1; i < placedYs.length; i++) {
+          if (placedYs[i] - placedYs[i - 1] < minGap) {
+            placedYs[i] = placedYs[i - 1] + minGap;
+          }
+        }
+        // Backward pass: clamp to bottom and pull upper pills up if needed
+        for (let i = placedYs.length - 1; i >= 0; i--) {
+          if (placedYs[i] > maxBoxY) placedYs[i] = maxBoxY;
+          if (i > 0 && placedYs[i] - placedYs[i - 1] < minGap) {
+            placedYs[i - 1] = Math.max(minBoxY, placedYs[i] - minGap);
+          }
+        }
+
+        ctx.font = "bold 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+        for (let i = 0; i < sorted.length; i++) {
+          const item = sorted[i];
+          const boxY = Math.round(placedYs[i]);
+          const tw = ctx.measureText(item.text).width;
+          const boxW = tw + 10;
+          const boxX = padLeft + 6;
+          const midBoxY = boxY + boxH / 2;
+
+          // Subtle connector tick when nudged away from its exact dashed line
+          if (Math.abs(midBoxY - item.lineY) > 3) {
+            ctx.save();
+            ctx.strokeStyle = item.color;
+            ctx.lineWidth = 0.8;
+            ctx.beginPath();
+            ctx.moveTo(boxX + 1, item.lineY);
+            ctx.lineTo(boxX + 1, midBoxY);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          ctx.fillStyle = item.bgTint;
+          ctx.fillRect(boxX, boxY, boxW, boxH);
+          ctx.strokeStyle = item.color;
+          ctx.lineWidth = 0.8;
+          ctx.strokeRect(boxX, boxY, boxW, boxH);
+          ctx.fillStyle = item.color;
+          ctx.textAlign = "left";
+          ctx.fillText(item.text, boxX + 5, boxY + 10);
+        }
+      };
+
+      const drawPoiBand = (low: number, high: number, isBull: boolean) => {
+        if (!Number.isFinite(low) || !Number.isFinite(high)) return;
+        const yPoiTop = Math.max(padTop, priceToY(Math.max(low, high)));
+        const yPoiBot = Math.min(padTop + priceHeight, priceToY(Math.min(low, high)));
+        if (yPoiBot <= yPoiTop) return;
+        const poiX = padLeft + plotW * 0.56;
+        ctx.save();
+        ctx.fillStyle = isBull ? "rgba(56, 189, 248, 0.11)" : "rgba(251, 191, 36, 0.10)";
+        ctx.fillRect(poiX, yPoiTop, plotW * 0.44, Math.max(3, yPoiBot - yPoiTop));
+        ctx.strokeStyle = isBull ? "rgba(56, 189, 248, 0.55)" : "rgba(251, 191, 36, 0.5)";
+        ctx.lineWidth = 0.9;
+        ctx.setLineDash([3, 3]);
+        ctx.strokeRect(poiX, yPoiTop, plotW * 0.44, Math.max(3, yPoiBot - yPoiTop));
+        ctx.restore();
+      };
+
+      if (highlightedAlert) {
+        queueTradeLevel(highlightedAlert.entryPrice, "#38BDF8", "rgba(11, 15, 20, 0.93)", "ENTRY", [3, 3], 1.15);
+        queueTradeLevel(highlightedAlert.invalidationLevel, "#F43F5E", "rgba(11, 15, 20, 0.93)", "SL", [6, 3], 1.3);
+        queueTradeLevel(highlightedAlert.target1R, "#34D399", "rgba(11, 15, 20, 0.93)", "TP1 1R", [4, 4], 1.15);
+        queueTradeLevel(highlightedAlert.target2R, "#10B981", "rgba(11, 15, 20, 0.93)", "TP2 2R", [5, 3], 1.25);
+        flushTradeLevels();
+      } else if (tradeLevels && tradeLevels.action !== "HOLD") {
+        const isBull = tradeLevels.action === "BUY";
+        drawPoiBand(tradeLevels.zoneLow, tradeLevels.zoneHigh, isBull);
+        queueTradeLevel(
+          tradeLevels.entryAnchor,
+          isBull ? "#38BDF8" : "#FBBF24",
+          "rgba(11, 15, 20, 0.94)",
+          isBull ? "ENTRY BUY" : "ENTRY SELL",
+          [3, 3],
+          1.25
+        );
+        queueTradeLevel(tradeLevels.invalidationLevel, "#F43F5E", "rgba(11, 15, 20, 0.94)", "SL", [6, 3], 1.35);
+        queueTradeLevel(tradeLevels.target1_5R, "#34D399", "rgba(11, 15, 20, 0.94)", "TP1 1.5R", [4, 4], 1.2);
+        queueTradeLevel(tradeLevels.target2R, "#10B981", "rgba(11, 15, 20, 0.94)", "TP2 2R", [5, 3], 1.3);
+        flushTradeLevels();
+      } else if (unifiedVerdict && unifiedVerdict.direction !== "NEUTRAL") {
+        const isBull = unifiedVerdict.direction === "BULLISH";
+        drawPoiBand(unifiedVerdict.zoneLow, unifiedVerdict.zoneHigh, isBull);
+        const midEntry = (unifiedVerdict.zoneLow + unifiedVerdict.zoneHigh) / 2;
+        queueTradeLevel(midEntry, "#38BDF8", "rgba(11, 15, 20, 0.93)", "ENTRY", [3, 3], 1.15);
+        queueTradeLevel(unifiedVerdict.invalidationLevel, "#F43F5E", "rgba(11, 15, 20, 0.93)", "SL", [6, 3], 1.3);
+        queueTradeLevel(unifiedVerdict.target1_5R, "#34D399", "rgba(11, 15, 20, 0.93)", "TP1 1.5R", [4, 4], 1.15);
+        queueTradeLevel(unifiedVerdict.target2R, "#10B981", "rgba(11, 15, 20, 0.93)", "TP2 2R", [5, 3], 1.25);
+        flushTradeLevels();
+      }
+    }
+
+    // 14. Highlighted Audited Historical Signal Marker
+    if (highlightedAuditSignal) {
+      const ai = highlightedAuditSignal.barIndex;
+      if (ai >= startIdx && ai < endIdx) {
+        const ax = Math.round(idxToX(ai)) + 0.5;
+        const endH = Math.min(endIdx - 1, ai + highlightedAuditSignal.horizonBars);
+        const hx = Math.round(idxToX(endH)) + 0.5;
+
+        ctx.save();
+        ctx.fillStyle = "rgba(245, 158, 11, 0.08)";
+        ctx.fillRect(ax, padTop, Math.max(4, hx - ax), priceHeight);
+
+        ctx.strokeStyle = "#F59E0B";
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([4, 2]);
+        ctx.beginPath();
+        ctx.moveTo(ax, padTop);
+        ctx.lineTo(ax, padTop + priceHeight);
+        ctx.stroke();
+        ctx.restore();
+
+        const drawSeg = (p: number, color: string, lbl: string) => {
+          const y = Math.round(priceToY(p)) + 0.5;
+          if (y < padTop || y > padTop + priceHeight) return;
+          ctx.save();
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(ax, y);
+          ctx.lineTo(Math.max(ax + 30, hx), y);
+          ctx.stroke();
+          ctx.restore();
+          ctx.font = "bold 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.fillStyle = color;
+          ctx.textAlign = "left";
+          ctx.fillText(`${lbl} ${fmtPrice(p)}`, ax + 4, y - 4);
+        };
+
+        drawSeg(highlightedAuditSignal.entryPrice, "#38BDF8", "AUDIT ENTRY");
+        drawSeg(highlightedAuditSignal.invalidationLevel, "#F43F5E", "AUDIT SL");
+        drawSeg(highlightedAuditSignal.target2R, "#10B981", "AUDIT 2R");
+      }
+    }
+
+    // 15. Dashed Current-Price Line + Highlighted Right-Axis Price Pill
+    const lastClosed = bars[totalBars - 1];
+    if (lastClosed) {
+      const cy = Math.round(priceToY(lastClosed.close)) + 0.5;
+      if (cy >= padTop && cy <= padTop + priceHeight) {
+        const up = lastClosed.close >= lastClosed.open;
+        const pillColor = up ? "#10B981" : "#F43F5E";
+        ctx.save();
+        ctx.strokeStyle = up ? "rgba(16, 185, 129, 0.75)" : "rgba(244, 63, 94, 0.75)";
+        ctx.lineWidth = 1.1;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(padLeft, cy);
+        ctx.lineTo(padLeft + plotW, cy);
+        ctx.stroke();
+        ctx.restore();
+
+        // Highlighted Right-Axis Price Pill
+        ctx.fillStyle = pillColor;
+        ctx.fillRect(padLeft + plotW + 2, cy - 9, W - (padLeft + plotW) - 5, 18);
+        ctx.fillStyle = "#080C10";
+        ctx.font = "bold 10.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "left";
+        ctx.fillText(fmtPrice(lastClosed.close), padLeft + plotW + 6, cy + 3.5);
+      }
+    }
+
+    // 15.5. Multi-Horizon AI Predict Cone (+4, +8, +12 bars)
+    if (
+      showPredictCone &&
+      snapshot.mlForecast.predictions?.length &&
+      panOffset === 0 &&
+      lastClosed
+    ) {
+      const preds = snapshot.mlForecast.predictions;
+      const lastCandleX = padLeft + (count - 1 + 0.5) * stepX;
+      const lastCandleY = priceToY(lastClosed.close);
+      const isBull = (snapshot.mlForecast.bullishProbPct ?? 50) >= 50;
+      const coneFill = isBull ? "rgba(56, 189, 248, 0.12)" : "rgba(244, 63, 94, 0.12)";
+      const coneStroke = isBull ? "rgba(56, 189, 248, 0.65)" : "rgba(244, 63, 94, 0.65)";
+      const midStroke = isBull ? "#38BDF8" : "#FB7185";
+
+      const upperPts: Array<{ x: number; y: number }> = [{ x: lastCandleX, y: lastCandleY }];
+      const lowerPts: Array<{ x: number; y: number }> = [{ x: lastCandleX, y: lastCandleY }];
+      const midPts: Array<{ x: number; y: number; pred: (typeof preds)[0] }> = [
+        { x: lastCandleX, y: lastCandleY, pred: preds[0] },
+      ];
+
+      for (const p of preds) {
+        const px = padLeft + (count - 1 + p.horizonBars + 0.5) * stepX;
+        const pHighY = priceToY(p.predictedPriceHigh);
+        const pLowY = priceToY(p.predictedPriceLow);
+        const pMidY = priceToY(p.predictedPriceMid);
+        upperPts.push({ x: px, y: pHighY });
+        lowerPts.push({ x: px, y: pLowY });
+        midPts.push({ x: px, y: pMidY, pred: p });
+      }
+
+      ctx.save();
+      // Shaded Cone Fan
+      ctx.fillStyle = coneFill;
+      ctx.beginPath();
+      ctx.moveTo(upperPts[0].x, upperPts[0].y);
+      for (let i = 1; i < upperPts.length; i++) ctx.lineTo(upperPts[i].x, upperPts[i].y);
+      for (let i = lowerPts.length - 1; i >= 0; i--) ctx.lineTo(lowerPts[i].x, lowerPts[i].y);
+      ctx.closePath();
+      ctx.fill();
+
+      // Envelope Dashed Lines
+      ctx.strokeStyle = coneStroke;
+      ctx.lineWidth = 1.1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(upperPts[0].x, upperPts[0].y);
+      for (let i = 1; i < upperPts.length; i++) ctx.lineTo(upperPts[i].x, upperPts[i].y);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(lowerPts[0].x, lowerPts[0].y);
+      for (let i = 1; i < lowerPts.length; i++) ctx.lineTo(lowerPts[i].x, lowerPts[i].y);
+      ctx.stroke();
+
+      // Midpoint Trajectory
+      ctx.strokeStyle = midStroke;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(midPts[0].x, midPts[0].y);
+      for (let i = 1; i < midPts.length; i++) ctx.lineTo(midPts[i].x, midPts[i].y);
+      ctx.stroke();
+
+      // Forecast Points & Badges
+      for (let i = 1; i < midPts.length; i++) {
+        const pt = midPts[i];
+        ctx.fillStyle = midStroke;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.font = "bold 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.fillStyle = "#94A3B8";
+        ctx.textAlign = "center";
+        // Place horizon ticks cleanly below the dot so they never collide with the +12b badge above
+        const tickY = Math.min(padTop + priceHeight - 4, pt.y + 13);
+        ctx.fillText(`+${pt.pred.horizonBars}b`, pt.x, tickY);
+
+        if (pt.pred.horizonBars === 12) {
+          const moveSign = pt.pred.expectedMovePct >= 0 ? "+" : "";
+          const badgeText = `PREDICT +12b: $${pt.pred.predictedPriceMid.toFixed(1)} (${moveSign}${pt.pred.expectedMovePct}%)`;
+          ctx.font = "bold 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+          const tw = ctx.measureText(badgeText).width;
+          const upperY = upperPts[i]?.y ?? pt.y;
+          const bx = Math.min(padLeft + plotW - tw / 2 - 6, Math.max(padLeft + tw / 2 + 6, pt.x));
+          const by = Math.max(padTop + 14, Math.min(pt.y - 26, upperY - 14));
+
+          ctx.fillStyle = "rgba(11, 15, 20, 0.94)";
+          ctx.fillRect(bx - tw / 2 - 6, by - 9, tw + 12, 18);
+          ctx.strokeStyle = coneStroke;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(bx - tw / 2 - 6, by - 9, tw + 12, 18);
+
+          ctx.fillStyle = isBull ? "#38BDF8" : "#FB7185";
+          ctx.textAlign = "center";
+          ctx.fillText(badgeText, bx, by + 3.5);
+        }
+      }
+      ctx.restore();
+    }
+
+    // 16. Persisted Manual Drawings + Active Draft Preview
+    const drawManualItem = (
+      d: Omit<ChartDrawing, "id" | "createdAt"> & { id?: string },
+      isDraft: boolean
+    ) => {
+      const isSelected = d.id && d.id === selectedDrawingId;
+      const x1 = timeToX(d.p1.time);
+      const y1 = priceToY(d.p1.price);
+      const x2 = timeToX(d.p2.time);
+      const y2 = priceToY(d.p2.price);
+
+      ctx.save();
+      if (d.type === "hline") {
+        const clampedY = Math.max(padTop, Math.min(padTop + priceHeight, y1));
+        ctx.strokeStyle = isSelected ? "#FBBF24" : "#38BDF8";
+        ctx.lineWidth = isSelected ? 2 : 1.4;
+        ctx.setLineDash(isDraft ? [4, 3] : [6, 3]);
+        ctx.beginPath();
+        ctx.moveTo(Math.max(padLeft, x1), clampedY);
+        ctx.lineTo(padLeft + plotW, clampedY);
+        ctx.stroke();
+
+        // Price tag on right axis
+        ctx.fillStyle = isSelected ? "#FBBF24" : "#38BDF8";
+        ctx.fillRect(padLeft + plotW + 2, clampedY - 8, W - (padLeft + plotW) - 5, 16);
+        ctx.fillStyle = "#080C10";
+        ctx.font = "bold 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "left";
+        ctx.fillText(fmtPrice(d.p1.price), padLeft + plotW + 6, clampedY + 3.5);
+      } else if (d.type === "trendline") {
+        ctx.strokeStyle = isSelected ? "#FBBF24" : "#E2E8F0";
+        ctx.lineWidth = isSelected ? 2.2 : 1.6;
+        if (isDraft) ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        if (isSelected || isDraft) {
+          ctx.fillStyle = "#FBBF24";
+          ctx.beginPath();
+          ctx.arc(x1, y1, 3.5, 0, Math.PI * 2);
+          ctx.arc(x2, y2, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (d.type === "rect") {
+        const rx = Math.min(x1, x2);
+        const ry = Math.min(y1, y2);
+        const rw = Math.max(4, Math.abs(x2 - x1));
+        const rh = Math.max(4, Math.abs(y2 - y1));
+        ctx.fillStyle = isSelected ? "rgba(251, 191, 36, 0.16)" : "rgba(56, 189, 248, 0.13)";
+        ctx.fillRect(rx, ry, rw, rh);
+        ctx.strokeStyle = isSelected ? "#FBBF24" : "#38BDF8";
+        ctx.lineWidth = isSelected ? 1.8 : 1.1;
+        ctx.strokeRect(rx, ry, rw, rh);
+      } else if (d.type === "measure") {
+        const rx = Math.min(x1, x2);
+        const ry = Math.min(y1, y2);
+        const rw = Math.max(4, Math.abs(x2 - x1));
+        const rh = Math.max(4, Math.abs(y2 - y1));
+        const priceDiff = d.p2.price - d.p1.price;
+        const pctDiff = d.p1.price > 0 ? (priceDiff / d.p1.price) * 100 : 0;
+        const up = priceDiff >= 0;
+        ctx.fillStyle = up ? "rgba(16, 185, 129, 0.16)" : "rgba(244, 63, 94, 0.16)";
+        ctx.fillRect(rx, ry, rw, rh);
+        ctx.strokeStyle = up ? "#10B981" : "#F43F5E";
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(rx, ry, rw, rh);
+
+        const barsEst = Math.max(1, Math.round(Math.abs(x2 - x1) / Math.max(1, stepX)));
+        const label = `${up ? "+" : ""}$${priceDiff.toFixed(2)} (${up ? "+" : ""}${pctDiff.toFixed(2)}%) · ${barsEst}b`;
+        ctx.font = "bold 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+        const tw = ctx.measureText(label).width;
+        const lx = rx + rw / 2;
+        const ly = ry + rh / 2;
+        ctx.fillStyle = "rgba(11, 15, 20, 0.92)";
+        ctx.fillRect(lx - tw / 2 - 5, ly - 8, tw + 10, 16);
+        ctx.fillStyle = up ? "#6EE7B7" : "#FDA4AF";
+        ctx.textAlign = "center";
+        ctx.fillText(label, lx, ly + 3.5);
+      }
+      ctx.restore();
+    };
+
+    for (const d of drawings) {
+      drawManualItem(d, false);
+    }
+    if (draftStart && draftPreview && activeTool !== "none" && activeTool !== "select" && activeTool !== "hline") {
+      drawManualItem(
+        { type: activeTool, p1: draftStart, p2: draftPreview },
+        true
+      );
+    }
+
+    // 17. Optional RSI Divergence Pane
+    if (showRsiPane) {
+      const rsiTop = padTop + priceHeight + rsiGap;
+      const rsiToY = (r: number) => rsiTop + ((100 - r) / 100) * rsiHeight;
+
+      ctx.strokeStyle = "#1E293B";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(padLeft, rsiTop, plotW, rsiHeight);
+
+      for (const lvl of [70, 50, 30]) {
+        const y = Math.round(rsiToY(lvl)) + 0.5;
+        ctx.save();
+        ctx.strokeStyle = lvl === 50 ? "#182130" : "rgba(148, 163, 184, 0.25)";
+        ctx.setLineDash(lvl === 50 ? [] : [3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(padLeft, y);
+        ctx.lineTo(padLeft + plotW, y);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.fillStyle = "#7D8CA3";
+        ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "left";
+        ctx.fillText(String(lvl), padLeft + plotW + 6, y + 3);
+      }
+
+      ctx.strokeStyle = "#38BDF8";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      for (let i = startIdx; i < endIdx; i++) {
+        const x = idxToX(i);
+        const y = rsiToY(snapshot.indicators.rsi14[i] ?? 50);
+        if (i === startIdx) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      for (const div of snapshot.indicators.divergences) {
+        if (div.index < startIdx || div.prevIndex >= endIdx) continue;
+        const x1 = Math.max(padLeft, idxToX(div.prevIndex));
+        const y1 = rsiToY(div.rsiStart);
+        const x2 = Math.min(padLeft + plotW, idxToX(div.index));
+        const y2 = rsiToY(div.rsiEnd);
+        ctx.strokeStyle = div.direction === "BULLISH" ? "#10B981" : "#F43F5E";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = "#94A3B8";
+      ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.textAlign = "left";
+      ctx.fillText("RSI(14) + Causal Divergences", padLeft + 6, rsiTop + 12);
+    }
+
+    // 18. Bottom UTC Time Axis
+    const timeY = H - 9;
+    ctx.fillStyle = "#6E7E95";
+    ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+    const labelCount = Math.min(6, Math.max(3, Math.floor(plotW / 125)));
+    const spanSec = slice[count - 1].time - slice[0].time;
+    const showDate = spanSec > 86400;
+    for (let t = 0; t < labelCount; t++) {
+      const localIdx = Math.min(count - 1, Math.round((t * (count - 1)) / (labelCount - 1)));
+      const b = slice[localIdx];
+      let x = idxToX(startIdx + localIdx);
+      if (t === 0) {
+        ctx.textAlign = "left";
+        x = padLeft + 2;
+      } else if (t === labelCount - 1) {
+        ctx.textAlign = "right";
+        x = padLeft + plotW - 2;
+      } else {
+        ctx.textAlign = "center";
+      }
+      ctx.fillText(fmtTime(b.time, showDate), x, timeY);
+    }
+
+    // 19. Hover Crosshair + Axis Price Pill
+    if (hoverIdx !== null && hoverIdx >= startIdx && hoverIdx < endIdx && hoverCoords) {
+      const x = Math.round(idxToX(hoverIdx)) + 0.5;
+      const clampedY = Math.max(padTop, Math.min(padTop + priceHeight, hoverCoords.y));
+      const y = Math.round(clampedY) + 0.5;
+      const hoverPrice = maxP - ((clampedY - padTop) / priceHeight) * span;
+
+      ctx.save();
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.38)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x, padTop);
+      ctx.lineTo(x, H - padBottom);
+      ctx.moveTo(padLeft, y);
+      ctx.lineTo(padLeft + plotW, y);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.fillStyle = "#334155";
+      ctx.fillRect(padLeft + plotW + 2, y - 8, W - (padLeft + plotW) - 5, 16);
+      ctx.fillStyle = "#F8FAFC";
+      ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.textAlign = "left";
+      ctx.fillText(fmtPrice(hoverPrice), padLeft + plotW + 6, y + 3.5);
+    }
+  }, [
+    bars,
+    totalBars,
+    startIdx,
+    endIdx,
+    chartGeom,
+    activePreset,
+    showStructure,
+    showStructureFvg,
+    showAllRawFvgs,
+    showSwingCallouts,
+    showZones,
+    showVolumeProfile,
+    showLevels,
+    showLiquidity,
+    showIfvg,
+    showMirzaOb,
+    showRsiPane,
+    showPredictCone,
+    panOffset,
+    unifiedVerdict,
+    highlightedAlert,
+    highlightedAuditSignal,
+    hoverIdx,
+    hoverCoords,
+    snapshot,
+    drawings,
+    draftStart,
+    draftPreview,
+    selectedDrawingId,
+    timeToX,
+  ]);
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0) return;
+    setDrawMenuOpen(false);
+
+    if (activeTool === "none") {
+      panDragRef.current = {
+        active: true,
+        startX: e.clientX,
+        startOffset: panOffset,
+      };
+      return;
+    }
+
+    const pt = xyToPoint(e.clientX, e.clientY);
+    if (!pt) return;
+
+    if (activeTool === "select") {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      const { padTop, priceHeight, maxP, span } = chartGeom;
+      const pToY = (p: number) => padTop + ((maxP - p) / span) * priceHeight;
+
+      let hit: ChartDrawing | null = null;
+      for (let i = drawings.length - 1; i >= 0; i--) {
+        const d = drawings[i];
+        const x1 = timeToX(d.p1.time);
+        const y1 = pToY(d.p1.price);
+        const x2 = timeToX(d.p2.time);
+        const y2 = pToY(d.p2.price);
+        if (d.type === "hline") {
+          if (Math.abs(py - y1) <= 8 && px >= x1 - 10) {
+            hit = d;
+            break;
+          }
+        } else if (d.type === "trendline") {
+          if (distToSegmentPx(px, py, x1, y1, x2, y2) <= 8) {
+            hit = d;
+            break;
+          }
+        } else {
+          const rx1 = Math.min(x1, x2) - 6;
+          const rx2 = Math.max(x1, x2) + 6;
+          const ry1 = Math.min(y1, y2) - 6;
+          const ry2 = Math.max(y1, y2) + 6;
+          if (px >= rx1 && px <= rx2 && py >= ry1 && py <= ry2) {
+            hit = d;
+            break;
+          }
+        }
+      }
+      setSelectedDrawingId(hit ? hit.id : null);
+      return;
+    }
+
+    if (activeTool === "hline") {
+      const next: ChartDrawing = {
+        id: `draw-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        type: "hline",
+        p1: pt,
+        p2: pt,
+        createdAt: Date.now(),
+      };
+      commitDrawings([...drawings, next]);
+      setActiveTool("none");
+      return;
+    }
+
+    // 2-point tools (trendline, rect, measure)
+    if (!draftStart) {
+      setDraftStart(pt);
+      setDraftPreview(pt);
+    } else {
+      const next: ChartDrawing = {
+        id: `draw-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        type: activeTool,
+        p1: draftStart,
+        p2: pt,
+        createdAt: Date.now(),
+      };
+      commitDrawings([...drawings, next]);
+      setDraftStart(null);
+      setDraftPreview(null);
+      setActiveTool("none");
+    }
+  };
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    setHoverCoords({ x, y });
+
+    if (panDragRef.current.active && activeTool === "none") {
+      const dx = e.clientX - panDragRef.current.startX;
+      const stepX = chartGeom.plotW / Math.max(1, chartGeom.totalSlots || chartGeom.count);
+      const barShift = Math.round(dx / Math.max(2, stepX));
+      const maxOffset = Math.max(0, totalBars - Math.min(totalBars, Math.max(35, visibleCount)));
+      setPanOffset(Math.max(0, Math.min(maxOffset, panDragRef.current.startOffset + barShift)));
+    }
+
+    if (draftStart && activeTool !== "none" && activeTool !== "select" && activeTool !== "hline") {
+      const pt = xyToPoint(e.clientX, e.clientY);
+      if (pt) setDraftPreview(pt);
+    }
+
+    const { padLeft, plotW, count, totalSlots } = chartGeom;
+    const slots = totalSlots || count;
+    if (count <= 0 || x < padLeft || x > padLeft + plotW) {
+      setHoverIdx(null);
+      return;
+    }
+    const stepX = plotW / Math.max(1, slots);
+    const localIdx = Math.floor((x - padLeft) / stepX);
+    if (localIdx >= count) {
+      setHoverIdx(null);
+      return;
+    }
+    const clamped = Math.max(0, Math.min(count - 1, localIdx));
+    setHoverIdx(startIdx + clamped);
+  };
+
+  const handleMouseUp = () => {
+    panDragRef.current.active = false;
+  };
+
+  const resetView = () => {
+    setVisibleCount(95);
+    setPanOffset(0);
+  };
+
+  const toolItems: Array<{
+    id: DrawingTool;
+    labelEn: string;
+    labelFa: string;
+    icon: React.ReactNode;
+  }> = [
+    {
+      id: "trendline",
+      labelEn: "Trendline",
+      labelFa: "خط روند (Trendline)",
+      icon: <TrendIcon className="h-3.5 w-3.5" />,
+    },
+    {
+      id: "hline",
+      labelEn: "Horizontal Level",
+      labelFa: "خط افقی / سطح قیمتی",
+      icon: <Minus className="h-3.5 w-3.5" />,
+    },
+    {
+      id: "rect",
+      labelEn: "Rectangle Zone",
+      labelFa: "ناحیه مستطیلی (Zone)",
+      icon: <Square className="h-3.5 w-3.5" />,
+    },
+    {
+      id: "measure",
+      labelEn: "Price / Bar Measure",
+      labelFa: "اندازه‌گیری قیمت و درصد",
+      icon: <Ruler className="h-3.5 w-3.5" />,
+    },
+    {
+      id: "select",
+      labelEn: "Select / Delete",
+      labelFa: "انتخاب / حذف ترسیم",
+      icon: <MousePointer2 className="h-3.5 w-3.5" />,
+    },
+  ];
+
+  const activeToolMeta = toolItems.find((t) => t.id === activeTool);
+
+  return (
+    <section
+      className="rounded-lg border border-slate-800 bg-[#111722] overflow-hidden scroll-mb-16"
+      data-testid="candlestick-chart-section"
+    >
+      {/* 1-Click Layer Presets Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-[#0F1520] px-4 py-2">
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          role="group"
+          aria-label={isFa ? "پیش‌تنظیم لایه‌های نمودار" : "Chart layer presets"}
+        >
+          <span className="text-[11px] font-medium text-slate-400 me-1">
+            {isFa ? "چیدمان:" : "Preset:"}
+          </span>
+          {(
+            [
+              { id: "clean", labelEn: "Clean SMC", labelFa: "اسمارت مانی تمیز (Clean SMC)" },
+              { id: "mirza", labelEn: "Mirza 1H OB", labelFa: "اوردربلاک ۱ ساعته" },
+              { id: "ifvg", labelEn: "IFVG", labelFa: "ناحیه IFVG" },
+              { id: "liquidity", labelEn: "Liquidity & Macro", labelFa: "نقدینگی و پروفایل" },
+              { id: "all", labelEn: "All", labelFa: "همه لایه‌ها" },
+            ] as const
+          ).map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => applyPreset(p.id)}
+              data-testid={`chart-preset-${p.id}`}
+              className={`rounded-md border px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                activePreset === p.id
+                  ? "border-amber-400/70 bg-amber-500/15 text-amber-200"
+                  : "border-slate-800 bg-[#0D131D] text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              {isFa ? p.labelFa : p.labelEn}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {highlightedAuditSignal && onClearAuditHighlight ? (
+            <button
+              type="button"
+              onClick={onClearAuditHighlight}
+              className="rounded border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-200 hover:bg-amber-500/25 mr-1 whitespace-nowrap"
+            >
+              {isFa
+                ? `لغو تمرکز ممیزی (#${highlightedAuditSignal.barIndex})`
+                : `Clear Audit Focus (#${highlightedAuditSignal.barIndex})`}
+            </button>
+          ) : highlightedAlert && onClearAlertHighlight ? (
+            <button
+              type="button"
+              data-testid="return-unified-verdict-btn"
+              onClick={onClearAlertHighlight}
+              className="rounded border border-sky-500/50 bg-sky-500/15 px-2 py-0.5 text-[11px] text-sky-200 hover:bg-sky-500/25 mr-1 whitespace-nowrap"
+            >
+              {isFa
+                ? `نمایش: ${highlightedAlert.setupName} · بازگشت به برآیند`
+                : `Watch Plotted · Return to Unified Verdict`}
+            </button>
+          ) : (tradeLevels && tradeLevels.action !== "HOLD") || (unifiedVerdict && unifiedVerdict.direction !== "NEUTRAL") ? (
+            <span
+              data-testid="plotting-source-badge"
+              className="rounded border border-slate-700 bg-[#0D131D] px-2 py-0.5 text-[10.5px] text-slate-300 mr-1 whitespace-nowrap"
+            >
+              {isFa
+                ? showLevels
+                  ? "سطوح فعال: ورود / حد ضرر / تارگت"
+                  : "سطوح تصمیم مخفی است"
+                : showLevels
+                  ? "Levels: Entry / SL / TP"
+                  : "Trade Levels Hidden"}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setVisibleCount((c) => Math.max(35, c - 20))}
+            title={isFa ? "بزرگ‌نمایی" : "Zoom in"}
+            aria-label="Zoom in"
+            className="rounded-md border border-slate-800 bg-[#0D131D] p-1 text-slate-300 hover:border-slate-700 hover:text-white"
+          >
+            <ZoomIn className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setVisibleCount((c) => Math.min(totalBars, c + 25))}
+            title={isFa ? "کوچک‌نمایی" : "Zoom out"}
+            aria-label="Zoom out"
+            className="rounded-md border border-slate-800 bg-[#0D131D] p-1 text-slate-300 hover:border-slate-700 hover:text-white"
+          >
+            <ZoomOut className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Granular Overlay Toggles */}
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-800 px-4 py-1.5">
+        {[
+          {
+            id: "trade-levels",
+            label: isFa ? "سطوح ورود / SL / TP" : "Entry / SL / TP",
+            active: showLevels,
+            toggle: () => setShowLevels((v) => !v),
+          },
+          {
+            id: "bos-choch",
+            label: "BOS / CHoCH",
+            active: showStructure,
+            toggle: () => setShowStructure((v) => !v),
+          },
+          {
+            id: "structure-fvg",
+            label: isFa ? "نواحی FVG ساختاری" : "Structure-Linked FVG",
+            active: showStructureFvg,
+            toggle: () => setShowStructureFvg((v) => !v),
+          },
+          {
+            id: "swing-callouts",
+            label: isFa ? "قیمت سوئینگ‌ها" : "Swing Prices",
+            active: showSwingCallouts,
+            toggle: () => setShowSwingCallouts((v) => !v),
+          },
+          {
+            id: "all-raw-fvg",
+            label: isFa ? "سایر نواحی FVG خام" : "All Raw FVGs",
+            active: showAllRawFvgs,
+            toggle: () => setShowAllRawFvgs((v) => !v),
+          },
+          {
+            id: "mirza-ob",
+            label: "Mirza 1H OB",
+            active: showMirzaOb,
+            toggle: () => setShowMirzaOb((v) => !v),
+          },
+          {
+            id: "ifvg",
+            label: "IFVG V2",
+            active: showIfvg,
+            toggle: () => setShowIfvg((v) => !v),
+          },
+          {
+            id: "liquidity",
+            label: isFa ? "نقدینگی (PDH / آسیا)" : "Liquidity (PDH/Asia/$50)",
+            active: showLiquidity,
+            toggle: () => setShowLiquidity((v) => !v),
+          },
+          {
+            id: "volume-profile",
+            label: "Volume Profile",
+            active: showVolumeProfile,
+            toggle: () => setShowVolumeProfile((v) => !v),
+          },
+          {
+            id: "predict-cone",
+            label: isFa ? "کان پیش‌بینی (+۱۲)" : "Predict Cone (+12b)",
+            active: showPredictCone,
+            toggle: () => setShowPredictCone((v) => !v),
+          },
+          {
+            id: "rsi-pane",
+            label: "RSI Pane",
+            active: showRsiPane,
+            toggle: () => setShowRsiPane((v) => !v),
+          },
+        ].map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            data-testid={`chart-toggle-${item.id}`}
+            onClick={item.toggle}
+            aria-pressed={item.active}
+            className={`rounded-md border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
+              item.active
+                ? "border-sky-500/60 bg-sky-500/15 text-sky-200"
+                : "border-slate-800 bg-[#0D131D] text-slate-400 hover:border-slate-700 hover:text-slate-200"
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Compact Top OHLCV + % Change Header Strip */}
+      {activeBar && (
+        <div
+          dir="ltr"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/70 bg-[#0D131D] px-4 py-1.5 text-xs font-mono tabular-nums text-slate-400"
+        >
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <span className="text-slate-100 font-semibold">
+              {snapshot.symbol} · {snapshot.timeframe.toUpperCase()}
+            </span>
+            <span>UTC {fmtTime(activeBar.time, true)}</span>
+            <span>O {fmtPrice(activeBar.open)}</span>
+            <span>H {fmtPrice(activeBar.high)}</span>
+            <span>L {fmtPrice(activeBar.low)}</span>
+            <span className={activeBar.close >= activeBar.open ? "text-emerald-400" : "text-rose-400"}>
+              C {fmtPrice(activeBar.close)}
+            </span>
+            <span className={barPctChange >= 0 ? "text-emerald-400" : "text-rose-400"}>
+              ({barPctChange >= 0 ? "+" : ""}
+              {barPctChange.toFixed(2)}%)
+            </span>
+          </div>
+          <div className="hidden sm:flex items-center gap-2 text-[11px] text-slate-400">
+            <span>EMA20 {activeEma20 ? fmtPrice(activeEma20) : "—"}</span>
+            <span>·</span>
+            <span>RSI {Number.isFinite(activeRsi) ? activeRsi.toFixed(1) : "—"}</span>
+            <span>·</span>
+            <span>RVOL {Number.isFinite(activeRvol) ? `${activeRvol.toFixed(2)}x` : "—"}</span>
+          </div>
+        </div>
+      )}
+
+      {/* High-DPI Canvas + Floating Bottom Corner Controls */}
+      <div ref={containerRef} dir="ltr" className="relative w-full select-none bg-[#0B0F14]">
+        <canvas
+          ref={canvasRef}
+          data-testid="candlestick-canvas"
+          style={{ width: size.width, height: size.height }}
+          onMouseDown={handleMouseDown}
+          onMouseMove={handleMouseMove}
+          onMouseUp={handleMouseUp}
+          onMouseLeave={() => {
+            panDragRef.current.active = false;
+            setHoverIdx(null);
+            setHoverCoords(null);
+          }}
+          className={`block ${
+            activeTool === "none"
+              ? "cursor-grab active:cursor-grabbing"
+              : activeTool === "select"
+                ? "cursor-pointer"
+                : "cursor-crosshair"
+          }`}
+        />
+
+        {/* Active Drawing Prompt Pill (top-left inside canvas when tool active) */}
+        {activeTool !== "none" && activeToolMeta && (
+          <div className="absolute top-2.5 left-3 z-10 flex items-center gap-2 rounded-md border border-amber-400/50 bg-[#0D131D]/95 px-2.5 py-1 text-[11px] text-amber-200 shadow-sm">
+            {activeToolMeta.icon}
+            <span>
+              {isFa ? activeToolMeta.labelFa : activeToolMeta.labelEn}
+              {activeTool === "select"
+                ? selectedDrawingId
+                  ? isFa
+                    ? " · برای حذف Delete بزنید"
+                    : " · Press Delete or trash"
+                  : isFa
+                    ? " · روی ترسیم کلیک کنید"
+                    : " · Click a drawing"
+                : activeTool === "hline"
+                  ? isFa
+                    ? " · روی چارت کلیک کنید"
+                    : " · Click chart to place"
+                  : draftStart
+                    ? isFa
+                      ? " · نقطه دوم را انتخاب کنید"
+                      : " · Click end point"
+                    : isFa
+                      ? " · نقطه اول را انتخاب کنید"
+                      : " · Click start point"}
+            </span>
+            {selectedDrawingId && activeTool === "select" && (
+              <button
+                type="button"
+                onClick={() => {
+                  commitDrawings(drawings.filter((d) => d.id !== selectedDrawingId));
+                  setSelectedDrawingId(null);
+                }}
+                aria-label="Delete selected drawing"
+                className="rounded bg-rose-500/20 px-1.5 py-0.5 text-rose-300 hover:bg-rose-500/35"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTool("none");
+                setDraftStart(null);
+                setDraftPreview(null);
+              }}
+              aria-label="Exit drawing tool"
+              className="text-slate-400 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Top-Right Floating Draw Tool Menu + Undo + Clear (keeps bottom-left level labels unobstructed) */}
+        <div className="absolute top-2.5 right-24 z-20 flex items-center gap-1.5">
+          <div className="relative">
+            <button
+              type="button"
+              data-testid="chart-draw-menu-btn"
+              onClick={() => setDrawMenuOpen((o) => !o)}
+              aria-label={isFa ? "ابزار ترسیم نمودار" : "Drawing tools"}
+              title={isFa ? "ابزار ترسیم" : "Draw tools"}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium backdrop-blur-xs transition-colors ${
+                activeTool !== "none" || drawMenuOpen
+                  ? "border-amber-400/70 bg-amber-500/20 text-amber-200"
+                  : "border-slate-700/90 bg-[#0D131D]/90 text-slate-300 hover:border-slate-600 hover:text-white"
+              }`}
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{isFa ? "ترسیم" : "Draw"}</span>
+            </button>
+
+            {drawMenuOpen && (
+              <div
+                data-testid="chart-draw-popover"
+                className="absolute top-8 right-0 w-48 rounded-md border border-slate-700 bg-[#0D131D] p-1 shadow-xl space-y-0.5"
+              >
+                {toolItems.map((tool) => (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    data-testid={`draw-tool-${tool.id}`}
+                    onClick={() => {
+                      setActiveTool(tool.id);
+                      setDraftStart(null);
+                      setDraftPreview(null);
+                      setDrawMenuOpen(false);
+                    }}
+                    className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] transition-colors ${
+                      activeTool === tool.id
+                        ? "bg-amber-500/20 text-amber-200"
+                        : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                    }`}
+                  >
+                    {tool.icon}
+                    <span>{isFa ? tool.labelFa : tool.labelEn}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            data-testid="chart-draw-undo-btn"
+            onClick={handleUndo}
+            disabled={undoStack.length === 0}
+            aria-label={isFa ? "بازگردانی ترسیم (Ctrl+Z)" : "Undo drawing (Ctrl+Z)"}
+            title={isFa ? "بازگردانی (Ctrl+Z)" : "Undo (Ctrl+Z)"}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-700/90 bg-[#0D131D]/90 px-2 py-1 text-[11px] text-slate-300 hover:border-slate-600 hover:text-white disabled:opacity-40"
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            data-testid="chart-draw-clear-btn"
+            onClick={handleClearDrawings}
+            disabled={drawings.length === 0}
+            aria-label={isFa ? "پاک کردن همه ترسیم‌ها" : "Clear drawings"}
+            title={isFa ? "پاک کردن ترسیم‌ها" : "Clear drawings"}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-700/90 bg-[#0D131D]/90 px-2 py-1 text-[11px] text-slate-300 hover:border-rose-500/60 hover:text-rose-200 disabled:opacity-40"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {/* Bottom-Right Floating Reset View Button */}
+        <button
+          type="button"
+          data-testid="chart-reset-view-btn"
+          onClick={resetView}
+          aria-label={isFa ? "بازنشانی نمای نمودار" : "Reset chart view"}
+          title={isFa ? "بازنشانی نما" : "Reset View"}
+          className="absolute bottom-8 right-24 z-20 inline-flex items-center gap-1.5 rounded-md border border-slate-700/90 bg-[#0D131D]/90 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-sky-500/60 hover:text-sky-200 backdrop-blur-xs transition-colors"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          <span>{isFa ? "بازنشانی نما" : "Reset View"}</span>
+        </button>
+      </div>
+    </section>
+  );
+};

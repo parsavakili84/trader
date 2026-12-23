@@ -1,0 +1,2167 @@
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import {
+  Radar,
+  RefreshCw,
+  Pause,
+  Play,
+  Settings,
+  Radio,
+  Database,
+  ShieldAlert,
+  Info,
+  Languages,
+  ChevronDown,
+  ChevronUp,
+} from "lucide-react";
+import {
+  DEFAULT_USER_CONFIG,
+  PROFILE_TIMEFRAMES,
+  SYMBOL_LABELS,
+  fetchAndAnalyzeSymbol,
+  fetchGoldMacroSnapshot,
+  fetchSiblingTimeframeBars,
+  isForexWeekendUtc,
+} from "./quant/engine";
+import { computeUnifiedConfluence } from "./quant/confluence";
+import { computeMtfAlignment } from "./quant/mtfAlignment";
+import { synthesizeExecutiveVerdict } from "./quant/executiveVerdict";
+import { classifyAssetClass, computeGoldKalmanFairValue } from "./quant/multiAssetQuant";
+import {
+  autoTrackPaperTrade,
+  calculatePositionRisk,
+  closePaperTradeManually,
+  loadPaperTrades,
+  loadRiskCalcSettings,
+  markToMarketPaperTrades,
+  savePaperTrades,
+  saveRiskCalcSettings,
+  summarizePaperTrades,
+  type PaperTrade,
+  type RiskCalcSettings,
+} from "./quant/paperAndRisk";
+import {
+  hydrateRlMemory,
+  loadRlMemory,
+  resetRlMemory,
+  type PersistedRlMemory,
+} from "./quant/deepRlModel";
+import {
+  clearLocalTrainingRuns,
+  createIdleTrainingProgress,
+  loadLocalTrainingRuns,
+  runMultiYearHistoricalCurriculum,
+  saveLocalTrainingRuns,
+} from "./quant/historicalTrainer";
+import {
+  loadDrawingsForScope,
+  saveDrawingsForScope,
+  type ChartDrawing,
+} from "./quant/chartDrawings";
+import {
+  clearCloudTrainingRuns,
+  deleteCloudModelMemory,
+  deleteCloudPaperTradesByIds,
+  ensureUserProfile,
+  isFirebaseConfigured,
+  loadCloudAudioPreferences,
+  loadCloudChartDrawings,
+  loadCloudJournalEntries,
+  loadCloudModelMemory,
+  loadCloudPaperTrades,
+  loadCloudTrainingRuns,
+  loadCloudUserPreferences,
+  saveCloudAudioPreferences,
+  saveCloudChartDrawings,
+  saveCloudJournalEntries,
+  saveCloudModelMemory,
+  saveCloudPaperTrades,
+  saveCloudTrainingRun,
+  saveCloudUserPreferences,
+  signInWithGoogle,
+  signOutUser,
+  subscribeToAuth,
+  type CloudUserPreferences,
+} from "./lib/firebase";
+import {
+  buildWatchlistRowFromSnapshot,
+  scanWatchlistSymbols,
+  type WatchlistRadarRow,
+} from "./quant/watchlistRadar";
+import type { User } from "firebase/auth";
+import {
+  loadJournalEntries,
+  runCausalSignalAudit,
+  saveJournalEntries,
+  upsertJournalEntriesFromSnapshot,
+} from "./quant/signalAuditor";
+import type {
+  AlertCard,
+  AnalysisSnapshot,
+  AuditedSignalRow,
+  DataMode,
+  GoldMacroSnapshot,
+  HistoricalTrainingProgress,
+  HistoricalTrainingRunRecord,
+  JournalEntry,
+  NotificationSettings,
+  OhlcBar,
+  Timeframe,
+  UserConfig,
+  WorkspaceTab,
+} from "./quant/types";
+import { SetupWizard } from "./components/SetupWizard";
+import { CandlestickChart } from "./components/CandlestickChart";
+import { AlertCardList } from "./components/AlertCardList";
+import { BriefingPanel } from "./components/BriefingPanel";
+import { AdvancedResearchView } from "./components/AdvancedResearchView";
+import { MlForecastPanel } from "./components/MlForecastPanel";
+import { GoldFundamentalPanel } from "./components/GoldFundamentalPanel";
+import { SmcPlaybookPanel } from "./components/SmcPlaybookPanel";
+import { ConfluenceVerdictPanel } from "./components/ConfluenceVerdictPanel";
+import { LiquidityAndFeedPanel } from "./components/LiquidityAndFeedPanel";
+import { SignalAuditorPanel } from "./components/SignalAuditorPanel";
+import {
+  NotificationCenter,
+  playAlertTone,
+  type RadarNotificationItem,
+} from "./components/NotificationCenter";
+import { WeekendFooterBar } from "./components/WeekendFooterBar";
+import { AlertSettingsModal } from "./components/AlertSettingsModal";
+import { AudioAlertModal } from "./components/AudioAlertModal";
+import {
+  loadAudioAlertConfig,
+  saveAudioAlertConfig,
+  type AudioAlertConfig,
+} from "./lib/audioAlerts";
+import { ExecutiveDecisionBanner } from "./components/ExecutiveDecisionBanner";
+import { HistoricalTrainingPanel } from "./components/HistoricalTrainingPanel";
+import { MtfAlignmentStrip } from "./components/MtfAlignmentStrip";
+import { WatchlistRadarStrip } from "./components/WatchlistRadarStrip";
+import { MultiAssetQuantPanel } from "./components/MultiAssetQuantPanel";
+
+const STORAGE_KEY = "market_radar_config_v2";
+const NOTIF_SETTINGS_KEY = "market_radar_notif_settings_v1";
+const LANG_STORAGE_KEY = "market_radar_lang_v1";
+const WORKSPACE_TAB_KEY = "market_radar_tab_v1";
+
+const VALID_WORKSPACE_TABS: WorkspaceTab[] = ["overview", "ai_history", "smc_macro", "research"];
+
+const DEFAULT_NOTIF_SETTINGS: NotificationSettings = {
+  minTier: "TIER_1_AND_2",
+  bearishReversalOverride: true,
+  sessionFilter: "ALL_HOURS",
+  cooldownMinutes: 30,
+};
+
+function loadInitialConfig(): UserConfig {
+  const autostart =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("autostart") === "1";
+
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<UserConfig>;
+      const merged: UserConfig = {
+        ...DEFAULT_USER_CONFIG,
+        ...parsed,
+        symbols:
+          Array.isArray(parsed.symbols) && parsed.symbols.length > 0
+            ? parsed.symbols
+            : DEFAULT_USER_CONFIG.symbols,
+      };
+      if (autostart) merged.wizardCompleted = true;
+      return merged;
+    }
+  } catch {
+    // ignore corrupted localStorage
+  }
+  return {
+    ...DEFAULT_USER_CONFIG,
+    wizardCompleted: autostart,
+  };
+}
+
+function loadNotifSettings(): NotificationSettings {
+  try {
+    const raw = window.localStorage.getItem(NOTIF_SETTINGS_KEY);
+    if (raw) {
+      return { ...DEFAULT_NOTIF_SETTINGS, ...(JSON.parse(raw) as Partial<NotificationSettings>) };
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_NOTIF_SETTINGS;
+}
+
+function loadInitialLang(): "en" | "fa" {
+  if (typeof window === "undefined") return "en";
+  try {
+    const qsLang = new URLSearchParams(window.location.search).get("lang");
+    if (qsLang === "fa" || qsLang === "en") return qsLang;
+    const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
+    if (saved === "fa" || saved === "en") return saved;
+  } catch {
+    // ignore
+  }
+  return "en";
+}
+
+function loadInitialWorkspaceTab(): WorkspaceTab {
+  if (typeof window === "undefined") return "overview";
+  try {
+    const qsTab = new URLSearchParams(window.location.search).get("tab") as WorkspaceTab | null;
+    if (qsTab && VALID_WORKSPACE_TABS.includes(qsTab)) return qsTab;
+    const saved = window.localStorage.getItem(WORKSPACE_TAB_KEY) as WorkspaceTab | null;
+    if (saved && VALID_WORKSPACE_TABS.includes(saved)) return saved;
+  } catch {
+    // ignore
+  }
+  return "overview";
+}
+
+function mergeJournalLists(localList: JournalEntry[], cloudList: JournalEntry[]): JournalEntry[] {
+  const byId = new Map<string, JournalEntry>();
+  for (const item of localList) {
+    byId.set(item.id, item);
+  }
+  for (const item of cloudList) {
+    const existing = byId.get(item.id);
+    if (!existing || (existing.outcomeStatus === "PENDING" && item.outcomeStatus !== "PENDING")) {
+      byId.set(item.id, item);
+    }
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => b.signalTimeSec - a.signalTimeSec)
+    .slice(0, 120);
+}
+
+function mergePaperTradeLists(localList: PaperTrade[], cloudList: PaperTrade[]): PaperTrade[] {
+  const byId = new Map<string, PaperTrade>();
+  for (const t of localList) {
+    byId.set(t.id, t);
+  }
+  for (const t of cloudList) {
+    const existing = byId.get(t.id);
+    if (!existing || (existing.status === "OPEN" && t.status !== "OPEN")) {
+      byId.set(t.id, t);
+    }
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => b.openedBarTime - a.openedBarTime)
+    .slice(0, 60);
+}
+
+export const App: React.FC = () => {
+  const [config, setConfig] = useState<UserConfig>(() => loadInitialConfig());
+  const [showSettings, setShowSettings] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      const qs = new URLSearchParams(window.location.search);
+      if (qs.get("autostart") === "1") return false;
+    }
+    return !config.wizardCompleted;
+  });
+  const [showAlertSettings, setShowAlertSettings] = useState<boolean>(false);
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>(() => loadInitialWorkspaceTab());
+  const [lang, setLang] = useState<"en" | "fa">(() => loadInitialLang());
+
+  const profileInfo = PROFILE_TIMEFRAMES[config.timeframeProfile] ?? PROFILE_TIMEFRAMES.swing;
+  const [selectedSymbol, setSelectedSymbol] = useState<string>(config.symbols[0] ?? "XAUUSD");
+  const [selectedTimeframe, setSelectedTimeframe] = useState<Timeframe>(profileInfo.defaultTf);
+  const [dataMode, setDataMode] = useState<DataMode>(config.preferredMode);
+
+  const [paused, setPaused] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [snapshot, setSnapshot] = useState<AnalysisSnapshot | null>(null);
+  const [highlightedAlertId, setHighlightedAlertId] = useState<string | null>(null);
+  const [highlightedAuditRow, setHighlightedAuditRow] = useState<AuditedSignalRow | null>(null);
+
+  // Gold Macro & USD Blackout state
+  const [macro, setMacro] = useState<GoldMacroSnapshot | null>(null);
+  const [macroLoading, setMacroLoading] = useState(false);
+  const [blackoutWindowMin, setBlackoutWindowMin] = useState(45);
+  const [manualTestEventActive, setManualTestEventActive] = useState(false);
+
+  // Signal Auditor Spread, Alert Journal & Cloud Chart Drawings Sync state
+  const [auditorSpreadUsd, setAuditorSpreadUsd] = useState(0.35);
+  const [journal, setJournal] = useState<JournalEntry[]>(() => loadJournalEntries());
+  const [drawingsSyncNonce, setDrawingsSyncNonce] = useState(0);
+
+  // Multi-Timeframe (4H / 1H / 15M) Sibling Bars Cache
+  const [siblingBars, setSiblingBars] = useState<{
+    symbol: string;
+    bars4h: OhlcBar[] | null;
+    bars1h: OhlcBar[] | null;
+    bars15m: OhlcBar[] | null;
+    source4h: DataMode | "missing";
+    source1h: DataMode | "missing";
+    source15m: DataMode | "missing";
+  }>({
+    symbol: selectedSymbol,
+    bars4h: null,
+    bars1h: null,
+    bars15m: null,
+    source4h: "missing",
+    source1h: "missing",
+    source15m: "missing",
+  });
+  const [mtfLoading, setMtfLoading] = useState(false);
+
+  // Account-based Risk Calculator & Auto Paper Trade Tracker (localStorage + Firestore sync)
+  const [riskSettings, setRiskSettings] = useState<RiskCalcSettings>(() => loadRiskCalcSettings());
+  const [paperTrades, setPaperTrades] = useState<PaperTrade[]>(() => loadPaperTrades());
+
+  // Multi-Symbol Watchlist Radar Scanner state
+  const [watchlistRows, setWatchlistRows] = useState<Record<string, WatchlistRadarRow>>({});
+  const [watchlistScanning, setWatchlistScanning] = useState(false);
+  const [watchlistLastUtc, setWatchlistLastUtc] = useState<string | null>(null);
+  const watchlistAbortRef = useRef<AbortController | null>(null);
+
+  // Overview collapsible section state (primary verdict + chart + primary alert first)
+  const [showConfluenceDetails, setShowConfluenceDetails] = useState(false);
+  const [showAltScenarios, setShowAltScenarios] = useState(false);
+
+  // Firebase Auth, Persistent Model Memory & Multi-Year Historical Training state
+  const [authReady, setAuthReady] = useState(!isFirebaseConfigured);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [cloudLoading, setCloudLoading] = useState(false);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [rlMemory, setRlMemory] = useState<PersistedRlMemory>(() =>
+    loadRlMemory(selectedSymbol)
+  );
+  const [trainingRuns, setTrainingRuns] = useState<HistoricalTrainingRunRecord[]>(() =>
+    loadLocalTrainingRuns(selectedSymbol)
+  );
+  const [trainingProgress, setTrainingProgress] = useState<HistoricalTrainingProgress>(() =>
+    createIdleTrainingProgress()
+  );
+  const trainAbortRef = useRef<AbortController | null>(null);
+  const autoTrainedSymbolsRef = useRef<Set<string>>(new Set());
+  const lastCloudSavedSigRef = useRef<string>("");
+  const lastPrefsSavedSigRef = useRef<string>("");
+  const lastAudioSavedSigRef = useRef<string>("");
+  const prefsHydratedRef = useRef<boolean>(false);
+  const syncedJournalSigsRef = useRef<Map<string, string>>(new Map());
+  const syncedPaperSigsRef = useRef<Map<string, string>>(new Map());
+  const drawingsSaveTimerRef = useRef<number | null>(null);
+
+  // Notification & Smart Filter state
+  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [audioConfig, setAudioConfig] = useState<AudioAlertConfig>(() => loadAudioAlertConfig());
+  const [showAudioCustomizer, setShowAudioCustomizer] = useState(false);
+  const [notifSettings, setNotifSettings] = useState<NotificationSettings>(() =>
+    loadNotifSettings()
+  );
+  const [permissionState, setPermissionState] = useState<string>(() =>
+    typeof window !== "undefined" && "Notification" in window
+      ? Notification.permission
+      : "in-app only"
+  );
+  const [notifications, setNotifications] = useState<RadarNotificationItem[]>([]);
+  const zoneCooldownRef = useRef<Map<string, number>>(new Map());
+
+  const dispatchNotification = useCallback(
+    (item: Omit<RadarNotificationItem, "id" | "timestampUtc">, zoneCooldownKey?: string) => {
+      if (zoneCooldownKey) {
+        const now = Date.now();
+        const prevTs = zoneCooldownRef.current.get(zoneCooldownKey) ?? 0;
+        if (now - prevTs < notifSettings.cooldownMinutes * 60_000) {
+          return;
+        }
+        zoneCooldownRef.current.set(zoneCooldownKey, now);
+      }
+
+      const full: RadarNotificationItem = {
+        ...item,
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        timestampUtc: new Date().toISOString(),
+      };
+      setNotifications((prev) => [full, ...prev].slice(0, 12));
+
+      if (soundEnabled) {
+        playAlertTone(item.kind, audioConfig);
+      }
+      if (
+        notificationsEnabled &&
+        typeof window !== "undefined" &&
+        "Notification" in window &&
+        Notification.permission === "granted"
+      ) {
+        try {
+          new Notification(item.title, { body: item.body });
+        } catch {
+          // ignore desktop notification errors in restricted iframes
+        }
+      }
+    },
+    [notificationsEnabled, soundEnabled, audioConfig, notifSettings.cooldownMinutes]
+  );
+
+  // Persist config, language, active tab & notification settings locally
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+    } catch {
+      // ignore quota/private mode errors
+    }
+  }, [config]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(NOTIF_SETTINGS_KEY, JSON.stringify(notifSettings));
+    } catch {
+      // ignore
+    }
+  }, [notifSettings]);
+
+  useEffect(() => {
+    saveAudioAlertConfig(audioConfig);
+  }, [audioConfig]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LANG_STORAGE_KEY, lang);
+    } catch {
+      // ignore
+    }
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = lang;
+      document.documentElement.dir = lang === "fa" ? "rtl" : "ltr";
+    }
+  }, [lang]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(WORKSPACE_TAB_KEY, activeTab);
+    } catch {
+      // ignore
+    }
+  }, [activeTab]);
+
+  // Keep symbol/timeframe synced when user updates settings
+  useEffect(() => {
+    if (!config.symbols.includes(selectedSymbol)) {
+      setSelectedSymbol(config.symbols[0] ?? "XAUUSD");
+    }
+    const allowedTfs = PROFILE_TIMEFRAMES[config.timeframeProfile].timeframes;
+    if (!allowedTfs.includes(selectedTimeframe)) {
+      setSelectedTimeframe(PROFILE_TIMEFRAMES[config.timeframeProfile].defaultTf);
+    }
+  }, [config.symbols, config.timeframeProfile, selectedSymbol, selectedTimeframe]);
+
+  const loadMacro = useCallback(async () => {
+    setMacroLoading(true);
+    try {
+      const nextMacro = await fetchGoldMacroSnapshot();
+      setMacro(nextMacro);
+    } finally {
+      setMacroLoading(false);
+    }
+  }, []);
+
+  const htfContextRef = useRef<ReturnType<typeof computeMtfAlignment>["htfMlContext"]>(null);
+  const macroBiasRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    macroBiasRef.current = macro?.biasScore ?? null;
+  }, [macro]);
+
+  const loadSiblingMtfBars = useCallback(async () => {
+    setMtfLoading(true);
+    try {
+      const [res4h, res1h, res15m] = await Promise.all([
+        fetchSiblingTimeframeBars({
+          symbol: selectedSymbol,
+          timeframe: "4h",
+          primaryVenue: config.primaryVenue,
+          mode: dataMode,
+          limit: 140,
+        }),
+        fetchSiblingTimeframeBars({
+          symbol: selectedSymbol,
+          timeframe: "1h",
+          primaryVenue: config.primaryVenue,
+          mode: dataMode,
+          limit: 140,
+        }),
+        fetchSiblingTimeframeBars({
+          symbol: selectedSymbol,
+          timeframe: "15m",
+          primaryVenue: config.primaryVenue,
+          mode: dataMode,
+          limit: 140,
+        }),
+      ]);
+      setSiblingBars({
+        symbol: selectedSymbol,
+        bars4h: res4h.bars,
+        bars1h: res1h.bars,
+        bars15m: res15m.bars,
+        source4h: res4h.dataSource,
+        source1h: res1h.dataSource,
+        source15m: res15m.dataSource,
+      });
+    } finally {
+      setMtfLoading(false);
+    }
+  }, [selectedSymbol, config.primaryVenue, dataMode]);
+
+  const selectedSymbolRef = useRef<string>(selectedSymbol);
+  const scanReqIdRef = useRef<number>(0);
+  useEffect(() => {
+    selectedSymbolRef.current = selectedSymbol;
+  }, [selectedSymbol]);
+
+  const runScan = useCallback(async () => {
+    const reqId = ++scanReqIdRef.current;
+    const targetSymbol = selectedSymbol;
+    setScanning(true);
+    try {
+      const next = await fetchAndAnalyzeSymbol({
+        symbol: targetSymbol,
+        timeframe: selectedTimeframe,
+        primaryVenue: config.primaryVenue,
+        mode: dataMode,
+        htfContext: htfContextRef.current,
+        macroBiasScore: macroBiasRef.current,
+        macro: macroRef.current,
+      });
+      if (reqId !== scanReqIdRef.current || selectedSymbolRef.current !== targetSymbol) {
+        return;
+      }
+      setSnapshot(next);
+      setRlMemory(loadRlMemory(targetSymbol));
+      setHighlightedAlertId(null);
+      setHighlightedAuditRow(null);
+    } finally {
+      if (reqId === scanReqIdRef.current) {
+        setScanning(false);
+      }
+    }
+  }, [selectedSymbol, selectedTimeframe, config.primaryVenue, dataMode]);
+
+  // Subscribe to Firebase Auth state
+  useEffect(() => {
+    if (!isFirebaseConfigured) {
+      setAuthReady(true);
+      return;
+    }
+    const unsubscribe = subscribeToAuth((u) => {
+      setAuthUser(u);
+      setAuthReady(true);
+      if (!u) {
+        prefsHydratedRef.current = false;
+        syncedJournalSigsRef.current.clear();
+        syncedPaperSigsRef.current.clear();
+        lastAudioSavedSigRef.current = "";
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  // Load local memory & runs immediately on symbol switch
+  useEffect(() => {
+    setRlMemory(loadRlMemory(selectedSymbol));
+    setTrainingRuns(loadLocalTrainingRuns(selectedSymbol));
+    setCloudError(null);
+  }, [selectedSymbol]);
+
+  // Build normalized CloudUserPreferences snapshot for comparison & saving
+  const currentCloudPrefs: CloudUserPreferences = useMemo(
+    () => ({
+      lang,
+      watchlistPreset: config.watchlistPreset,
+      symbols: config.symbols,
+      primaryVenue: config.primaryVenue,
+      timeframeProfile: config.timeframeProfile,
+      scanIntervalSec: config.scanIntervalSec,
+      preferredMode: dataMode,
+      wizardCompleted: config.wizardCompleted,
+      auditorSpreadUsd,
+      blackoutWindowMin,
+      activeWorkspaceTab: activeTab,
+      notifSettings,
+    }),
+    [
+      lang,
+      config.watchlistPreset,
+      config.symbols,
+      config.primaryVenue,
+      config.timeframeProfile,
+      config.scanIntervalSec,
+      config.wizardCompleted,
+      dataMode,
+      auditorSpreadUsd,
+      blackoutWindowMin,
+      activeTab,
+      notifSettings,
+    ]
+  );
+
+  // Hydrate Cloud UserPreferences + Alert Journal once upon sign-in
+  useEffect(() => {
+    if (!authReady || !authUser) return;
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        await ensureUserProfile(authUser);
+        const [cloudPrefs, cloudJournal, cloudAudio, cloudPapers] = await Promise.all([
+          loadCloudUserPreferences(authUser.uid),
+          loadCloudJournalEntries(authUser.uid),
+          loadCloudAudioPreferences(authUser.uid),
+          loadCloudPaperTrades(authUser.uid),
+        ]);
+        if (cancelled) return;
+
+        if (cloudPrefs) {
+          lastPrefsSavedSigRef.current = JSON.stringify(cloudPrefs);
+          setLang(cloudPrefs.lang);
+          setActiveTab(cloudPrefs.activeWorkspaceTab);
+          setAuditorSpreadUsd(cloudPrefs.auditorSpreadUsd);
+          setBlackoutWindowMin(cloudPrefs.blackoutWindowMin);
+          setDataMode(cloudPrefs.preferredMode);
+          setNotifSettings(cloudPrefs.notifSettings);
+          setConfig((prev) => ({
+            ...prev,
+            watchlistPreset: cloudPrefs.watchlistPreset,
+            symbols: cloudPrefs.symbols,
+            primaryVenue: cloudPrefs.primaryVenue,
+            timeframeProfile: cloudPrefs.timeframeProfile,
+            scanIntervalSec: cloudPrefs.scanIntervalSec,
+            preferredMode: cloudPrefs.preferredMode,
+            wizardCompleted: prev.wizardCompleted || cloudPrefs.wizardCompleted,
+          }));
+          if (cloudPrefs.wizardCompleted) {
+            setShowSettings(false);
+          }
+        } else {
+          await saveCloudUserPreferences(authUser.uid, currentCloudPrefs);
+          lastPrefsSavedSigRef.current = JSON.stringify(currentCloudPrefs);
+        }
+
+        if (cloudAudio) {
+          lastAudioSavedSigRef.current = JSON.stringify(cloudAudio);
+          setAudioConfig(cloudAudio);
+          saveAudioAlertConfig(cloudAudio);
+        } else {
+          await saveCloudAudioPreferences(authUser.uid, audioConfig);
+          lastAudioSavedSigRef.current = JSON.stringify(audioConfig);
+        }
+
+        prefsHydratedRef.current = true;
+
+        if (cloudJournal.length > 0) {
+          for (const e of cloudJournal) {
+            const safeId = e.id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 128);
+            syncedJournalSigsRef.current.set(
+              safeId,
+              `${e.outcomeStatus}:${e.netR ?? "n"}:${e.mfeR ?? "n"}:${e.maeR ?? "n"}`
+            );
+          }
+          setJournal((prev) => {
+            const merged = mergeJournalLists(prev, cloudJournal);
+            saveJournalEntries(merged);
+            return merged;
+          });
+        }
+
+        if (cloudPapers.length > 0) {
+          for (const p of cloudPapers) {
+            const safeId = p.id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 128);
+            syncedPaperSigsRef.current.set(
+              safeId,
+              p.status === "OPEN"
+                ? `OPEN:${Math.round(p.unrealizedR * 4) / 4}`
+                : `${p.status}:${p.realizedR ?? "n"}:${p.realizedUsd ?? "n"}:${p.closedAtUtc ?? "n"}`
+            );
+          }
+          setPaperTrades((prev) => {
+            const merged = mergePaperTradeLists(prev, cloudPapers);
+            savePaperTrades(merged);
+            return merged;
+          });
+        }
+      } catch {
+        prefsHydratedRef.current = true;
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+    // Intentionally run once per signed-in user session
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authReady, authUser]);
+
+  // Debounced cloud save for UserPreferences whenever settings/lang/tab change
+  useEffect(() => {
+    if (!authReady || !authUser || !prefsHydratedRef.current) return;
+    const sig = JSON.stringify(currentCloudPrefs);
+    if (sig === lastPrefsSavedSigRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          await ensureUserProfile(authUser);
+          await saveCloudUserPreferences(authUser.uid, currentCloudPrefs);
+          lastPrefsSavedSigRef.current = sig;
+        } catch {
+          // non-blocking background preferences sync
+        }
+      })();
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [authReady, authUser, currentCloudPrefs]);
+
+  // Debounced cloud save for Custom Audio Alert Chime Preferences
+  useEffect(() => {
+    if (!authReady || !authUser || !prefsHydratedRef.current) return;
+    const sig = JSON.stringify(audioConfig);
+    if (sig === lastAudioSavedSigRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          await ensureUserProfile(authUser);
+          await saveCloudAudioPreferences(authUser.uid, audioConfig);
+          lastAudioSavedSigRef.current = sig;
+        } catch {
+          // non-blocking background audio preferences sync
+        }
+      })();
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [authReady, authUser, audioConfig]);
+
+  // Hydrate Cloud Chart Drawings for active symbol + timeframe
+  useEffect(() => {
+    if (!authReady || !authUser) return;
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        await ensureUserProfile(authUser);
+        const cloudDrawings = await loadCloudChartDrawings(
+          authUser.uid,
+          selectedSymbol,
+          selectedTimeframe
+        );
+        if (cancelled) return;
+        const localDrawings = loadDrawingsForScope(selectedSymbol, selectedTimeframe);
+        if (cloudDrawings && (cloudDrawings.length > 0 || localDrawings.length === 0)) {
+          saveDrawingsForScope(selectedSymbol, selectedTimeframe, cloudDrawings);
+          setDrawingsSyncNonce((n) => n + 1);
+        } else if (localDrawings.length > 0) {
+          await saveCloudChartDrawings(authUser.uid, selectedSymbol, selectedTimeframe, localDrawings);
+        }
+      } catch {
+        // non-blocking background drawings hydrate
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, authUser, selectedSymbol, selectedTimeframe]);
+
+  // Debounced save for committed manual chart drawings (never on drag)
+  const handleDrawingsCommitted = useCallback(
+    (sym: string, tf: string, drawings: ChartDrawing[]) => {
+      if (!authUser) return;
+      if (drawingsSaveTimerRef.current !== null) {
+        window.clearTimeout(drawingsSaveTimerRef.current);
+      }
+      drawingsSaveTimerRef.current = window.setTimeout(() => {
+        drawingsSaveTimerRef.current = null;
+        void (async () => {
+          try {
+            await ensureUserProfile(authUser);
+            await saveCloudChartDrawings(authUser.uid, sym, tf, drawings);
+          } catch {
+            // non-blocking background save
+          }
+        })();
+      }, 1200);
+    },
+    [authUser]
+  );
+
+  // Debounced cloud sync for newly added or resolved Alert Journal entries
+  useEffect(() => {
+    if (!authReady || !authUser || !prefsHydratedRef.current || journal.length === 0) return;
+
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          await ensureUserProfile(authUser);
+          await saveCloudJournalEntries(authUser.uid, journal, syncedJournalSigsRef.current);
+        } catch {
+          // non-blocking background journal sync
+        }
+      })();
+    }, 2200);
+
+    return () => window.clearTimeout(timer);
+  }, [authReady, authUser, journal]);
+
+  // Debounced cloud sync for auto-tracked paper trades
+  useEffect(() => {
+    if (!authReady || !authUser || !prefsHydratedRef.current || paperTrades.length === 0) return;
+
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          await ensureUserProfile(authUser);
+          await saveCloudPaperTrades(authUser.uid, paperTrades, syncedPaperSigsRef.current);
+        } catch {
+          // non-blocking background paper trades sync
+        }
+      })();
+    }, 2000);
+
+    return () => window.clearTimeout(timer);
+  }, [authReady, authUser, paperTrades]);
+
+  const syncCloudMemoryForSymbol = useCallback(
+    async (user: User, sym: string) => {
+      setCloudLoading(true);
+      setCloudError(null);
+      try {
+        await ensureUserProfile(user);
+        const [cloudMem, cloudRuns] = await Promise.all([
+          loadCloudModelMemory(user.uid, sym),
+          loadCloudTrainingRuns(user.uid, sym),
+        ]);
+        const localMem = loadRlMemory(sym);
+        if (
+          cloudMem &&
+          (cloudMem.episodesLearned >= localMem.episodesLearned ||
+            (cloudMem.deepTrainingCompleted && !localMem.deepTrainingCompleted) ||
+            (cloudMem.multiYearMl && !localMem.multiYearMl))
+        ) {
+          const hydrated = hydrateRlMemory(sym, cloudMem);
+          setRlMemory(hydrated);
+          lastCloudSavedSigRef.current = `${sym}:${hydrated.episodesLearned}:${hydrated.scansCount}:${hydrated.totalBarsTrained}:${hydrated.multiYearMl?.trainedAtUtc ?? ""}`;
+          void runScan();
+        } else if (localMem.episodesLearned > 0 || localMem.multiYearMl) {
+          await saveCloudModelMemory(user.uid, sym, localMem);
+          lastCloudSavedSigRef.current = `${sym}:${localMem.episodesLearned}:${localMem.scansCount}:${localMem.totalBarsTrained}:${localMem.multiYearMl?.trainedAtUtc ?? ""}`;
+        }
+
+        if (cloudRuns.length > 0) {
+          setTrainingRuns(cloudRuns);
+          saveLocalTrainingRuns(sym, cloudRuns);
+        }
+      } catch {
+        setCloudError(
+          lang === "fa"
+            ? "همگام‌سازی حافظه با دیتابیس ابری با خطا مواجه شد. حافظه محلی همچنان فعال است."
+            : "Could not sync saved model memory with cloud database. Local memory remains active."
+        );
+      } finally {
+        setCloudLoading(false);
+      }
+    },
+    [lang, runScan]
+  );
+
+  // Hydrate persisted cloud model memory & runs when signed in
+  useEffect(() => {
+    if (!authReady || !authUser) return;
+    void syncCloudMemoryForSymbol(authUser, selectedSymbol);
+  }, [authReady, authUser, selectedSymbol, syncCloudMemoryForSymbol]);
+
+  // Debounced incremental cloud save after live scans (prevents excessive writes)
+  useEffect(() => {
+    if (!authReady || !authUser || trainingProgress.running || cloudLoading) return;
+    if (rlMemory.episodesLearned <= 0 && !rlMemory.multiYearMl) return;
+    const sig = `${selectedSymbol}:${rlMemory.episodesLearned}:${rlMemory.scansCount}:${rlMemory.totalBarsTrained}:${rlMemory.multiYearMl?.trainedAtUtc ?? ""}`;
+    if (sig === lastCloudSavedSigRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          await ensureUserProfile(authUser);
+          await saveCloudModelMemory(authUser.uid, selectedSymbol, rlMemory);
+          lastCloudSavedSigRef.current = sig;
+        } catch {
+          // Non-blocking background sync error; user can retry explicitly
+        }
+      })();
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [authReady, authUser, selectedSymbol, rlMemory, trainingProgress.running, cloudLoading]);
+
+  const handleSignInGoogle = useCallback(async () => {
+    setAuthBusy(true);
+    setCloudError(null);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (!msg.includes("popup-closed-by-user")) {
+        setCloudError(
+          lang === "fa"
+            ? "ورود با حساب گوگل تکمیل نشد. لطفاً مجدداً تلاش کنید."
+            : "Google sign-in could not be completed. Please try again."
+        );
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [lang]);
+
+  const handleSignOutGoogle = useCallback(async () => {
+    setAuthBusy(true);
+    try {
+      await signOutUser();
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
+
+  const handleStartHistoricalTraining = useCallback(async () => {
+    if (trainAbortRef.current) {
+      trainAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    trainAbortRef.current = controller;
+    setCloudError(null);
+    autoTrainedSymbolsRef.current.add(selectedSymbol);
+
+    try {
+      const { memory: trainedMem, runDraft } = await runMultiYearHistoricalCurriculum({
+        symbol: selectedSymbol,
+        mode: dataMode,
+        spreadUsd: auditorSpreadUsd,
+        baseMemory: loadRlMemory(selectedSymbol),
+        signal: controller.signal,
+        onProgress: (p) => setTrainingProgress(p),
+      });
+
+      const hydrated = hydrateRlMemory(selectedSymbol, trainedMem);
+      setRlMemory(hydrated);
+
+      let savedRun: HistoricalTrainingRunRecord = {
+        ...runDraft,
+        id: `local_${selectedSymbol}_${Date.now()}`,
+        createdAtUtc: new Date().toISOString(),
+        persistedToCloud: false,
+      };
+
+      if (authUser) {
+        try {
+          await ensureUserProfile(authUser);
+          await saveCloudModelMemory(authUser.uid, selectedSymbol, hydrated);
+          lastCloudSavedSigRef.current = `${selectedSymbol}:${hydrated.episodesLearned}:${hydrated.scansCount}:${hydrated.totalBarsTrained}:${hydrated.multiYearMl?.trainedAtUtc ?? ""}`;
+          savedRun = await saveCloudTrainingRun(authUser.uid, runDraft);
+        } catch {
+          setCloudError(
+            lang === "fa"
+              ? "آموزش کامل شد و در حافظه محلی ذخیره گردید، اما ارسال به دیتابیس ابری ناموفق بود."
+              : "Historical training completed and saved locally, but cloud sync failed."
+          );
+        }
+      }
+
+      const targetSymbol = selectedSymbol;
+      if (selectedSymbolRef.current === targetSymbol) {
+        setTrainingRuns((prev) => {
+          const nextRuns = [savedRun, ...prev].slice(0, 25);
+          saveLocalTrainingRuns(targetSymbol, nextRuns);
+          return nextRuns;
+        });
+      } else {
+        const existingRuns = loadLocalTrainingRuns(targetSymbol);
+        saveLocalTrainingRuns(targetSymbol, [savedRun, ...existingRuns].slice(0, 25));
+      }
+
+      setTrainingProgress(createIdleTrainingProgress());
+      if (selectedSymbolRef.current === targetSymbol) {
+        await runScan();
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Historical training failed.";
+      const wasAborted = controller.signal.aborted || msg.includes("cancelled");
+      setTrainingProgress({
+        ...createIdleTrainingProgress(),
+        error: wasAborted
+          ? null
+          : lang === "fa"
+            ? "خطا در دریافت یا پردازش تاریخچه چندساله. لطفاً دوباره تلاش کنید."
+            : msg,
+      });
+    } finally {
+      if (trainAbortRef.current === controller) {
+        trainAbortRef.current = null;
+      }
+    }
+  }, [selectedSymbol, dataMode, auditorSpreadUsd, authUser, lang, runScan]);
+
+  const handleCancelHistoricalTraining = useCallback(() => {
+    trainAbortRef.current?.abort();
+    setTrainingProgress(createIdleTrainingProgress());
+  }, []);
+
+  const handleResetSavedMemory = useCallback(async () => {
+    autoTrainedSymbolsRef.current.add(selectedSymbol);
+    const empty = resetRlMemory(selectedSymbol);
+    clearLocalTrainingRuns(selectedSymbol);
+    setRlMemory(empty);
+    setTrainingRuns([]);
+    lastCloudSavedSigRef.current = "";
+
+    if (authUser) {
+      try {
+        await deleteCloudModelMemory(authUser.uid, selectedSymbol);
+        await clearCloudTrainingRuns(authUser.uid, selectedSymbol);
+      } catch {
+        setCloudError(
+          lang === "fa"
+            ? "حافظه محلی پاک شد اما حذف نسخه ابری با خطا مواجه شد."
+            : "Local memory cleared, but cloud cleanup encountered an error."
+        );
+      }
+    }
+    void runScan();
+  }, [selectedSymbol, authUser, lang, runScan]);
+
+  // Automatic initial multi-year historical learning when symbol lacks deep training or multi-year ML weights
+  useEffect(() => {
+    if (!authReady || cloudLoading || !snapshot || trainingProgress.running) return;
+    if (rlMemory.deepTrainingCompleted && rlMemory.multiYearMl) return;
+    if (autoTrainedSymbolsRef.current.has(selectedSymbol)) return;
+
+    autoTrainedSymbolsRef.current.add(selectedSymbol);
+    const id = window.setTimeout(() => {
+      void handleStartHistoricalTraining();
+    }, 350);
+    return () => window.clearTimeout(id);
+  }, [
+    authReady,
+    cloudLoading,
+    snapshot,
+    trainingProgress.running,
+    rlMemory.deepTrainingCompleted,
+    rlMemory.multiYearMl,
+    selectedSymbol,
+    handleStartHistoricalTraining,
+  ]);
+
+  useEffect(() => {
+    void runScan();
+  }, [runScan]);
+
+  useEffect(() => {
+    void loadMacro();
+  }, [loadMacro]);
+
+  useEffect(() => {
+    void loadSiblingMtfBars();
+  }, [loadSiblingMtfBars]);
+
+  // Persist risk settings & paper trades locally
+  useEffect(() => {
+    saveRiskCalcSettings(riskSettings);
+  }, [riskSettings]);
+
+  useEffect(() => {
+    savePaperTrades(paperTrades);
+  }, [paperTrades]);
+
+  const macroRef = useRef<GoldMacroSnapshot | null>(null);
+  const snapshotRef = useRef<AnalysisSnapshot | null>(null);
+  useEffect(() => {
+    macroRef.current = macro;
+  }, [macro]);
+  useEffect(() => {
+    snapshotRef.current = snapshot;
+  }, [snapshot]);
+
+  const watchlistSymbolsKey = config.symbols.slice(0, 6).join(",");
+  const runWatchlistScan = useCallback(async () => {
+    if (watchlistAbortRef.current) {
+      watchlistAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    watchlistAbortRef.current = controller;
+    setWatchlistScanning(true);
+    try {
+      const syms = watchlistSymbolsKey.split(",").filter(Boolean);
+      await scanWatchlistSymbols({
+        symbols: syms,
+        timeframe: selectedTimeframe,
+        primaryVenue: config.primaryVenue,
+        mode: dataMode,
+        macro: macroRef.current,
+        blackoutWindowMinutes: blackoutWindowMin,
+        manualUsdEventOffsetMinutes: manualTestEventActive ? 15 : null,
+        activeSnapshot: snapshotRef.current,
+        signal: controller.signal,
+        onRow: (row) => {
+          setWatchlistRows((prev) => ({ ...prev, [row.symbol]: row }));
+        },
+      });
+      if (!controller.signal.aborted) {
+        setWatchlistLastUtc(new Date().toISOString());
+      }
+    } finally {
+      if (watchlistAbortRef.current === controller) {
+        watchlistAbortRef.current = null;
+        setWatchlistScanning(false);
+      }
+    }
+  }, [watchlistSymbolsKey, selectedTimeframe, config.primaryVenue, dataMode, blackoutWindowMin, manualTestEventActive]);
+
+  useEffect(() => {
+    void runWatchlistScan();
+    return () => {
+      watchlistAbortRef.current?.abort();
+    };
+  }, [runWatchlistScan]);
+
+  // Keep the active symbol's radar card instantly aligned with the main snapshot
+  useEffect(() => {
+    if (!snapshot) return;
+    const row = buildWatchlistRowFromSnapshot({
+      snapshot,
+      macro,
+      blackoutWindowMinutes: blackoutWindowMin,
+      manualUsdEventOffsetMinutes: manualTestEventActive ? 15 : null,
+    });
+    setWatchlistRows((prev) => ({ ...prev, [row.symbol]: row }));
+    setWatchlistLastUtc(row.updatedAtUtc);
+  }, [snapshot, macro, blackoutWindowMin, manualTestEventActive]);
+
+  useEffect(() => {
+    if (paused) return;
+    const ms = Math.max(60_000, config.scanIntervalSec * 1000);
+    const id = window.setInterval(() => {
+      void runScan();
+      void loadMacro();
+      void loadSiblingMtfBars();
+      void runWatchlistScan();
+    }, ms);
+    return () => window.clearInterval(id);
+  }, [paused, config.scanIntervalSec, runScan, loadMacro, loadSiblingMtfBars, runWatchlistScan]);
+
+  // Compute 4H / 1H / 15M Multi-Timeframe Alignment dynamically
+  const mtfAlignment = useMemo(() => {
+    const matchSym = siblingBars.symbol === selectedSymbol;
+    const b4h = matchSym ? siblingBars.bars4h : null;
+    const b1h =
+      snapshot?.timeframe === "1h" && snapshot.symbol === selectedSymbol
+        ? snapshot.bars
+        : matchSym
+          ? siblingBars.bars1h
+          : null;
+    const b15m =
+      snapshot?.timeframe === "15m" && snapshot.symbol === selectedSymbol
+        ? snapshot.bars
+        : matchSym
+          ? siblingBars.bars15m
+          : null;
+    const b4hUse =
+      snapshot?.timeframe === "4h" && snapshot.symbol === selectedSymbol
+        ? snapshot.bars
+        : b4h;
+
+    if (!b4hUse && !b1h && !b15m) return null;
+    return computeMtfAlignment({
+      bars4h: b4hUse,
+      bars1h: b1h,
+      bars15m: b15m,
+      source4h: snapshot?.timeframe === "4h" && snapshot.symbol === selectedSymbol ? snapshot.dataSource : matchSym ? siblingBars.source4h : "missing",
+      source1h: snapshot?.timeframe === "1h" && snapshot.symbol === selectedSymbol ? snapshot.dataSource : matchSym ? siblingBars.source1h : "missing",
+      source15m: snapshot?.timeframe === "15m" && snapshot.symbol === selectedSymbol ? snapshot.dataSource : matchSym ? siblingBars.source15m : "missing",
+    });
+  }, [siblingBars, selectedSymbol, snapshot]);
+
+  useEffect(() => {
+    htfContextRef.current = mtfAlignment?.htfMlContext ?? null;
+  }, [mtfAlignment]);
+
+  // Compute Unified 4-Pillar Confluence Verdict dynamically
+  const confluence = useMemo(() => {
+    if (!snapshot) return null;
+    return computeUnifiedConfluence({
+      snapshot,
+      macro,
+      blackoutWindowMinutes: blackoutWindowMin,
+      manualUsdEventOffsetMinutes: manualTestEventActive ? 15 : null,
+      mtfAlignment,
+    });
+  }, [snapshot, macro, blackoutWindowMin, manualTestEventActive, mtfAlignment]);
+
+  // Compute Executive Verdict + Multi-Asset Quantitative Engine + Paper Trade Summary
+  const executiveVerdict = useMemo(() => {
+    if (!snapshot) return null;
+    return synthesizeExecutiveVerdict({ snapshot, confluence, macro });
+  }, [snapshot, confluence, macro]);
+
+  const resolvedMultiAssetQuant = useMemo(() => {
+    if (!snapshot?.multiAssetQuant) return null;
+    if (
+      classifyAssetClass(snapshot.symbol) === "GOLD" &&
+      macro?.kalmanSeries &&
+      snapshot.multiAssetQuant.gold?.dataSource !== "live_macro_series"
+    ) {
+      const gold = computeGoldKalmanFairValue(snapshot.bars, macro);
+      const compositeScore = Math.round(Math.max(-100, Math.min(100, gold.signalScore * 100)));
+      return {
+        ...snapshot.multiAssetQuant,
+        compositeBias:
+          compositeScore >= 18
+            ? ("BULLISH" as const)
+            : compositeScore <= -18
+              ? ("BEARISH" as const)
+              : ("NEUTRAL" as const),
+        compositeScore,
+        gold,
+      };
+    }
+    return snapshot.multiAssetQuant;
+  }, [snapshot, macro]);
+
+  const paperSummary = useMemo(() => summarizePaperTrades(paperTrades), [paperTrades]);
+
+  // Auto-track decisive BUY/SELL verdict & mark-to-market open paper trades
+  useEffect(() => {
+    if (!snapshot || !executiveVerdict || snapshot.bars.length === 0) return;
+    const lastBar = snapshot.bars[snapshot.bars.length - 1];
+    setPaperTrades((prev) => {
+      let next = markToMarketPaperTrades({
+        trades: prev,
+        symbol: snapshot.symbol,
+        bars: snapshot.bars,
+      });
+      if (
+        riskSettings.autoTrackEnabled &&
+        executiveVerdict.action !== "HOLD" &&
+        executiveVerdict.numericLevels
+      ) {
+        const effRiskPct =
+          riskSettings.riskPctOverride ??
+          (executiveVerdict.recommendedRiskPct > 0 ? executiveVerdict.recommendedRiskPct : 0.5);
+        const riskOutput = calculatePositionRisk({
+          symbol: snapshot.symbol,
+          accountBalanceUsd: riskSettings.accountBalanceUsd,
+          riskPct: effRiskPct,
+          entryPrice: executiveVerdict.numericLevels.entryAnchor,
+          stopLossPrice: executiveVerdict.numericLevels.invalidationLevel,
+          target1_5R: executiveVerdict.numericLevels.target1_5R,
+          target2R: executiveVerdict.numericLevels.target2R,
+        });
+        const tracked = autoTrackPaperTrade({
+          trades: next,
+          symbol: snapshot.symbol,
+          timeframe: snapshot.timeframe,
+          barTime: lastBar.time,
+          direction: executiveVerdict.action,
+          strength: executiveVerdict.strength,
+          entryPrice: executiveVerdict.numericLevels.entryAnchor,
+          stopLossPrice: executiveVerdict.numericLevels.invalidationLevel,
+          target1_5R: executiveVerdict.numericLevels.target1_5R,
+          target2R: executiveVerdict.numericLevels.target2R,
+          riskOutput,
+        });
+        next = tracked.trades;
+      }
+      return next;
+    });
+  }, [snapshot, executiveVerdict, riskSettings.autoTrackEnabled, riskSettings.accountBalanceUsd, riskSettings.riskPctOverride]);
+
+  const handleClosePaperTrade = useCallback((tradeId: string) => {
+    setPaperTrades((prev) => closePaperTradeManually(prev, tradeId));
+  }, []);
+
+  const handleClearClosedTrades = useCallback(() => {
+    setPaperTrades((prev) => {
+      const closedIds = prev.filter((t) => t.status !== "OPEN").map((t) => t.id);
+      if (authUser && closedIds.length > 0) {
+        for (const id of closedIds) {
+          syncedPaperSigsRef.current.delete(id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 128));
+        }
+        void deleteCloudPaperTradesByIds(authUser.uid, closedIds).catch(() => {
+          // non-blocking background cleanup
+        });
+      }
+      return prev.filter((t) => t.status === "OPEN");
+    });
+  }, [authUser]);
+
+  // Compute Causal Historical Signal Audit dynamically
+  const signalAudit = useMemo(() => {
+    if (!snapshot) return null;
+    return runCausalSignalAudit(snapshot, auditorSpreadUsd);
+  }, [snapshot, auditorSpreadUsd]);
+
+  // Sync Persistent Alert Journal whenever snapshot / audit / confluence updates
+  useEffect(() => {
+    if (!snapshot || !signalAudit || !confluence) return;
+    setJournal((prev) => {
+      const updated = upsertJournalEntriesFromSnapshot(prev, snapshot, signalAudit, confluence);
+      saveJournalEntries(updated);
+      return updated;
+    });
+  }, [snapshot, signalAudit, confluence]);
+
+  // Smart Notification Dispatcher (respects minTier, sessionFilter, bearishReversalOverride, per-zone cooldown)
+  useEffect(() => {
+    if (!notificationsEnabled || !snapshot || !confluence) return;
+    const sessionOk =
+      notifSettings.sessionFilter === "ALL_HOURS" ||
+      snapshot.smcPlaybook.session.priority !== "NOT_RECOMMENDED";
+
+    const bear = snapshot.mlForecast.bearishReversal;
+    const bearTriggered =
+      notifSettings.bearishReversalOverride &&
+      (bear.riskLevel === "HIGH_WARNING" || snapshot.mlForecast.signal === "BEARISH_REVERSAL_ALERT");
+
+    if (bearTriggered) {
+      const bearKey = `bear-${snapshot.symbol}-${snapshot.timeframe}-${bear.riskLevel}`;
+      dispatchNotification(
+        {
+          kind: "BEARISH_WARNING",
+          title: `Bearish Reversal Warning: ${snapshot.symbol} (${snapshot.timeframe.toUpperCase()})`,
+          body: `Bearish risk ${bear.scorePct}/100 (ML bearish ${snapshot.mlForecast.bearishProbPct}%). ${bear.triggers[0] ?? ""}`,
+        },
+        bearKey
+      );
+      return;
+    }
+
+    if (!sessionOk) return;
+    const tierAllowed =
+      confluence.tier === "TIER_1_HIGH" ||
+      (notifSettings.minTier === "TIER_1_AND_2" && confluence.tier === "TIER_2_MODERATE");
+
+    if (tierAllowed && confluence.direction !== "NEUTRAL") {
+      const zoneKey = `${snapshot.symbol}-${snapshot.timeframe}-${confluence.direction}-${confluence.zoneLow.toFixed(1)}`;
+      dispatchNotification(
+        {
+          kind: confluence.direction === "BEARISH" ? "BEARISH_WARNING" : "BULLISH_WATCH",
+          title: `${confluence.tier}: ${snapshot.symbol} ${confluence.direction}`,
+          body: `Zone $${confluence.zoneLow.toFixed(2)}–$${confluence.zoneHigh.toFixed(2)} · Inval $${confluence.invalidationLevel.toFixed(2)} · Score ${confluence.score}/100`,
+        },
+        zoneKey
+      );
+    }
+  }, [notificationsEnabled, snapshot, confluence, notifSettings, dispatchNotification]);
+
+  const highlightedAlert: AlertCard | null = useMemo(() => {
+    if (!snapshot || !highlightedAlertId) return null;
+    return snapshot.alerts.find((a) => a.id === highlightedAlertId) ?? null;
+  }, [snapshot, highlightedAlertId]);
+
+  const handleCompleteWizard = (nextConfig: UserConfig) => {
+    setConfig(nextConfig);
+    setShowSettings(false);
+  };
+
+  const handleSkipWizard = () => {
+    if (!config.wizardCompleted) {
+      setConfig((prev) => ({ ...prev, wizardCompleted: true }));
+    }
+    setShowSettings(false);
+  };
+
+  const handleToggleDataMode = () => {
+    const nextMode: DataMode = dataMode === "live" ? "demo" : "live";
+    setDataMode(nextMode);
+    setConfig((prev) => ({ ...prev, preferredMode: nextMode }));
+  };
+
+  const handleToggleNotifications = async () => {
+    const next = !notificationsEnabled;
+    setNotificationsEnabled(next);
+    if (next && typeof window !== "undefined" && "Notification" in window) {
+      if (Notification.permission === "default") {
+        try {
+          const perm = await Notification.requestPermission();
+          setPermissionState(perm);
+        } catch {
+          setPermissionState("in-app only");
+        }
+      } else {
+        setPermissionState(Notification.permission);
+      }
+    }
+  };
+
+  const handleTestNotification = () => {
+    const isBear = snapshot?.mlForecast.bearishReversal.riskLevel !== "LOW";
+    dispatchNotification({
+      kind: isBear ? "BEARISH_WARNING" : "BULLISH_WATCH",
+      title: isBear
+        ? `Test Bearish Alert: ${selectedSymbol} (${selectedTimeframe.toUpperCase()})`
+        : `Test Entry Watch: ${selectedSymbol} (${selectedTimeframe.toUpperCase()})`,
+      body:
+        lang === "fa"
+          ? `سیستم هشدار صوتی و نوتیفیکیشن طلا فعال است. آخرین کندل بسته: $${snapshot?.bars[snapshot.bars.length - 1]?.close.toFixed(2) ?? "—"}`
+          : `Read-only desktop & sound notifications are active. Latest closed bar: $${snapshot?.bars[snapshot.bars.length - 1]?.close.toFixed(2) ?? "—"}`,
+    });
+  };
+
+  const latestBar = snapshot?.bars[snapshot.bars.length - 1] ?? null;
+  const prevBar =
+    snapshot && snapshot.bars.length > 1 ? snapshot.bars[snapshot.bars.length - 2] : null;
+  const pctChange =
+    latestBar && prevBar && prevBar.close > 0
+      ? ((latestBar.close - prevBar.close) / prevBar.close) * 100
+      : 0;
+  const symbolLabel = SYMBOL_LABELS[selectedSymbol] ?? "Read-Only Market Symbol";
+  const isFa = lang === "fa";
+
+  const workspaceTabs: Array<{
+    id: WorkspaceTab;
+    testId: string;
+    shortEn: string;
+    fullEn: string;
+    shortFa: string;
+    fullFa: string;
+  }> = [
+    {
+      id: "overview",
+      testId: "tab-overview",
+      shortEn: "Overview",
+      fullEn: "Overview & Chart",
+      shortFa: "چارت",
+      fullFa: "نمای کلی و چارت",
+    },
+    {
+      id: "ai_history",
+      testId: "tab-ai-history",
+      shortEn: "AI",
+      fullEn: "AI & History",
+      shortFa: "هوش مصنوعی",
+      fullFa: "هوش مصنوعی و تاریخچه",
+    },
+    {
+      id: "smc_macro",
+      testId: "tab-smc-macro",
+      shortEn: "SMC",
+      fullEn: "SMC & Macro",
+      shortFa: "ساختار",
+      fullFa: "ساختار و کلان",
+    },
+    {
+      id: "research",
+      testId: "tab-research",
+      shortEn: "Audit",
+      fullEn: "Research & Audit",
+      shortFa: "پژوهش",
+      fullFa: "پژوهش و ممیزی",
+    },
+  ];
+
+  return (
+    <div
+      dir={isFa ? "rtl" : "ltr"}
+      className="min-h-screen bg-[#0B0F14] text-slate-100 flex flex-col"
+    >
+      {/* 3-Zone Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#0D131D]/95 backdrop-blur-xs">
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6 h-14">
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="flex h-8 w-8 items-center justify-center rounded-md border border-amber-400/40 bg-amber-500/10 text-amber-400">
+              <Radar className="h-4 w-4" />
+            </div>
+            <div className="leading-tight whitespace-nowrap">
+              <span className="text-sm font-semibold tracking-tight text-slate-100">
+                Market Radar
+              </span>
+              <span className="hidden 2xl:inline text-xs text-slate-400 mx-2">
+                {isFa ? "رادار تحلیل تکنیکال، کلان و ML طلا" : "Gold Technical, Macro & ML Monitor"}
+              </span>
+            </div>
+          </div>
+
+          <nav
+            className="flex items-center gap-1 overflow-x-auto"
+            aria-label={isFa ? "بخش‌های کاری" : "Workspace sections"}
+          >
+            {workspaceTabs.map((t) => {
+              const active = activeTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setActiveTab(t.id)}
+                  data-testid={t.testId}
+                  aria-current={active ? "page" : undefined}
+                  className={`rounded-md px-2.5 sm:px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    active
+                      ? "bg-slate-800 text-sky-300"
+                      : "text-slate-400 hover:bg-slate-800/50 hover:text-slate-200"
+                  }`}
+                >
+                  <span className="md:hidden">{isFa ? t.shortFa : t.shortEn}</span>
+                  <span className="hidden md:inline">{isFa ? t.fullFa : t.fullEn}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <button
+            type="button"
+            onClick={() => {
+              void runScan();
+              void loadMacro();
+              void loadSiblingMtfBars();
+              void runWatchlistScan();
+            }}
+            disabled={scanning}
+            data-testid="scan-now-btn"
+            className="inline-flex items-center gap-1.5 rounded-md bg-sky-500 px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold text-slate-950 whitespace-nowrap shrink-0 hover:bg-sky-400 disabled:opacity-60 transition-colors"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} />
+            <span className="hidden sm:inline">
+              {scanning
+                ? isFa
+                  ? "در حال اسکن..."
+                  : "Scanning..."
+                : isFa
+                  ? "اسکن فوری"
+                  : "Scan Now"}
+            </span>
+            <span className="sm:hidden">{isFa ? "اسکن" : "Scan"}</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Calm Read-Only Disclaimer Strip */}
+      <div className="border-b border-slate-800/80 bg-[#0F1520]">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-2 text-xs text-slate-400">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+            <span>
+              {isFa
+                ? "شاخص‌های پژوهشی و فقط-خواندنی — توصیه مالی یا تضمین سود نیست."
+                : "Hypothetical read-only research metrics — not financial advice or guaranteed profit."}
+            </span>
+          </div>
+          <span className="hidden md:inline text-[11px] text-slate-500">
+            {isFa
+              ? "بدون اجرای سفارش · بدون کلید API خصوصی"
+              : "Zero order execution · Zero private API keys"}
+          </span>
+        </div>
+      </div>
+
+      {/* Main Content */}
+      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 sm:px-6 py-4 space-y-4">
+        {/* Persistent Market Price & Controls Header (visible across all workspace tabs) */}
+        <section
+          aria-label={isFa ? "نوار قیمت و کنترل‌های بازار" : "Persistent market price and controls"}
+          data-testid="persistent-price-header"
+          className="rounded-lg border border-slate-800 bg-[#111722] px-4 py-3 space-y-2.5"
+        >
+          {/* Row 1: Symbols, Timeframes & Quick Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div dir="ltr" className="flex items-center gap-1" role="group" aria-label="Watchlist symbols">
+                {config.symbols.map((sym) => {
+                  const isGold = sym === "XAUUSD" || sym.startsWith("PAXG") || sym.startsWith("XAUT");
+                  return (
+                    <button
+                      key={sym}
+                      type="button"
+                      onClick={() => setSelectedSymbol(sym)}
+                      data-testid={`symbol-btn-${sym}`}
+                      className={`rounded-md border px-2.5 py-1 text-xs font-mono font-medium whitespace-nowrap shrink-0 transition-colors ${
+                        selectedSymbol === sym
+                          ? isGold
+                            ? "border-amber-400 bg-amber-500/15 text-amber-200"
+                            : "border-sky-500 bg-sky-500/15 text-sky-200"
+                          : "border-slate-800 bg-[#0D131D] text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                      }`}
+                    >
+                      {sym}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <span className="hidden sm:inline text-slate-700">|</span>
+
+              <div dir="ltr" className="flex items-center gap-1" role="group" aria-label="Timeframe selector">
+                {profileInfo.timeframes.map((tf) => (
+                  <button
+                    key={tf}
+                    type="button"
+                    onClick={() => setSelectedTimeframe(tf)}
+                    data-testid={`tf-btn-${tf}`}
+                    className={`rounded-md border px-2 py-1 text-xs font-mono uppercase whitespace-nowrap shrink-0 transition-colors ${
+                      selectedTimeframe === tf
+                        ? "border-sky-500 bg-sky-500/15 text-sky-200"
+                        : "border-slate-800 bg-[#0D131D] text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                    }`}
+                  >
+                    {tf}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleToggleDataMode}
+                data-testid="data-mode-toggle"
+                title={
+                  isFa
+                    ? "تغییر بین فید زنده بازار و داده‌های آزمایشی چند-رژیمی"
+                    : "Switch between Live public market feed and deterministic multi-regime Demo data"
+                }
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  snapshot?.dataSource === "live"
+                    ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
+                    : "border-amber-500/50 bg-amber-500/15 text-amber-300"
+                }`}
+              >
+                {snapshot?.dataSource === "live" ? (
+                  <Radio className="h-3.5 w-3.5" />
+                ) : (
+                  <Database className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {snapshot?.dataSource === "live"
+                    ? isFa
+                      ? "داده زنده"
+                      : "Live Feed"
+                    : isFa
+                      ? "داده دمو"
+                      : "Demo Data"}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPaused((p) => !p)}
+                data-testid="pause-resume-btn"
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0D131D] px-2.5 py-1 text-xs text-slate-300 hover:border-slate-600 hover:text-white whitespace-nowrap shrink-0 transition-colors"
+              >
+                {paused ? (
+                  <Play className="h-3.5 w-3.5 text-emerald-400" />
+                ) : (
+                  <Pause className="h-3.5 w-3.5" />
+                )}
+                {paused ? (isFa ? "ادامه" : "Resume") : isFa ? "توقف" : "Pause"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setLang((l) => (l === "en" ? "fa" : "en"))}
+                data-testid="lang-toggle-btn"
+                title="Toggle English / Persian (فارسی)"
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0D131D] px-2.5 py-1 text-xs text-slate-200 hover:border-amber-400/60 hover:text-amber-200 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Languages className="h-3.5 w-3.5" />
+                {lang === "en" ? "فارسی" : "EN"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowSettings(true)}
+                data-testid="settings-btn"
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0D131D] px-2.5 py-1 text-xs text-slate-300 hover:border-slate-600 hover:text-white whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Settings className="h-3.5 w-3.5" />
+                {isFa ? "تنظیمات" : "Settings"}
+              </button>
+            </div>
+          </div>
+
+          {/* Row 2: Persistent Active Price & Quantitative Telemetry Strip */}
+          {snapshot && latestBar && (
+            <div className="flex flex-wrap items-baseline justify-between gap-3 border-t border-slate-800/80 pt-2.5">
+              <div className="flex flex-wrap items-baseline gap-3">
+                <h1 dir="ltr" className="text-lg font-semibold tracking-tight text-amber-200 font-mono">
+                  {snapshot.symbol}
+                </h1>
+                <span className="text-xs text-slate-400">{symbolLabel}</span>
+                <span dir="ltr" className="text-lg font-semibold font-mono tabular-nums text-slate-100">
+                  {classifyAssetClass(snapshot.symbol) === "FOREX" ? "" : "$"}
+                  {latestBar.close.toLocaleString("en-US", {
+                    minimumFractionDigits:
+                      latestBar.close >= 1000 ? 2 : latestBar.close >= 10 ? 3 : 5,
+                    maximumFractionDigits:
+                      latestBar.close >= 1000 ? 2 : latestBar.close >= 10 ? 3 : 5,
+                  })}
+                </span>
+                <span
+                  dir="ltr"
+                  className={`text-xs font-mono tabular-nums font-medium ${
+                    pctChange >= 0 ? "text-emerald-400" : "text-rose-400"
+                  }`}
+                >
+                  {pctChange >= 0 ? "+" : ""}
+                  {pctChange.toFixed(2)}% {isFa ? "کندل آخر" : "last bar"}
+                </span>
+              </div>
+
+              <div
+                dir="ltr"
+                className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400 font-mono tabular-nums"
+              >
+                <span
+                  className={
+                    snapshot.hygiene.status === "HEALTHY"
+                      ? "text-emerald-400"
+                      : snapshot.hygiene.status === "DEGRADED"
+                        ? "text-amber-300"
+                        : "text-rose-400"
+                  }
+                >
+                  {snapshot.hygiene.status}
+                </span>
+                <span aria-hidden="true" className="text-slate-600">·</span>
+                <span>{snapshot.hygiene.cleanCount} bars</span>
+                <span aria-hidden="true" className="text-slate-600">·</span>
+                <span className="text-slate-300">{snapshot.regime.current}</span>
+                <span aria-hidden="true" className="text-slate-600">·</span>
+                <span>
+                  POC {classifyAssetClass(snapshot.symbol) === "FOREX" ? "" : "$"}
+                  {snapshot.volumeProfile.poc.toLocaleString("en-US", {
+                    minimumFractionDigits:
+                      snapshot.volumeProfile.poc >= 1000
+                        ? 2
+                        : snapshot.volumeProfile.poc >= 10
+                          ? 3
+                          : 5,
+                    maximumFractionDigits:
+                      snapshot.volumeProfile.poc >= 1000
+                        ? 2
+                        : snapshot.volumeProfile.poc >= 10
+                          ? 3
+                          : 5,
+                  })}
+                </span>
+                <span aria-hidden="true" className="text-slate-600">·</span>
+                <span>ADX {snapshot.regime.adx.toFixed(1)}</span>
+                <span aria-hidden="true" className="text-slate-600">·</span>
+                <span>RVOL {snapshot.regime.rvol.toFixed(2)}x</span>
+                {snapshot.regime.lowLiqChop && (
+                  <>
+                    <span aria-hidden="true" className="text-slate-600">·</span>
+                    <span className="text-amber-400 font-semibold">LOW_LIQ_CHOP</span>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Weekend / Auto-Fallback Notices */}
+        {(snapshot?.weekendNotice || snapshot?.fallbackReason) && (
+          <div className="space-y-2">
+            {snapshot.weekendNotice && (
+              <div
+                data-testid="weekend-notice-banner"
+                className="flex items-start gap-2 rounded-md border border-sky-500/35 bg-sky-950/20 px-4 py-2 text-xs text-sky-200"
+              >
+                <Info className="h-4 w-4 mt-0.5 shrink-0 text-sky-400" />
+                <span>{snapshot.weekendNotice}</span>
+              </div>
+            )}
+            {snapshot.fallbackReason && (
+              <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-950/20 px-4 py-2 text-xs text-amber-200">
+                <Info className="h-4 w-4 mt-0.5 shrink-0 text-amber-400" />
+                <span>{snapshot.fallbackReason}</span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Loading skeleton */}
+        {!snapshot && (
+          <div className="rounded-lg border border-slate-800 bg-[#111722] p-10 text-center text-sm text-slate-400">
+            {isFa
+              ? "در حال اجرای اسکن تکنیکال، مدل ML و داده‌های فاندامنتال طلا..."
+              : "Running deterministic Gold structure, ML, and fundamental scan..."}
+          </div>
+        )}
+
+        {/* TAB 1: OVERVIEW & CHART (Streamlined: Verdict -> MTF Strip -> Chart -> Primary Alert -> Collapsible Details) */}
+        {snapshot && activeTab === "overview" && (() => {
+          const preferredDir =
+            executiveVerdict?.action === "BUY"
+              ? "BULLISH"
+              : executiveVerdict?.action === "SELL"
+                ? "BEARISH"
+                : null;
+          const primaryAlert =
+            (preferredDir
+              ? snapshot.alerts.find((a) => a.direction === preferredDir)
+              : undefined) ?? snapshot.alerts[0] ?? null;
+          const alternateAlerts = primaryAlert
+            ? snapshot.alerts.filter((a) => a.id !== primaryAlert.id)
+            : [];
+
+          return (
+            <div data-testid="workspace-overview" className="space-y-3.5">
+              <ExecutiveDecisionBanner
+                snapshot={snapshot}
+                confluence={confluence}
+                macro={macro}
+                lang={lang}
+                riskSettings={riskSettings}
+                onUpdateRiskSettings={setRiskSettings}
+                paperTrades={paperTrades}
+                paperSummary={paperSummary}
+                onClosePaperTrade={handleClosePaperTrade}
+                onClearClosedTrades={handleClearClosedTrades}
+                crossRisk={resolvedMultiAssetQuant?.risk ?? null}
+              />
+
+              <MtfAlignmentStrip
+                alignment={mtfAlignment}
+                loading={mtfLoading}
+                lang={lang}
+              />
+
+              <WatchlistRadarStrip
+                symbols={config.symbols}
+                rows={watchlistRows}
+                selectedSymbol={selectedSymbol}
+                timeframe={selectedTimeframe}
+                scanning={watchlistScanning}
+                lastScannedUtc={watchlistLastUtc}
+                lang={lang}
+                onSelectSymbol={(sym) => {
+                  setSelectedSymbol(sym);
+                  setHighlightedAlertId(null);
+                  setHighlightedAuditRow(null);
+                }}
+                onRefresh={() => void runWatchlistScan()}
+              />
+
+              <div dir="ltr">
+                <CandlestickChart
+                  snapshot={snapshot}
+                  unifiedVerdict={confluence}
+                  tradeLevels={
+                    executiveVerdict?.numericLevels
+                      ? {
+                          action: executiveVerdict.action,
+                          ...executiveVerdict.numericLevels,
+                        }
+                      : null
+                  }
+                  highlightedAlert={highlightedAlert}
+                  onClearAlertHighlight={() => setHighlightedAlertId(null)}
+                  highlightedAuditSignal={highlightedAuditRow}
+                  onClearAuditHighlight={() => setHighlightedAuditRow(null)}
+                  lang={lang}
+                  drawingsSyncNonce={drawingsSyncNonce}
+                  onDrawingsCommitted={handleDrawingsCommitted}
+                />
+              </div>
+
+              {/* Primary Verdict-Aligned Watch (Expanded) */}
+              {primaryAlert && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-slate-200">
+                      {isFa
+                        ? "سناریوی اصلی هم‌جهت با تصمیم نهایی"
+                        : "Primary Aligned Entry & Risk Watch"}
+                    </h2>
+                    <span dir="ltr" className="text-xs font-mono text-slate-400">
+                      {primaryAlert.direction} · {primaryAlert.confidencePct}%
+                    </span>
+                  </div>
+                  <div dir="ltr">
+                    <AlertCardList
+                      alerts={[primaryAlert]}
+                      highlightedAlertId={highlightedAlert?.id ?? null}
+                      onSelectAlert={(a) => {
+                        setHighlightedAuditRow(null);
+                        setHighlightedAlertId((prev) => (prev === a.id ? null : a.id));
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Asset-Class Institutional Quant Engine (Forex OU/HAR-RV, Gold Kalman, Crypto CTA/Perp) */}
+              {resolvedMultiAssetQuant && (
+                <MultiAssetQuantPanel
+                  symbol={snapshot.symbol}
+                  quant={resolvedMultiAssetQuant}
+                  lang={lang}
+                />
+              )}
+
+              {/* Collapsible 4-Pillar Confluence Details */}
+              {confluence && (
+                <div className="rounded-lg border border-slate-800/90 bg-[#0F1520]">
+                  <button
+                    type="button"
+                    data-testid="toggle-confluence-details-btn"
+                    onClick={() => setShowConfluenceDetails((v) => !v)}
+                    className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-800/40 transition-colors"
+                  >
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span>
+                        {isFa
+                          ? "جزئیات ارکان چهارگانه و تضادها (Confluence Breakdown)"
+                          : "4-Pillar Confluence Details & Contradictions"}
+                      </span>
+                      <span dir="ltr" className="font-mono text-[11px] text-sky-300 font-normal">
+                        {confluence.score}/100 · {confluence.tier.replace(/_/g, " ")}
+                      </span>
+                    </span>
+                    {showConfluenceDetails ? (
+                      <ChevronUp className="h-4 w-4 text-slate-400 shrink-0" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />
+                    )}
+                  </button>
+                  {showConfluenceDetails && (
+                    <div className="p-3 pt-0" data-testid="confluence-details-content">
+                      <ConfluenceVerdictPanel
+                        symbol={snapshot.symbol}
+                        timeframe={snapshot.timeframe}
+                        verdict={confluence}
+                        lang={lang}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Collapsible Alternate / Counter-Verdict Scenarios */}
+              {alternateAlerts.length > 0 && (
+                <div className="rounded-lg border border-slate-800/90 bg-[#0F1520]">
+                  <button
+                    type="button"
+                    data-testid="toggle-alt-scenarios-btn"
+                    onClick={() => setShowAltScenarios((v) => !v)}
+                    className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-slate-300 hover:bg-slate-800/40 transition-colors"
+                  >
+                    <span>
+                      {isFa
+                        ? `سناریوهای جایگزین و خلاف‌روند (${alternateAlerts.length})`
+                        : `Alternate / Counter-Verdict Scenarios (${alternateAlerts.length})`}
+                    </span>
+                    {showAltScenarios ? (
+                      <ChevronUp className="h-4 w-4 text-slate-400 shrink-0" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />
+                    )}
+                  </button>
+                  {showAltScenarios && (
+                    <div dir="ltr" className="p-3 pt-0" data-testid="alt-scenarios-content">
+                      <AlertCardList
+                        alerts={alternateAlerts}
+                        highlightedAlertId={highlightedAlert?.id ?? null}
+                        onSelectAlert={(a) => {
+                          setHighlightedAuditRow(null);
+                          setHighlightedAlertId((prev) => (prev === a.id ? null : a.id));
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* TAB 2: AI & HISTORY */}
+        {snapshot && activeTab === "ai_history" && (
+          <div
+            data-testid="workspace-ai-history"
+            className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start"
+          >
+            <div className="xl:col-span-6 space-y-4">
+              <HistoricalTrainingPanel
+                symbol={snapshot.symbol}
+                lang={lang}
+                memory={rlMemory}
+                progress={trainingProgress}
+                runs={trainingRuns}
+                cloudLoading={cloudLoading}
+                cloudError={cloudError}
+                authReady={authReady}
+                userDisplayName={authUser?.displayName ?? authUser?.email ?? null}
+                isSignedIn={Boolean(authUser)}
+                authBusy={authBusy}
+                onSignIn={() => void handleSignInGoogle()}
+                onSignOut={() => void handleSignOutGoogle()}
+                onStartTraining={() => void handleStartHistoricalTraining()}
+                onCancelTraining={handleCancelHistoricalTraining}
+                onResetMemory={() => void handleResetSavedMemory()}
+                onRetryCloudSync={() => {
+                  if (authUser) {
+                    void syncCloudMemoryForSymbol(authUser, selectedSymbol);
+                  }
+                }}
+              />
+            </div>
+
+            <div className="xl:col-span-6 space-y-4">
+              <MlForecastPanel
+                symbol={snapshot.symbol}
+                forecast={snapshot.mlForecast}
+                lang={lang}
+                onResetRlMemory={() => {
+                  void handleResetSavedMemory();
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: SMC & MACRO */}
+        {snapshot && activeTab === "smc_macro" && (
+          <div
+            data-testid="workspace-smc-macro"
+            className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start"
+          >
+            <div className="xl:col-span-6 space-y-4">
+              <SmcPlaybookPanel
+                symbol={snapshot.symbol}
+                playbook={snapshot.smcPlaybook}
+                lang={lang}
+              />
+              <div dir="ltr">
+                <BriefingPanel
+                  snapshot={snapshot}
+                  sharedContradictions={confluence?.conflictsEn}
+                />
+              </div>
+            </div>
+
+            <div className="xl:col-span-6 space-y-4">
+              {confluence && (
+                <LiquidityAndFeedPanel
+                  liquidity={snapshot.liquidity}
+                  macroDivergence={confluence.macroDivergence}
+                  blackout={confluence.blackout}
+                  feedHealth={snapshot.feedHealth}
+                  blackoutWindowMin={blackoutWindowMin}
+                  onChangeBlackoutWindowMin={setBlackoutWindowMin}
+                  manualTestEventActive={manualTestEventActive}
+                  onToggleManualTestEvent={() => setManualTestEventActive((v) => !v)}
+                  lang={lang}
+                />
+              )}
+              <GoldFundamentalPanel
+                macro={macro}
+                loading={macroLoading}
+                onRefresh={() => void loadMacro()}
+                lang={lang}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* TAB 4: RESEARCH & AUDIT */}
+        {snapshot && activeTab === "research" && (
+          <div data-testid="workspace-research" className="space-y-4">
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+              <div className="xl:col-span-7 space-y-4">
+                {signalAudit && (
+                  <SignalAuditorPanel
+                    audit={signalAudit}
+                    spreadUsd={auditorSpreadUsd}
+                    onChangeSpreadUsd={setAuditorSpreadUsd}
+                    highlightedAuditId={highlightedAuditRow?.id ?? null}
+                    onHighlightAuditRow={(row) => {
+                      setHighlightedAuditRow(row);
+                      if (row) setActiveTab("overview");
+                    }}
+                    journal={journal}
+                    lang={lang}
+                  />
+                )}
+              </div>
+
+              <div className="xl:col-span-5 space-y-4">
+                <NotificationCenter
+                  notificationsEnabled={notificationsEnabled}
+                  soundEnabled={soundEnabled}
+                  permissionState={permissionState}
+                  items={notifications}
+                  settings={notifSettings}
+                  onUpdateSettings={setNotifSettings}
+                  onToggleNotifications={() => void handleToggleNotifications()}
+                  onToggleSound={() => setSoundEnabled((s) => !s)}
+                  onOpenAudioCustomizer={() => setShowAudioCustomizer(true)}
+                  onTestAlert={handleTestNotification}
+                  lang={lang}
+                />
+              </div>
+            </div>
+
+            <div dir="ltr">
+              <AdvancedResearchView snapshot={snapshot} />
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Slim Pinned Weekend & Session Status Footer */}
+      <WeekendFooterBar
+        symbol={selectedSymbol}
+        isWeekendClosed={Boolean(snapshot?.weekendFallback) || isForexWeekendUtc()}
+        session={snapshot?.smcPlaybook.session ?? null}
+        scannedAtUtc={snapshot?.scannedAtUtc ?? null}
+        lang={lang}
+        onSwitchToBackup={() => setSelectedSymbol("PAXGUSDT")}
+        onOpenAlertSettings={() => setShowAlertSettings(true)}
+      />
+
+      {/* Read-Only Alert & Telegram Settings Modal */}
+      <AlertSettingsModal
+        open={showAlertSettings}
+        onClose={() => setShowAlertSettings(false)}
+        lang={lang}
+        symbol={selectedSymbol}
+        timeframe={selectedTimeframe}
+        verdict={confluence}
+        notificationsEnabled={notificationsEnabled}
+        soundEnabled={soundEnabled}
+        settings={notifSettings}
+        onToggleNotifications={() => void handleToggleNotifications()}
+        onToggleSound={() => setSoundEnabled((s) => !s)}
+        onOpenAudioCustomizer={() => setShowAudioCustomizer(true)}
+        onUpdateSettings={setNotifSettings}
+        onSendTestAlert={handleTestNotification}
+      />
+
+      {/* Audio Alert Chime & Frequency Customizer Modal */}
+      <AudioAlertModal
+        open={showAudioCustomizer}
+        onClose={() => setShowAudioCustomizer(false)}
+        lang={lang}
+        soundEnabled={soundEnabled}
+        onToggleSound={() => setSoundEnabled((s) => !s)}
+        config={audioConfig}
+        onChangeConfig={setAudioConfig}
+      />
+
+      {/* First-Run Setup Wizard / Settings Modal */}
+      {showSettings && (
+        <SetupWizard
+          initialConfig={config}
+          isFirstRun={!config.wizardCompleted}
+          onComplete={handleCompleteWizard}
+          onSkip={handleSkipWizard}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
+    </div>
+  );
+};
+
+export default App;

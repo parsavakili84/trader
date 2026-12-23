@@ -1,0 +1,37 @@
+# Environment & Secrets
+.env
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Data & Runtime Artifacts
+data/raw/*.parquet
+data/raw/*.json
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+data/runtime_state.json
+logs/
+
+# Models (keep directory structure, ignore large binaries)
+models/champion/*.joblib
+models/challenger/*.joblib
+models/archive_*/*.joblib
+
+# OS / IDE / Build
+build/
+!build/icon.png
+dist/
+dist-server/
+release/
+*.spec
+!market-radar/packaging/market_radar.spec
+*.exe
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

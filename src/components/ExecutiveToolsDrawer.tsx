@@ -1,0 +1,425 @@
+import React, { useState } from "react";
+import { Calculator, ClipboardList, Trash2, XCircle, ChevronDown, ChevronUp } from "lucide-react";
+import type {
+  PaperTrade,
+  PaperTradeSummary,
+  PositionRiskOutput,
+  RiskCalcSettings,
+} from "../quant/paperAndRisk";
+import { formatTehranClock } from "../quant/tehranTime";
+
+import type { CrossAssetRiskMetrics } from "../quant/types";
+
+interface ExecutiveToolsDrawerProps {
+  lang: "en" | "fa";
+  symbol: string;
+  isHold: boolean;
+  recommendedRiskPct: number;
+  riskSettings: RiskCalcSettings;
+  onUpdateRiskSettings: (next: RiskCalcSettings) => void;
+  riskOutput: PositionRiskOutput | null;
+  crossRisk?: CrossAssetRiskMetrics | null;
+  paperTrades: PaperTrade[];
+  paperSummary: PaperTradeSummary;
+  onClosePaperTrade: (tradeId: string) => void;
+  onClearClosedTrades: () => void;
+}
+
+function fmtUsd(v: number): string {
+  const d = Math.abs(v) >= 1000 ? 2 : 2;
+  return `$${v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
+}
+
+export const ExecutiveToolsDrawer: React.FC<ExecutiveToolsDrawerProps> = ({
+  lang,
+  symbol,
+  isHold,
+  recommendedRiskPct,
+  riskSettings,
+  onUpdateRiskSettings,
+  riskOutput,
+  crossRisk,
+  paperTrades,
+  paperSummary,
+  onClosePaperTrade,
+  onClearClosedTrades,
+}) => {
+  const isFa = lang === "fa";
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<"calc" | "paper">("calc");
+
+  const effectiveRiskPct =
+    riskSettings.riskPctOverride ?? (recommendedRiskPct > 0 ? recommendedRiskPct : 0.5);
+
+  return (
+    <div className="mt-2.5 border-t border-slate-800/70 pt-2.5">
+      {/* Compact Single-Row Trigger Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="toggle-risk-calc-btn"
+            onClick={() => {
+              if (open && tab === "calc") setOpen(false);
+              else {
+                setTab("calc");
+                setOpen(true);
+              }
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+              open && tab === "calc"
+                ? "border-sky-500/60 bg-sky-500/15 text-sky-200"
+                : "border-slate-700/80 bg-[#0B0F17] text-slate-300 hover:border-slate-600 hover:text-slate-100"
+            }`}
+          >
+            <Calculator className="h-3.5 w-3.5 text-sky-400" />
+            <span>{isFa ? "محاسبه لات و ریسک" : "Lot & R:R Calculator"}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="toggle-paper-trades-btn"
+            onClick={() => {
+              if (open && tab === "paper") setOpen(false);
+              else {
+                setTab("paper");
+                setOpen(true);
+              }
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+              open && tab === "paper"
+                ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-200"
+                : "border-slate-700/80 bg-[#0B0F17] text-slate-300 hover:border-slate-600 hover:text-slate-100"
+            }`}
+          >
+            <ClipboardList className="h-3.5 w-3.5 text-emerald-400" />
+            <span>
+              {isFa
+                ? `پوزیشن‌های کاغذی (${paperSummary.openCount})`
+                : `Paper Positions (${paperSummary.openCount})`}
+            </span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="inline-flex items-center gap-1 text-[10.5px] text-slate-400 hover:text-slate-200 whitespace-nowrap"
+        >
+          <span dir="ltr" className="font-mono tabular-nums text-slate-300">
+            {riskOutput && !isHold
+              ? `${riskOutput.unitLabel === "lot" ? `${riskOutput.lotSize.toFixed(2)} lot` : `${riskOutput.units.toFixed(2)} ${riskOutput.unitLabel}`} · ${fmtUsd(riskOutput.riskUsd)}`
+              : `${paperSummary.netR >= 0 ? "+" : ""}${paperSummary.netR.toFixed(2)}R`}
+          </span>
+          {open ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+        </button>
+      </div>
+
+      {/* Expandable Drawer Content */}
+      {open && (
+        <div
+          data-testid="executive-tools-drawer"
+          className="mt-2.5 rounded-lg border border-slate-800 bg-[#0B0F17] p-3 text-xs"
+        >
+          {tab === "calc" ? (
+            <div className="space-y-3" data-testid="risk-calculator-panel">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+                <label className="space-y-1">
+                  <span className="text-[10.5px] text-slate-400 block">
+                    {isFa ? "موجودی حساب (USD)" : "Account Balance (USD)"}
+                  </span>
+                  <input
+                    type="number"
+                    min={100}
+                    step={100}
+                    dir="ltr"
+                    data-testid="risk-balance-input"
+                    value={riskSettings.accountBalanceUsd}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      onUpdateRiskSettings({
+                        ...riskSettings,
+                        accountBalanceUsd: Number.isFinite(val) && val >= 0 ? val : 0,
+                      });
+                    }}
+                    className="w-full rounded-md border border-slate-700 bg-[#111722] px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-100 focus:border-sky-500 focus:outline-none"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-[10.5px] text-slate-400 flex items-center justify-between gap-1">
+                    <span>{isFa ? "درصد ریسک معامله (%)" : "Risk Per Trade (%)"}</span>
+                    {riskSettings.riskPctOverride !== null && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateRiskSettings({ ...riskSettings, riskPctOverride: null })
+                        }
+                        className="text-[10px] text-sky-400 hover:text-sky-300"
+                      >
+                        {isFa ? "خودکار" : "Auto"}
+                      </button>
+                    )}
+                  </span>
+                  <input
+                    type="number"
+                    min={0.1}
+                    max={10}
+                    step={0.05}
+                    dir="ltr"
+                    data-testid="risk-pct-input"
+                    value={effectiveRiskPct}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      onUpdateRiskSettings({
+                        ...riskSettings,
+                        riskPctOverride:
+                          Number.isFinite(val) && val > 0 ? Math.min(10, val) : null,
+                      });
+                    }}
+                    className="w-full rounded-md border border-slate-700 bg-[#111722] px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-100 focus:border-sky-500 focus:outline-none"
+                  />
+                </label>
+
+                <div className="text-[10.5px] text-slate-400 pb-1.5">
+                  {isFa
+                    ? `محاسبه بر مبنای نقطه ورود و حد ابطال ${symbol} (فقط پژوهشی)`
+                    : `Tied live to ${symbol} Entry POI & Invalidation SL (read-only sizing)`}
+                </div>
+              </div>
+
+              {riskOutput && !isHold ? (
+                <div
+                  dir="ltr"
+                  className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-mono tabular-nums"
+                >
+                  <div className="rounded border border-slate-800 bg-[#111722] p-2">
+                    <div className="text-[10px] font-sans text-slate-400">
+                      {riskOutput.unitLabel === "lot" ? "Lot Size (100 oz)" : `Size (${riskOutput.unitLabel})`}
+                    </div>
+                    <div data-testid="calc-lot-output" className="text-sm font-bold text-sky-300 mt-0.5">
+                      {riskOutput.unitLabel === "lot"
+                        ? `${riskOutput.lotSize.toFixed(2)} lot`
+                        : `${riskOutput.units.toFixed(3)} ${riskOutput.unitLabel}`}
+                    </div>
+                    <div className="text-[9.5px] text-slate-500">
+                      {riskOutput.units.toFixed(2)} {riskOutput.unitLabel === "lot" ? "oz" : "units"}
+                    </div>
+                  </div>
+
+                  <div className="rounded border border-slate-800 bg-[#111722] p-2">
+                    <div className="text-[10px] font-sans text-slate-400">
+                      {isFa ? "ریسک دلاری" : "Max Risk ($)"}
+                    </div>
+                    <div data-testid="calc-risk-usd" className="text-sm font-bold text-rose-300 mt-0.5">
+                      {fmtUsd(riskOutput.riskUsd)}
+                    </div>
+                    <div className="text-[9.5px] text-slate-500">
+                      SL Δ {fmtUsd(riskOutput.stopDist)} ({riskOutput.stopDistPct.toFixed(2)}%)
+                    </div>
+                  </div>
+
+                  <div className="rounded border border-slate-800 bg-[#111722] p-2">
+                    <div className="text-[10px] font-sans text-slate-400">
+                      Target 1.5R ({riskOutput.rr1.toFixed(2)}R)
+                    </div>
+                    <div className="text-sm font-bold text-emerald-300 mt-0.5">
+                      +{fmtUsd(riskOutput.reward1_5RUsd)}
+                    </div>
+                    <div className="text-[9.5px] text-slate-500">Hypothetical profit</div>
+                  </div>
+
+                  <div className="rounded border border-slate-800 bg-[#111722] p-2">
+                    <div className="text-[10px] font-sans text-slate-400">
+                      Target 2R ({riskOutput.rr2.toFixed(2)}R)
+                    </div>
+                    <div className="text-sm font-bold text-emerald-400 mt-0.5">
+                      +{fmtUsd(riskOutput.reward2RUsd)}
+                    </div>
+                    <div className="text-[9.5px] text-slate-500">Notional {fmtUsd(riskOutput.notionalUsd)}</div>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded border border-slate-800 bg-[#111722] px-3 py-2 text-[11px] text-slate-400">
+                  {isFa
+                    ? "در وضعیت هولد (ریسک بیرونی)، حجم پیشنهادی ۰ است."
+                    : "Sizing is paused while HOLD external-hazard protection is active."}
+                </div>
+              )}
+
+              {crossRisk && (
+                <div
+                  dir="ltr"
+                  data-testid="risk-vol-parity-bar"
+                  className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/70 pt-2 text-[11px] font-mono tabular-nums text-slate-400"
+                >
+                  <span>
+                    Vol Parity Weight:{" "}
+                    <strong className="text-sky-300">{crossRisk.volParityWeight.toFixed(2)}x</strong>{" "}
+                    (Ann. {crossRisk.annualizedVolPct.toFixed(1)}% / Target {crossRisk.targetAnnualVolPct}%)
+                  </span>
+                  <span>
+                    95% CVaR: <strong className="text-rose-300">-{crossRisk.cvar95BarPct.toFixed(2)}%/bar</strong>
+                    <span className="mx-1.5 text-slate-600">·</span>
+                    25% Kelly: <strong className="text-emerald-300">{crossRisk.fractionalKellyPct.toFixed(2)}%</strong>
+                    <span className="mx-1.5 text-slate-600">·</span>
+                    Circuit Breaker:{" "}
+                    <strong
+                      className={
+                        crossRisk.circuitBreakerState === "NORMAL"
+                          ? "text-emerald-300"
+                          : crossRisk.circuitBreakerState === "HALF_SIZE"
+                            ? "text-amber-300"
+                            : "text-rose-400"
+                      }
+                    >
+                      {crossRisk.circuitBreakerState}
+                    </strong>
+                  </span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2.5" data-testid="paper-trades-panel">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/70">
+                <div
+                  dir="ltr"
+                  className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums text-[11px] text-slate-300"
+                >
+                  <span>Open: <strong className="text-sky-300">{paperSummary.openCount}</strong></span>
+                  <span aria-hidden="true" className="text-slate-600">·</span>
+                  <span>Closed: <strong>{paperSummary.closedCount}</strong></span>
+                  <span aria-hidden="true" className="text-slate-600">·</span>
+                  <span>Win: <strong className="text-emerald-300">{paperSummary.winRatePct.toFixed(1)}%</strong></span>
+                  <span aria-hidden="true" className="text-slate-600">·</span>
+                  <span>
+                    Net:{" "}
+                    <strong className={paperSummary.netR >= 0 ? "text-emerald-400" : "text-rose-400"}>
+                      {paperSummary.netR >= 0 ? "+" : ""}
+                      {paperSummary.netR.toFixed(2)}R ({paperSummary.netUsd >= 0 ? "+" : ""}
+                      {fmtUsd(paperSummary.netUsd)})
+                    </strong>
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={riskSettings.autoTrackEnabled}
+                      onChange={(e) =>
+                        onUpdateRiskSettings({
+                          ...riskSettings,
+                          autoTrackEnabled: e.target.checked,
+                        })
+                      }
+                      className="rounded border-slate-600 bg-slate-900 accent-emerald-500"
+                    />
+                    <span>{isFa ? "ثبت خودکار" : "Auto-track"}</span>
+                  </label>
+
+                  {paperSummary.closedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={onClearClosedTrades}
+                      className="inline-flex items-center gap-1 rounded border border-slate-700 px-2 py-0.5 text-[10.5px] text-slate-400 hover:text-rose-300 hover:border-rose-500/40"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>{isFa ? "پاک‌کردن بسته‌ها" : "Clear closed"}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {paperTrades.length === 0 ? (
+                <div className="py-3 text-center text-[11px] text-slate-400">
+                  {isFa
+                    ? "هنوز پوزیشن کاغذی ثبت نشده است. با صدور تصمیم خرید/فروش به‌صورت خودکار اضافه می‌شود."
+                    : "No paper positions recorded yet. Decisive BUY/SELL verdicts are auto-tracked here (read-only)."}
+                </div>
+              ) : (
+                <div className="overflow-x-auto max-h-56 overflow-y-auto">
+                  <table
+                    dir="ltr"
+                    className="w-full text-left font-mono tabular-nums text-[10.5px] border-collapse"
+                  >
+                    <thead>
+                      <tr className="border-b border-slate-800 text-[10px] font-sans text-slate-400">
+                        <th className="py-1 px-1.5">Pair / TF</th>
+                        <th className="py-1 px-1.5">Side</th>
+                        <th className="py-1 px-1.5">Entry / SL</th>
+                        <th className="py-1 px-1.5">Size</th>
+                        <th className="py-1 px-1.5">Status / R</th>
+                        <th className="py-1 px-1.5">IRST</th>
+                        <th className="py-1 px-1.5 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60">
+                      {paperTrades.slice(0, 15).map((t) => {
+                        const rVal = t.status === "OPEN" ? t.unrealizedR : (t.realizedR ?? 0);
+                        const clk = formatTehranClock(t.openedAtUtc);
+                        return (
+                          <tr key={t.id} className="hover:bg-slate-800/30">
+                            <td className="py-1.5 px-1.5 text-slate-200 whitespace-nowrap">
+                              {t.symbol} <span className="text-slate-500">{t.timeframe.toUpperCase()}</span>
+                            </td>
+                            <td
+                              className={`py-1.5 px-1.5 font-semibold whitespace-nowrap ${
+                                t.direction === "BUY" ? "text-emerald-400" : "text-rose-400"
+                              }`}
+                            >
+                              {t.direction}
+                            </td>
+                            <td className="py-1.5 px-1.5 text-slate-300 whitespace-nowrap">
+                              {fmtUsd(t.entryPrice)} / {fmtUsd(t.stopLossPrice)}
+                            </td>
+                            <td className="py-1.5 px-1.5 text-slate-300 whitespace-nowrap">
+                              {t.unitLabel === "lot"
+                                ? `${t.lotSize.toFixed(2)} lot`
+                                : `${t.units.toFixed(2)} ${t.unitLabel}`}
+                            </td>
+                            <td className="py-1.5 px-1.5 whitespace-nowrap">
+                              <span
+                                className={
+                                  t.status === "OPEN"
+                                    ? "text-sky-300"
+                                    : rVal >= 0
+                                      ? "text-emerald-400"
+                                      : "text-rose-400"
+                                }
+                              >
+                                {t.status} ({rVal >= 0 ? "+" : ""}
+                                {rVal.toFixed(2)}R)
+                              </span>
+                            </td>
+                            <td className="py-1.5 px-1.5 text-slate-400 whitespace-nowrap">
+                              {clk.tehranTime.replace(" IRST", "")}
+                            </td>
+                            <td className="py-1.5 px-1.5 text-right whitespace-nowrap">
+                              {t.status === "OPEN" ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onClosePaperTrade(t.id)}
+                                  className="inline-flex items-center gap-1 text-slate-400 hover:text-amber-300"
+                                >
+                                  <XCircle className="h-3.5 w-3.5" />
+                                  <span>Close</span>
+                                </button>
+                              ) : (
+                                <span className="text-slate-600">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

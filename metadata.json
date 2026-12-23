@@ -1,0 +1,8 @@
+{
+  "name": "Gold AI Radar (XAU/USD)",
+  "description": "Strictly read-only XAU/USD trading terminal and AI signal dashboard featuring TradingView Lightweight Charts, ML confidence analysis, SHAP explainability, advisory risk planning, and macro/news monitoring.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
