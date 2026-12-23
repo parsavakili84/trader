@@ -1,0 +1,795 @@
+/**
+ * Server-Side Storage Repository for Users, Login Requests (Admin Approval & OTP),
+ * Brute-Force Lockouts, Master Admin Bootstrap, and Unified User/AI Sync Data.
+ *
+ * Primary backend: Firestore via `firebase-admin` (Application Default Credentials ONLY).
+ * Fallback backend: Hashed-only local JSON store (`.market-radar-store.json`, gitignored).
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import firebaseConfig from "../firebase-applet-config.json";
+import {
+  hashPassword,
+  hashOtp,
+  normalizeUsername,
+  type LockoutRecord,
+} from "./authSecurity";
+
+export type StorageBackendMode = "firestore" | "local-fallback";
+export type UserRole = "admin" | "member";
+
+export interface StoredUserRecord {
+  userId: string;
+  username: string;
+  email: string;
+  displayName: string;
+  salt: string;
+  hash: string;
+  role: UserRole;
+  active: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
+  createdBy: string;
+}
+
+export interface PublicUserRecord {
+  userId: string;
+  username: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  active: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
+export interface StoredLoginRequest {
+  requestId: string;
+  userId: string;
+  username: string;
+  email: string;
+  role: UserRole;
+  ip: string;
+  userAgent: string;
+  approved: boolean;
+  rejected: boolean;
+  otpHash: string | null;
+  otpExpiresAtMs: number | null;
+  otpAttempts: number;
+  createdAtMs: number;
+  approvedAtMs: number | null;
+  completed: boolean;
+}
+
+export interface PublicLoginRequest {
+  requestId: string;
+  userId: string;
+  username: string;
+  email: string;
+  role: UserRole;
+  ip: string;
+  userAgent: string;
+  approved: boolean;
+  rejected: boolean;
+  createdAtMs: number;
+  approvedAtMs: number | null;
+}
+
+export interface MasterBootstrapAdmin {
+  username: string;
+  salt: string;
+  hash: string;
+  claimedAt: string;
+}
+
+interface LocalStoreSchema {
+  masterAdmin: MasterBootstrapAdmin | null;
+  users: Record<string, StoredUserRecord>;
+  loginRequests: Record<string, StoredLoginRequest>;
+  lockouts: Record<string, LockoutRecord>;
+  userSyncData: Record<string, Record<string, unknown>>;
+}
+
+interface FirestoreLike {
+  collection(name: string): {
+    doc(id: string): {
+      get(): Promise<{ exists: boolean; data(): Record<string, unknown> | undefined }>;
+      set(data: Record<string, unknown>, opts?: { merge?: boolean }): Promise<unknown>;
+      update(data: Record<string, unknown>): Promise<unknown>;
+      delete(): Promise<unknown>;
+      collection(sub: string): {
+        doc(id: string): {
+          get(): Promise<{ exists: boolean; data(): Record<string, unknown> | undefined }>;
+          set(data: Record<string, unknown>, opts?: { merge?: boolean }): Promise<unknown>;
+          delete(): Promise<unknown>;
+        };
+        get(): Promise<{ docs: Array<{ id: string; data(): Record<string, unknown> }> }>;
+      };
+    };
+    get(): Promise<{ docs: Array<{ id: string; data(): Record<string, unknown> }> }>;
+  };
+}
+
+const VALID_ID = /^[a-zA-Z0-9_.-]{1,128}$/;
+
+function isSafeDocId(id: string): boolean {
+  return VALID_ID.test(id);
+}
+
+function toPublicUser(rec: StoredUserRecord): PublicUserRecord {
+  return {
+    userId: rec.userId,
+    username: rec.username,
+    email: rec.email,
+    displayName: rec.displayName,
+    role: rec.role,
+    active: rec.active,
+    createdAt: rec.createdAt,
+    lastLoginAt: rec.lastLoginAt,
+  };
+}
+
+function toPublicLoginRequest(rec: StoredLoginRequest): PublicLoginRequest {
+  return {
+    requestId: rec.requestId,
+    userId: rec.userId,
+    username: rec.username,
+    email: rec.email,
+    role: rec.role,
+    ip: rec.ip,
+    userAgent: rec.userAgent,
+    approved: rec.approved,
+    rejected: rec.rejected,
+    createdAtMs: rec.createdAtMs,
+    approvedAtMs: rec.approvedAtMs,
+  };
+}
+
+export class AuthAndSyncStore {
+  private db: FirestoreLike | null = null;
+  private initPromise: Promise<void> | null = null;
+  private backendMode: StorageBackendMode = "firestore";
+  private storageNotice: string | null = null;
+  private localFilePath: string;
+  private localState: LocalStoreSchema;
+
+  constructor(localFilePath?: string) {
+    this.localFilePath =
+      localFilePath || path.resolve(process.cwd(), ".market-radar-store.json");
+    this.localState = this.loadLocalFile();
+  }
+
+  private loadLocalFile(): LocalStoreSchema {
+    try {
+      if (fs.existsSync(this.localFilePath)) {
+        const raw = fs.readFileSync(this.localFilePath, "utf8");
+        const parsed = JSON.parse(raw) as Partial<LocalStoreSchema>;
+        return {
+          masterAdmin: parsed.masterAdmin ?? null,
+          users: parsed.users && typeof parsed.users === "object" ? parsed.users : {},
+          loginRequests: parsed.loginRequests && typeof parsed.loginRequests === "object" ? parsed.loginRequests : {},
+          lockouts: parsed.lockouts && typeof parsed.lockouts === "object" ? parsed.lockouts : {},
+          userSyncData: parsed.userSyncData && typeof parsed.userSyncData === "object" ? parsed.userSyncData : {},
+        };
+      }
+    } catch {
+      // Ignore corrupt file
+    }
+    return {
+      masterAdmin: null,
+      users: {},
+      loginRequests: {},
+      lockouts: {},
+      userSyncData: {},
+    };
+  }
+
+  private persistLocalFile(): void {
+    try {
+      const dir = path.dirname(this.localFilePath);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const tmp = `${this.localFilePath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(this.localState, null, 2), { mode: 0o600 });
+      fs.renameSync(tmp, this.localFilePath);
+    } catch {
+      // Ignore read-only fs
+    }
+  }
+
+  private markFallback(reason: unknown): void {
+    const msg = reason instanceof Error ? reason.message : String(reason);
+    const isPerm =
+      msg.includes("PERMISSION_DENIED") ||
+      msg.includes("7 ") ||
+      msg.includes("403") ||
+      msg.includes("Insufficient Permission");
+    this.backendMode = "local-fallback";
+    this.db = null;
+    this.storageNotice = isPerm
+      ? "Firestore Admin SDK access is awaiting IAM role (roles/datastore.user) or project upgrade; using hashed server-side fallback store until granted."
+      : "Firestore Admin SDK unavailable; using hashed server-side fallback store.";
+  }
+
+  async ensureInitialized(): Promise<void> {
+    if (this.db || this.backendMode === "local-fallback") return;
+    if (this.initPromise) return this.initPromise;
+
+    this.initPromise = (async () => {
+      const projectId = firebaseConfig?.projectId;
+      const databaseId = firebaseConfig?.firestoreDatabaseId;
+      if (!projectId || projectId === "remixed-project-id") {
+        this.markFallback("Firebase projectId not configured");
+        return;
+      }
+
+      try {
+        const appMod = await import("firebase-admin/app");
+        const fsMod = await import("firebase-admin/firestore");
+        const app = appMod.getApps().length
+          ? appMod.getApp()
+          : appMod.initializeApp({ projectId });
+        const dbInstance =
+          databaseId && databaseId !== "(default)"
+            ? fsMod.getFirestore(app, databaseId)
+            : fsMod.getFirestore(app);
+        await dbInstance.collection("authConfig").doc("masterAdmin").get();
+        this.db = dbInstance as unknown as FirestoreLike;
+        this.backendMode = "firestore";
+        this.storageNotice = null;
+      } catch (err) {
+        this.markFallback(err);
+      }
+    })();
+
+    return this.initPromise;
+  }
+
+  async getStatus(): Promise<{ storageBackend: StorageBackendMode; storageNotice: string | null }> {
+    await this.ensureInitialized();
+    return {
+      storageBackend: this.backendMode,
+      storageNotice: this.storageNotice,
+    };
+  }
+
+  private async runWithFallback<T>(
+    firestoreOp: (db: FirestoreLike) => Promise<T>,
+    localOp: () => T | Promise<T>
+  ): Promise<T> {
+    await this.ensureInitialized();
+    if (this.db && this.backendMode === "firestore") {
+      try {
+        return await firestoreOp(this.db);
+      } catch (err) {
+        this.markFallback(err);
+      }
+    }
+    return await localOp();
+  }
+
+  /* ---------------------- Master Admin Bootstrap ----------------------- */
+
+  async getClaimedMasterAdmin(): Promise<MasterBootstrapAdmin | null> {
+    return this.runWithFallback(
+      async (db) => {
+        const snap = await db.collection("authConfig").doc("masterAdmin").get();
+        if (!snap.exists) return null;
+        const d = snap.data();
+        if (d && typeof d.username === "string" && typeof d.salt === "string" && typeof d.hash === "string") {
+          return { username: d.username, salt: d.salt, hash: d.hash, claimedAt: String(d.claimedAt || "") };
+        }
+        return null;
+      },
+      () => this.localState.masterAdmin
+    );
+  }
+
+  async claimMasterAdminOnce(
+    username: string,
+    plainPass: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    const existing = await this.getClaimedMasterAdmin();
+    if (existing) {
+      return { ok: false, error: "Master Admin has already been registered." };
+    }
+    const cleanUser = normalizeUsername(username);
+    const { salt, hash } = hashPassword(plainPass);
+    const rec: MasterBootstrapAdmin = {
+      username: cleanUser,
+      salt,
+      hash,
+      claimedAt: new Date().toISOString(),
+    };
+    return this.runWithFallback(
+      async (db) => {
+        const snap = await db.collection("authConfig").doc("masterAdmin").get();
+        if (snap.exists) return { ok: false, error: "Master Admin has already been registered." };
+        await db.collection("authConfig").doc("masterAdmin").set({ ...rec });
+        return { ok: true };
+      },
+      () => {
+        if (this.localState.masterAdmin) return { ok: false, error: "Master Admin already registered." };
+        this.localState.masterAdmin = rec;
+        this.persistLocalFile();
+        return { ok: true };
+      }
+    );
+  }
+
+  /* ---------------------------- User CRUD ---------------------------- */
+
+  private async getAllUsers(): Promise<StoredUserRecord[]> {
+    return this.runWithFallback(
+      async (db) => {
+        const snap = await db.collection("appUsers").get();
+        const out: StoredUserRecord[] = [];
+        for (const doc of snap.docs) {
+          const d = doc.data();
+          if (typeof d.salt !== "string" || typeof d.hash !== "string") continue;
+          out.push({
+            userId: doc.id,
+            username: String(d.username || "").toLowerCase(),
+            email: String(d.email || "").toLowerCase(),
+            displayName: String(d.displayName || d.username || "User"),
+            salt: d.salt,
+            hash: d.hash,
+            role: d.role === "admin" ? "admin" : "member",
+            active: Boolean(d.active),
+            createdAt: String(d.createdAt || new Date().toISOString()),
+            lastLoginAt: typeof d.lastLoginAt === "string" ? d.lastLoginAt : null,
+            createdBy: String(d.createdBy || "admin"),
+          });
+        }
+        return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      },
+      () => Object.values(this.localState.users).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    );
+  }
+
+  async listUsers(): Promise<PublicUserRecord[]> {
+    const users = await this.getAllUsers();
+    return users.map(toPublicUser);
+  }
+
+  async getUserById(userId: string): Promise<StoredUserRecord | null> {
+    if (!isSafeDocId(userId)) return null;
+    return this.runWithFallback(
+      async (db) => {
+        const snap = await db.collection("appUsers").doc(userId).get();
+        if (!snap.exists) return null;
+        const d = snap.data();
+        if (!d || typeof d.salt !== "string" || typeof d.hash !== "string") return null;
+        return {
+          userId: snap.exists ? userId : "",
+          username: String(d.username || "").toLowerCase(),
+          email: String(d.email || "").toLowerCase(),
+          displayName: String(d.displayName || d.username || "User"),
+          salt: d.salt,
+          hash: d.hash,
+          role: d.role === "admin" ? "admin" : "member",
+          active: Boolean(d.active),
+          createdAt: String(d.createdAt || ""),
+          lastLoginAt: typeof d.lastLoginAt === "string" ? d.lastLoginAt : null,
+          createdBy: String(d.createdBy || "admin"),
+        };
+      },
+      () => this.localState.users[userId] ?? null
+    );
+  }
+
+  async getUserByUsername(username: string): Promise<StoredUserRecord | null> {
+    const clean = normalizeUsername(username);
+    if (!clean) return null;
+    const users = await this.getAllUsers();
+    return users.find((u) => u.username === clean) ?? null;
+  }
+
+  async createUser(params: {
+    username: string;
+    email: string;
+    displayName: string;
+    plainPassword: string;
+    role: UserRole;
+    createdBy: string;
+  }): Promise<PublicUserRecord> {
+    const cleanUser = normalizeUsername(params.username);
+    const existing = await this.getUserByUsername(cleanUser);
+    if (existing) {
+      throw new Error(`Username "${cleanUser}" is already taken.`);
+    }
+
+    const userId = `usr_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+    const { salt, hash } = hashPassword(params.plainPassword);
+    const rec: StoredUserRecord = {
+      userId,
+      username: cleanUser,
+      email: params.email.trim().toLowerCase(),
+      displayName: params.displayName.trim().slice(0, 80) || cleanUser,
+      salt,
+      hash,
+      role: params.role,
+      active: true,
+      createdAt: new Date().toISOString(),
+      lastLoginAt: null,
+      createdBy: params.createdBy.slice(0, 80),
+    };
+
+    await this.runWithFallback(
+      async (db) => {
+        await db.collection("appUsers").doc(userId).set({ ...rec });
+      },
+      () => {
+        this.localState.users[userId] = rec;
+        this.persistLocalFile();
+      }
+    );
+
+    return toPublicUser(rec);
+  }
+
+  async updateUser(
+    userId: string,
+    patch: { active?: boolean; displayName?: string; email?: string; newPlainPassword?: string }
+  ): Promise<PublicUserRecord | null> {
+    if (!isSafeDocId(userId)) return null;
+    const existing = await this.getUserById(userId);
+    if (!existing) return null;
+
+    const updates: Partial<StoredUserRecord> = {};
+    if (typeof patch.active === "boolean") updates.active = patch.active;
+    if (typeof patch.displayName === "string" && patch.displayName.trim()) {
+      updates.displayName = patch.displayName.trim().slice(0, 80);
+    }
+    if (typeof patch.email === "string" && patch.email.includes("@")) {
+      updates.email = patch.email.trim().toLowerCase();
+    }
+    if (typeof patch.newPlainPassword === "string" && patch.newPlainPassword.length >= 8) {
+      const h = hashPassword(patch.newPlainPassword);
+      updates.salt = h.salt;
+      updates.hash = h.hash;
+    }
+
+    await this.runWithFallback(
+      async (db) => {
+        await db.collection("appUsers").doc(userId).update(updates as Record<string, unknown>);
+      },
+      () => {
+        if (this.localState.users[userId]) {
+          Object.assign(this.localState.users[userId], updates);
+          this.persistLocalFile();
+        }
+      }
+    );
+
+    const merged = { ...existing, ...updates };
+    return toPublicUser(merged);
+  }
+
+  async deleteUser(userId: string): Promise<boolean> {
+    if (!isSafeDocId(userId)) return false;
+    return this.runWithFallback(
+      async (db) => {
+        const ref = db.collection("appUsers").doc(userId);
+        const snap = await ref.get();
+        if (!snap.exists) return false;
+        await ref.delete();
+        return true;
+      },
+      () => {
+        if (!this.localState.users[userId]) return false;
+        delete this.localState.users[userId];
+        this.persistLocalFile();
+        return true;
+      }
+    );
+  }
+
+  async recordUserLogin(userId: string): Promise<void> {
+    if (!isSafeDocId(userId)) return;
+    const now = new Date().toISOString();
+    await this.runWithFallback(
+      async (db) => {
+        await db.collection("appUsers").doc(userId).update({ lastLoginAt: now });
+      },
+      () => {
+        if (this.localState.users[userId]) {
+          this.localState.users[userId].lastLoginAt = now;
+          this.persistLocalFile();
+        }
+      }
+    );
+  }
+
+  /* ------------------------- Login Requests (2FA) ------------------------- */
+
+  async createLoginRequest(params: {
+    userId: string;
+    username: string;
+    email: string;
+    role: UserRole;
+    ip: string;
+    userAgent: string;
+  }): Promise<StoredLoginRequest> {
+    const requestId = `req_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+    const rec: StoredLoginRequest = {
+      requestId,
+      userId: params.userId,
+      username: params.username,
+      email: params.email,
+      role: params.role,
+      ip: params.ip,
+      userAgent: params.userAgent,
+      approved: false,
+      rejected: false,
+      otpHash: null,
+      otpExpiresAtMs: null,
+      otpAttempts: 0,
+      createdAtMs: Date.now(),
+      approvedAtMs: null,
+      completed: false,
+    };
+
+    await this.runWithFallback(
+      async (db) => {
+        await db.collection("loginRequests").doc(requestId).set({ ...rec });
+      },
+      () => {
+        this.localState.loginRequests[requestId] = rec;
+        this.persistLocalFile();
+      }
+    );
+
+    return rec;
+  }
+
+  async getLoginRequest(requestId: string): Promise<StoredLoginRequest | null> {
+    if (!isSafeDocId(requestId)) return null;
+    return this.runWithFallback(
+      async (db) => {
+        const snap = await db.collection("loginRequests").doc(requestId).get();
+        return snap.exists ? (snap.data() as unknown as StoredLoginRequest) : null;
+      },
+      () => this.localState.loginRequests[requestId] ?? null
+    );
+  }
+
+  async approveLoginRequest(
+    requestId: string,
+    otpCode: string,
+    otpTtlMs: number
+  ): Promise<StoredLoginRequest | null> {
+    if (!isSafeDocId(requestId)) return null;
+    const req = await this.getLoginRequest(requestId);
+    if (!req || req.completed || req.rejected) return null;
+
+    const otpHash = hashOtp(otpCode);
+    const now = Date.now();
+    const patch = {
+      approved: true,
+      approvedAtMs: now,
+      otpHash,
+      otpExpiresAtMs: now + otpTtlMs,
+      otpAttempts: 0,
+    };
+
+    await this.runWithFallback(
+      async (db) => {
+        await db.collection("loginRequests").doc(requestId).update(patch);
+      },
+      () => {
+        if (this.localState.loginRequests[requestId]) {
+          Object.assign(this.localState.loginRequests[requestId], patch);
+          this.persistLocalFile();
+        }
+      }
+    );
+
+    return { ...req, ...patch };
+  }
+
+  async rejectLoginRequest(requestId: string): Promise<boolean> {
+    if (!isSafeDocId(requestId)) return false;
+    const req = await this.getLoginRequest(requestId);
+    if (!req) return false;
+
+    await this.runWithFallback(
+      async (db) => {
+        await db.collection("loginRequests").doc(requestId).update({ rejected: true, approved: false });
+      },
+      () => {
+        if (this.localState.loginRequests[requestId]) {
+          this.localState.loginRequests[requestId].rejected = true;
+          this.localState.loginRequests[requestId].approved = false;
+          this.persistLocalFile();
+        }
+      }
+    );
+    return true;
+  }
+
+  async completeLoginRequest(requestId: string): Promise<void> {
+    if (!isSafeDocId(requestId)) return;
+    await this.runWithFallback(
+      async (db) => {
+        await db.collection("loginRequests").doc(requestId).update({ completed: true });
+      },
+      () => {
+        if (this.localState.loginRequests[requestId]) {
+          this.localState.loginRequests[requestId].completed = true;
+          this.persistLocalFile();
+        }
+      }
+    );
+  }
+
+  async listPendingLoginRequests(): Promise<PublicLoginRequest[]> {
+    const now = Date.now();
+    const maxAge = 30 * 60 * 1000; // 30 minutes
+    return this.runWithFallback(
+      async (db) => {
+        const snap = await db.collection("loginRequests").get();
+        const out: PublicLoginRequest[] = [];
+        for (const doc of snap.docs) {
+          const d = doc.data() as unknown as StoredLoginRequest;
+          if (!d.completed && !d.rejected && now - (d.createdAtMs || 0) <= maxAge) {
+            out.push(toPublicLoginRequest(d));
+          }
+        }
+        return out.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      },
+      () =>
+        Object.values(this.localState.loginRequests)
+          .filter((r) => !r.completed && !r.rejected && now - r.createdAtMs <= maxAge)
+          .map(toPublicLoginRequest)
+          .sort((a, b) => b.createdAtMs - a.createdAtMs)
+    );
+  }
+
+  /* ---------------------------- Lockout Storage ---------------------------- */
+
+  async getLockout(keyHash: string): Promise<LockoutRecord | null> {
+    if (!isSafeDocId(keyHash)) return null;
+    return this.runWithFallback(
+      async (db) => {
+        const snap = await db.collection("authLockouts").doc(keyHash).get();
+        if (!snap.exists) return null;
+        const d = snap.data();
+        if (!d) return null;
+        return {
+          failures: Number(d.failures ?? 0),
+          lockoutLevel: Number(d.lockoutLevel ?? 0),
+          lastFailureAtMs: Number(d.lastFailureAtMs ?? 0),
+          lockedUntilMs: Number(d.lockedUntilMs ?? 0),
+        };
+      },
+      () => this.localState.lockouts[keyHash] ?? null
+    );
+  }
+
+  async saveLockout(keyHash: string, record: LockoutRecord): Promise<void> {
+    if (!isSafeDocId(keyHash)) return;
+    await this.runWithFallback(
+      async (db) => {
+        await db.collection("authLockouts").doc(keyHash).set({ ...record });
+      },
+      () => {
+        this.localState.lockouts[keyHash] = { ...record };
+        this.persistLocalFile();
+      }
+    );
+  }
+
+  async clearLockout(keyHash: string): Promise<void> {
+    if (!isSafeDocId(keyHash)) return;
+    await this.runWithFallback(
+      async (db) => {
+        await db.collection("authLockouts").doc(keyHash).delete();
+      },
+      () => {
+        delete this.localState.lockouts[keyHash];
+        this.persistLocalFile();
+      }
+    );
+  }
+
+  /* ------------------ Unified User & AI Sync Persistence ------------------- */
+
+  private getLocalUserSyncBucket(userId: string): Record<string, unknown> {
+    if (!this.localState.userSyncData[userId]) {
+      this.localState.userSyncData[userId] = {};
+    }
+    return this.localState.userSyncData[userId];
+  }
+
+  async getUserSubDoc(
+    userId: string,
+    subCollection: string,
+    docId: string
+  ): Promise<Record<string, unknown> | null> {
+    if (!isSafeDocId(userId) || !isSafeDocId(subCollection) || !isSafeDocId(docId)) return null;
+    return this.runWithFallback(
+      async (db) => {
+        const snap = await db
+          .collection("users")
+          .doc(userId)
+          .collection(subCollection)
+          .doc(docId)
+          .get();
+        return snap.exists ? snap.data() ?? null : null;
+      },
+      () => {
+        const key = `${subCollection}/${docId}`;
+        const val = this.getLocalUserSyncBucket(userId)[key];
+        return val && typeof val === "object" ? (val as Record<string, unknown>) : null;
+      }
+    );
+  }
+
+  async setUserSubDoc(
+    userId: string,
+    subCollection: string,
+    docId: string,
+    data: Record<string, unknown>
+  ): Promise<void> {
+    if (!isSafeDocId(userId) || !isSafeDocId(subCollection) || !isSafeDocId(docId)) return;
+    await this.runWithFallback(
+      async (db) => {
+        const userRef = db.collection("users").doc(userId);
+        await userRef.set({ uid: userId, updatedAt: new Date().toISOString() }, { merge: true });
+        await userRef
+          .collection(subCollection)
+          .doc(docId)
+          .set({ ...data, ownerId: userId, updatedAt: new Date().toISOString() }, { merge: true });
+      },
+      () => {
+        const key = `${subCollection}/${docId}`;
+        this.getLocalUserSyncBucket(userId)[key] = {
+          ...data,
+          ownerId: userId,
+          updatedAt: new Date().toISOString(),
+        };
+        this.persistLocalFile();
+      }
+    );
+  }
+
+  async deleteUserSubDoc(userId: string, subCollection: string, docId: string): Promise<void> {
+    if (!isSafeDocId(userId) || !isSafeDocId(subCollection) || !isSafeDocId(docId)) return;
+    await this.runWithFallback(
+      async (db) => {
+        await db.collection("users").doc(userId).collection(subCollection).doc(docId).delete();
+      },
+      () => {
+        const key = `${subCollection}/${docId}`;
+        delete this.getLocalUserSyncBucket(userId)[key];
+        this.persistLocalFile();
+      }
+    );
+  }
+
+  async listUserSubCollection(
+    userId: string,
+    subCollection: string
+  ): Promise<Array<{ id: string; data: Record<string, unknown> }>> {
+    if (!isSafeDocId(userId) || !isSafeDocId(subCollection)) return [];
+    return this.runWithFallback(
+      async (db) => {
+        const snap = await db.collection("users").doc(userId).collection(subCollection).get();
+        return snap.docs.map((d) => ({ id: d.id, data: d.data() }));
+      },
+      () => {
+        const bucket = this.getLocalUserSyncBucket(userId);
+        const prefix = `${subCollection}/`;
+        const out: Array<{ id: string; data: Record<string, unknown> }> = [];
+        for (const [k, v] of Object.entries(bucket)) {
+          if (k.startsWith(prefix) && v && typeof v === "object") {
+            out.push({ id: k.slice(prefix.length), data: v as Record<string, unknown> });
+          }
+        }
+        return out;
+      }
+    );
+  }
+}

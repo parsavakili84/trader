@@ -1,7 +1,8 @@
 import React, { useState } from "react";
-import { ShieldCheck, Sliders, X, Check } from "lucide-react";
+import { ShieldCheck, Sliders, X, Check, Users } from "lucide-react";
 import { DEFAULT_USER_CONFIG, PROFILE_TIMEFRAMES } from "../quant/engine";
 import type { TimeframeProfileId, UserConfig, Venue } from "../quant/types";
+import { UserManagementPanel } from "./UserManagementPanel";
 
 interface SetupWizardProps {
   initialConfig: UserConfig;
@@ -9,6 +10,8 @@ interface SetupWizardProps {
   onComplete: (config: UserConfig) => void;
   onSkip: () => void;
   onClose?: () => void;
+  isAdmin?: boolean;
+  lang?: "en" | "fa";
 }
 
 const SCAN_INTERVAL_OPTIONS = [
@@ -23,7 +26,10 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
   onComplete,
   onSkip,
   onClose,
+  isAdmin = false,
+  lang = "en",
 }) => {
+  const [modalTab, setModalTab] = useState<"settings" | "users">("settings");
   const [watchlistPreset, setWatchlistPreset] = useState<
     "gold_focus" | "crypto_majors" | "custom"
   >(initialConfig.watchlistPreset);
@@ -95,7 +101,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                 {isFirstRun ? "Welcome to Market Radar — Quick Setup" : "Market Radar Settings"}
               </h2>
               <p className="text-xs text-slate-400">
-                Strictly Read-Only multi-asset market structure & research scanner. Stored locally on your device.
+                Strictly Read-Only multi-asset market structure & research scanner.
               </p>
             </div>
           </div>
@@ -111,6 +117,42 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
           )}
         </div>
 
+        {isAdmin && !isFirstRun && (
+          <div className="flex items-center gap-2 border-b border-slate-800 bg-[#0D131D] px-6 py-2">
+            <button
+              type="button"
+              onClick={() => setModalTab("settings")}
+              data-testid="settings-tab-general"
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                modalTab === "settings"
+                  ? "bg-slate-800 text-sky-300"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <Sliders className="h-3.5 w-3.5" />
+              <span>{lang === "fa" ? "تنظیمات اسکنر" : "Scanner Settings"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setModalTab("users")}
+              data-testid="settings-tab-users"
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                modalTab === "users"
+                  ? "bg-slate-800 text-amber-300"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <Users className="h-3.5 w-3.5" />
+              <span>{lang === "fa" ? "مدیریت کاربران و تایید ورود" : "Users & Logins (Admin)"}</span>
+            </button>
+          </div>
+        )}
+
+        {isAdmin && !isFirstRun && modalTab === "users" ? (
+          <div className="max-h-[75vh] overflow-y-auto px-6 py-5">
+            <UserManagementPanel lang={lang} />
+          </div>
+        ) : (
         <form onSubmit={handleSave} className="max-h-[80vh] overflow-y-auto px-6 py-5 space-y-5">
           {/* Read-only commitment */}
           <div className="rounded-md border border-emerald-500/25 bg-emerald-950/20 px-4 py-3 text-xs leading-relaxed text-slate-200">
@@ -366,6 +408,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
             </button>
           </div>
         </form>
+        )}
       </div>
     </div>
   );

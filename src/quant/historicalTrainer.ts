@@ -563,7 +563,7 @@ export async function fetchHistoricalBarsForTraining(params: {
         getApiUrl(
           `/api/historical-ohlcv?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(timeframe)}&maxBars=${maxBars}`
         ),
-        { signal }
+        { signal, credentials: "include" }
       );
       if (res.ok) {
         const data = (await res.json()) as {

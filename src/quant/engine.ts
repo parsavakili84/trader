@@ -577,7 +577,7 @@ export function buildDemoGoldMacroSnapshot(): GoldMacroSnapshot {
 export async function fetchGoldMacroSnapshot(): Promise<GoldMacroSnapshot> {
   if (hasApiBackend()) {
     try {
-      const res = await fetch(getApiUrl("/api/gold-macro"));
+      const res = await fetch(getApiUrl("/api/gold-macro"), { credentials: "include" });
       if (res.ok) {
         const data = (await res.json()) as { ok?: boolean; macro?: GoldMacroSnapshot };
         if (data.ok && data.macro) return data.macro;
@@ -760,7 +760,7 @@ export async function fetchCryptoMicrostructure(
 ): Promise<CryptoMicrostructurePayload | null> {
   if (!hasApiBackend() || !symbol.toUpperCase().endsWith("USDT")) return null;
   try {
-    const res = await fetch(getApiUrl(`/api/crypto-microstructure?symbol=${encodeURIComponent(symbol.toUpperCase())}`));
+    const res = await fetch(getApiUrl(`/api/crypto-microstructure?symbol=${encodeURIComponent(symbol.toUpperCase())}`), { credentials: "include" });
     if (!res.ok) return null;
     const data = (await res.json()) as { ok?: boolean; micro?: CryptoMicrostructurePayload };
     return data.ok && data.micro ? data.micro : null;
@@ -812,7 +812,8 @@ export async function fetchAndAnalyzeSymbol(params: {
         fetch(
           getApiUrl(
             `/api/ohlcv?venue=${encodeURIComponent(params.primaryVenue)}&backup=${encodeURIComponent(backupVenue)}&symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(params.timeframe)}&limit=260`
-          )
+          ),
+          { credentials: "include" }
         ),
         microPromise,
       ]);
@@ -927,7 +928,8 @@ export async function fetchSiblingTimeframeBars(params: {
       const resp = await fetch(
         getApiUrl(
           `/api/ohlcv?venue=${encodeURIComponent(params.primaryVenue)}&backup=${encodeURIComponent(backupVenue)}&symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(params.timeframe)}&limit=${limit}`
-        )
+        ),
+        { credentials: "include" }
       );
       if (resp.ok) {
         const data = (await resp.json()) as { ok?: boolean; bars?: OhlcBar[] };

@@ -560,6 +560,130 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ReplayBacktestSettings": {
+      "title": "ReplayBacktestSettings",
+      "description": "Cross-device synced strategy configuration for Chart Replay and Backtest Lab.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "strategy": {
+          "type": "string",
+          "enum": ["UNIFIED_CONFLUENCE", "MIRZA_OB", "IFVG"]
+        },
+        "minScore": { "type": "number" },
+        "initialCapitalUsd": { "type": "number" },
+        "riskPct": { "type": "number" },
+        "spreadUsd": { "type": "number" },
+        "partialTpEnabled": { "type": "boolean" },
+        "playbackSpeed": { "type": "number" },
+        "lookbackBars": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "strategy",
+        "minScore",
+        "initialCapitalUsd",
+        "riskPct",
+        "spreadUsd",
+        "partialTpEnabled",
+        "playbackSpeed",
+        "lookbackBars",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BacktestRunRecord": {
+      "title": "BacktestRunRecord",
+      "description": "Immutable snapshot of a completed causal strategy backtest run with KPI metrics and bounded equity curve.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "timeframe": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 8,
+          "pattern": "^[a-z0-9]+$"
+        },
+        "strategy": {
+          "type": "string",
+          "enum": ["UNIFIED_CONFLUENCE", "MIRZA_OB", "IFVG"]
+        },
+        "barsEvaluated": { "type": "number" },
+        "totalTrades": { "type": "number" },
+        "wins": { "type": "number" },
+        "losses": { "type": "number" },
+        "winRatePct": { "type": "number" },
+        "netR": { "type": "number" },
+        "netUsd": { "type": "number" },
+        "profitFactor": { "type": "number" },
+        "maxDrawdownPct": { "type": "number" },
+        "maxDrawdownR": { "type": "number" },
+        "expectancyR": { "type": "number" },
+        "sharpeRatio": { "type": "number" },
+        "minScore": { "type": "number" },
+        "spreadUsd": { "type": "number" },
+        "riskPct": { "type": "number" },
+        "initialCapitalUsd": { "type": "number" },
+        "earliestBarUtc": { "type": "string", "maxLength": 40 },
+        "latestBarUtc": { "type": "string", "maxLength": 40 },
+        "equityCurve": {
+          "type": "array",
+          "description": "Bounded (max 80) sampled cumulative R trajectory points."
+        },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "runId",
+        "symbol",
+        "timeframe",
+        "strategy",
+        "barsEvaluated",
+        "totalTrades",
+        "wins",
+        "losses",
+        "winRatePct",
+        "netR",
+        "netUsd",
+        "profitFactor",
+        "maxDrawdownPct",
+        "maxDrawdownR",
+        "expectancyR",
+        "sharpeRatio",
+        "minScore",
+        "spreadUsd",
+        "riskPct",
+        "initialCapitalUsd",
+        "earliestBarUtc",
+        "latestBarUtc",
+        "equityCurve",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -577,7 +701,7 @@
     },
     "/users/{userId}/settings/{prefId}": {
       "schema": { "$ref": "#/entities/UserPreferences" },
-      "description": "User settings documents: 'preferences' (UserPreferences) and 'audioPreferences' (AudioPreferences)."
+      "description": "User settings documents: 'preferences' (UserPreferences), 'audioPreferences' (AudioPreferences), and 'replayPreferences' (ReplayBacktestSettings)."
     },
     "/users/{userId}/chartDrawings/{scopeId}": {
       "schema": { "$ref": "#/entities/ChartDrawingSet" },
@@ -590,6 +714,10 @@
     "/users/{userId}/paperTrades/{tradeId}": {
       "schema": { "$ref": "#/entities/PaperTradeRecord" },
       "description": "Auto-tracked read-only paper trade positions synced across devices."
+    },
+    "/users/{userId}/backtestRuns/{runId}": {
+      "schema": { "$ref": "#/entities/BacktestRunRecord" },
+      "description": "Immutable causal strategy backtest run summaries with bounded equity curve."
     }
   }
 }

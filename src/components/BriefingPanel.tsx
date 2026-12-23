@@ -88,6 +88,7 @@ export const BriefingPanel: React.FC<BriefingPanelProps> = ({
     try {
       const res = await fetch(getApiUrl("/api/briefing"), {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           snapshotSummary: {

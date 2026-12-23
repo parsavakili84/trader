@@ -1,0 +1,6 @@
+{
+  "summary":  "Implementation plan for replacing Google OAuth with Username/Password authentication and a two-stage Admin-Approved SMTP Email OTP verification system. Includes user management in Admin console, secure salted scrypt password storage, SMTP dispatch for 6-digit verification codes, and full English/Persian RTL UI parity.",
+  "updatedAt":  "2026-12-23T17:22:24.704237578Z",
+  "requestFeedback":  true,
+  "userFacing":  true
+}

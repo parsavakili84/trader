@@ -13,6 +13,8 @@ import dotenv from "dotenv";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { GoogleGenAI } from "@google/genai";
 import type { OhlcBar, Timeframe, Venue } from "./src/quant/types";
+import { registerAuthAndSyncRoutes } from "./server/authRoutes";
+import { isAllowedRequestOrigin } from "./server/authSecurity";
 
 declare const __dirname: string | undefined;
 
@@ -514,22 +516,30 @@ function isForexWeekendUtc(nowMs: number = Date.now()): boolean {
 }
 
 async function createServer() {
+  const isElectronRuntime = process.env.MARKET_RADAR_ELECTRON === "1";
   const app = express();
   app.disable("x-powered-by");
-  app.use(express.json({ limit: "64kb" }));
+  app.use(express.json({ limit: "128kb" }));
+  app.use(express.urlencoded({ extended: false, limit: "128kb" }));
 
-  // Allow packaged Electron (file:// -> Origin: null) & loopback web callers only
+  // Allow credentials only for exact APP_URL / matching host / packaged Electron loopback callers
   app.use((req: Request, res: Response, next: NextFunction) => {
     const origin = req.headers.origin;
     if (
-      origin === "null" ||
-      (typeof origin === "string" &&
-        (origin.startsWith("file://") ||
-          /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)))
+      typeof origin === "string" &&
+      isAllowedRequestOrigin({
+        originHeader: origin,
+        appUrl: process.env.APP_URL,
+        forwardedHost: String(req.headers["x-forwarded-host"] || ""),
+        host: String(req.headers.host || ""),
+        forwardedProto: String(req.headers["x-forwarded-proto"] || ""),
+        isElectronLoopback: isElectronRuntime,
+      })
     ) {
       res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Access-Control-Allow-Credentials", "true");
       res.setHeader("Vary", "Origin");
-      res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
       res.setHeader("Access-Control-Allow-Headers", "Content-Type");
     }
     if (req.method === "OPTIONS") {
@@ -539,16 +549,33 @@ async function createServer() {
     next();
   });
 
-  app.get("/api/health", (_req: Request, res: Response) => {
-    res.json({
+  const authGate = registerAuthAndSyncRoutes(app, { isElectronRuntime });
+
+  const handleHealthCheck = (_req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate, max-age=0");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.status(200).json({
       status: "ok",
+      ok: true,
+      service: "market-radar",
+      cronEligible: true,
+      uptimeSec: Math.floor(process.uptime()),
+      timestamp: new Date().toISOString(),
       readOnly: true,
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
       forexWeekend: isForexWeekendUtc(),
     });
-  });
+  };
 
-  app.get("/api/ohlcv", async (req: Request, res: Response) => {
+  // Support all methods (GET, HEAD, POST) and common path aliases for cron-job pingers and uptime monitors
+  app.all(
+    ["/api/health", "/api/health/", "/health", "/health/", "/ping", "/ping/", "/api/ping", "/api/ping/"],
+    handleHealthCheck
+  );
+
+  app.get("/api/ohlcv", authGate.requireFullAuth, async (req: Request, res: Response) => {
     const venueRaw = String(req.query.venue || "binance").toLowerCase() as Venue;
     const backupRaw = String(req.query.backup || (venueRaw === "binance" ? "bybit" : "binance")).toLowerCase() as Venue;
     const symbolRaw = String(req.query.symbol || "XAUUSD").toUpperCase().trim();
@@ -687,7 +714,7 @@ async function createServer() {
     });
   });
 
-  app.get("/api/historical-ohlcv", async (req: Request, res: Response) => {
+  app.get("/api/historical-ohlcv", authGate.requireFullAuth, async (req: Request, res: Response) => {
     const symbolRaw = String(req.query.symbol || "XAUUSD").toUpperCase().trim();
     const intervalRaw = String(req.query.interval || "1d").toLowerCase() as HistoricalInterval;
     const defaultMax = intervalRaw === "1d" ? 8000 : intervalRaw === "4h" ? 5000 : 7500;
@@ -796,7 +823,7 @@ async function createServer() {
     });
   });
 
-  app.get("/api/gold-macro", async (_req: Request, res: Response) => {
+  app.get("/api/gold-macro", authGate.requireFullAuth, async (_req: Request, res: Response) => {
     const fetchQuote = async (
       ticker: string
     ): Promise<{ price: number; changePct: number; series: Array<{ day: string; close: number }> } | null> => {
@@ -1134,7 +1161,7 @@ async function createServer() {
    * Fetches public Binance Futures Funding Rate, Open Interest History, Perp Taker Ratio,
    * and Spot Taker Volume for Spot vs Perp CVD divergence & crowded leverage detection.
    */
-  app.get("/api/crypto-microstructure", async (req: Request, res: Response) => {
+  app.get("/api/crypto-microstructure", authGate.requireFullAuth, async (req: Request, res: Response) => {
     const rawSym = String(req.query.symbol || "BTCUSDT").toUpperCase().trim();
     if (!SYMBOL_REGEX.test(rawSym) || !rawSym.endsWith("USDT")) {
       res.status(200).json({ ok: false, reason: "Symbol has no USDT perpetual derivatives pair." });
@@ -1259,7 +1286,7 @@ async function createServer() {
     }
   });
 
-  app.post("/api/briefing", async (req: Request, res: Response) => {
+  app.post("/api/briefing", authGate.requireCsrfOrigin, authGate.requireFullAuth, async (req: Request, res: Response) => {
     const body = req.body as { snapshotSummary?: Record<string, unknown> } | null;
     if (!body || typeof body.snapshotSummary !== "object" || body.snapshotSummary === null) {
       res.status(400).json({ ok: false, error: "Missing pre-computed snapshotSummary JSON." });
@@ -1349,7 +1376,6 @@ async function createServer() {
     }
   });
 
-  const isElectronRuntime = process.env.MARKET_RADAR_ELECTRON === "1";
   const isProd = process.env.NODE_ENV === "production" || isElectronRuntime;
   const distCandidates = [
     process.env.MARKET_RADAR_DIST_DIR,

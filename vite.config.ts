@@ -26,12 +26,6 @@ export default defineConfig({
               priority: 30,
             },
             {
-              name: "firebase-vendor",
-              test: /[\\/]node_modules[\\/](@firebase|firebase)[\\/]/,
-              maxSize: 400_000,
-              priority: 25,
-            },
-            {
               name: "icons-vendor",
               test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
               priority: 20,

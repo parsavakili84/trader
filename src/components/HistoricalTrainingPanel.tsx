@@ -3,7 +3,6 @@ import {
   History,
   Play,
   Square,
-  LogIn,
   LogOut,
   RotateCcw,
   AlertCircle,
@@ -28,7 +27,6 @@ interface HistoricalTrainingPanelProps {
   userDisplayName: string | null;
   isSignedIn: boolean;
   authBusy: boolean;
-  onSignIn: () => void;
   onSignOut: () => void;
   onStartTraining: () => void;
   onCancelTraining: () => void;
@@ -67,7 +65,6 @@ export const HistoricalTrainingPanel: React.FC<HistoricalTrainingPanelProps> = (
   userDisplayName,
   isSignedIn,
   authBusy,
-  onSignIn,
   onSignOut,
   onStartTraining,
   onCancelTraining,
@@ -131,7 +128,9 @@ export const HistoricalTrainingPanel: React.FC<HistoricalTrainingPanelProps> = (
                 className="inline-flex items-center gap-1.5 text-xs text-emerald-300 font-medium whitespace-nowrap"
               >
                 <Cloud className="h-3.5 w-3.5 shrink-0" />
-                <span className="max-w-[140px] truncate">{userDisplayName || "Google Account"}</span>
+                <span className="max-w-[160px] truncate">
+                  {userDisplayName || (isFa ? "اکانت گوگل متصل" : "Google Account")}
+                </span>
               </span>
               <button
                 type="button"
@@ -141,31 +140,13 @@ export const HistoricalTrainingPanel: React.FC<HistoricalTrainingPanelProps> = (
                 className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-[#0D131D] px-2.5 py-1 text-xs font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-60 whitespace-nowrap shrink-0 transition-colors"
               >
                 <LogOut className="h-3.5 w-3.5" />
-                {isFa ? "خروج" : "Sign out"}
+                {isFa ? "خروج / قفل" : "Lock"}
               </button>
             </div>
           ) : (
-            <div className="flex items-center gap-2.5">
-              <span className="text-[11.5px] text-slate-400 whitespace-nowrap">
-                {isFa ? "ذخیره محلی فعال" : "Local Memory"}
-              </span>
-              <button
-                type="button"
-                onClick={onSignIn}
-                disabled={authBusy}
-                data-testid="google-signin-btn"
-                className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/50 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-500/25 disabled:opacity-60 whitespace-nowrap shrink-0 transition-colors"
-              >
-                <LogIn className="h-3.5 w-3.5" />
-                {authBusy
-                  ? isFa
-                    ? "در حال ورود..."
-                    : "Signing in..."
-                  : isFa
-                    ? "ورود با گوگل برای ذخیره ابری"
-                    : "Sign in with Google"}
-              </button>
-            </div>
+            <span className="text-[11.5px] text-slate-400 whitespace-nowrap">
+              {isFa ? "ذخیره محلی فعال" : "Local Memory"}
+            </span>
           )}
         </div>
       </div>
@@ -293,8 +274,8 @@ export const HistoricalTrainingPanel: React.FC<HistoricalTrainingPanelProps> = (
       ) : (
         <p className="text-[11.5px] text-slate-400">
           {isFa
-            ? "دیتا فعلاً در مرورگر ذخیره می‌شود؛ برای ذخیره دائمی مدل، ژورنال، ترسیم‌های چارت و تنظیمات در دیتابیس ابری با گوگل وارد شوید."
-            : "Saved locally in this browser; sign in with Google to sync learned ML/RL weights, alert journal, chart drawings, and settings across devices."}
+            ? "داده هوش مصنوعی به‌صورت محلی ذخیره می‌شود."
+            : "Saved locally in this browser."}
         </p>
       )}
 
