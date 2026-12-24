@@ -48,6 +48,8 @@ export class AatUnavailableError extends Error {
   }
 }
 
+export const AAT_CHECKPOINT_INTERVAL_MS = 30 * 60_000; // strict max 1 routine flush / 30m
+
 interface AccountRuntime {
   accountId: string;
   engine: AutonomousTraderEngine;
@@ -56,6 +58,8 @@ interface AccountRuntime {
   hydratePromise: Promise<void> | null;
   isCycleRunning: boolean;
   lastAccessMs: number;
+  dirty: boolean;
+  lastCycleAttemptMs: number;
 }
 
 async function relayNotificationIfConfigured(
@@ -116,6 +120,12 @@ export class AatService {
   private globalKillSwitch = false;
   private globalKillSwitchReason: string | null = null;
   private lastScheduledRunUtc: string | null = null;
+  private readonly fallbackArenaEngine = new AutonomousTraderEngine();
+  private arenaHydrationAttempted = false;
+  private schedulerTimer: NodeJS.Timeout | null = null;
+  private lastFlushMs = 0;
+  private lastHealthWakeAtUtc: string | null = null;
+  private scheduledCycleRunning = false;
 
   constructor(private readonly store: AatStore) {}
 
@@ -153,6 +163,8 @@ export class AatService {
       hydratePromise: null,
       isCycleRunning: false,
       lastAccessMs: Date.now(),
+      dirty: false,
+      lastCycleAttemptMs: 0,
     };
     this.accounts.set(key, ctx);
     return ctx;
@@ -260,13 +272,152 @@ export class AatService {
     const rawList = process.env.AAT_SCHEDULER_ACCOUNT_IDS?.trim() || "";
     const single = process.env.AAT_SINGLE_OWNER_ACCOUNT_ID?.trim() || "";
     const combined = rawList ? rawList.split(",") : single ? [single] : [];
-    return Array.from(
+    const accounts = Array.from(
       new Set(
         combined
           .map((s) => s.trim())
           .filter((s) => s.length > 0 && s !== "global_aat_v1")
       )
     );
+    // If neither AAT_SCHEDULER_ACCOUNT_IDS nor AAT_SINGLE_OWNER_ACCOUNT_ID is set in env,
+    // default to ["master-env"] so background AAT runs out-of-the-box on Render!
+    if (accounts.length === 0) {
+      return ["master-env"];
+    }
+    return accounts;
+  }
+
+  public isDirty(accountId?: string): boolean {
+    if (accountId) {
+      return this.accounts.get(accountId)?.dirty ?? false;
+    }
+    return Array.from(this.accounts.values()).some((a) => a.dirty);
+  }
+
+  public hasDirtyAccounts(): boolean {
+    return Array.from(this.accounts.values()).some((a) => a.dirty);
+  }
+
+  public getDirtyAccountIds(): string[] {
+    return Array.from(this.accounts.values())
+      .filter((a) => a.dirty)
+      .map((a) => a.accountId);
+  }
+
+  public getLastFlushAtMs(): number {
+    return this.lastFlushMs;
+  }
+
+  public getLastHealthWakeAtUtc(): string | null {
+    return this.lastHealthWakeAtUtc;
+  }
+
+  public async flushDirtyAccountsToStorage(force = false): Promise<{
+    flushedAccounts: number;
+    skippedClean?: boolean;
+    throttled?: boolean;
+    errors?: Record<string, string>;
+  }> {
+    if (!this.hasDirtyAccounts()) {
+      return { flushedAccounts: 0, skippedClean: true };
+    }
+    const nowMs = Date.now();
+    if (!force && this.lastFlushMs > 0 && nowMs - this.lastFlushMs < AAT_CHECKPOINT_INTERVAL_MS) {
+      return { flushedAccounts: 0, throttled: true };
+    }
+
+    let flushedAccounts = 0;
+    const errors: Record<string, string> = {};
+
+    for (const ctx of this.accounts.values()) {
+      if (!ctx.dirty || ctx.recoveryState !== "READY") continue;
+      try {
+        await this.persistEngineState(ctx);
+        ctx.dirty = false;
+        flushedAccounts++;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(`[aatService] flush error for account ${ctx.accountId}:`, msg);
+        errors[ctx.accountId] = msg;
+      }
+    }
+
+    this.lastFlushMs = nowMs;
+    return { flushedAccounts, errors: Object.keys(errors).length > 0 ? errors : undefined };
+  }
+
+  public startBackgroundSchedulerLoop(intervalMs = 60_000): void {
+    if (this.schedulerTimer) return;
+    this.schedulerTimer = setInterval(() => {
+      this.runDueBackgroundCycles().catch((err) => {
+        console.warn("[aatService] background cycle error:", err instanceof Error ? err.message : err);
+      });
+    }, intervalMs);
+    if (typeof this.schedulerTimer.unref === "function") {
+      this.schedulerTimer.unref();
+    }
+
+    const initTimer = setTimeout(() => {
+      this.runDueBackgroundCycles().catch(() => {});
+    }, 15_000);
+    if (typeof initTimer.unref === "function") {
+      initTimer.unref();
+    }
+  }
+
+  public stopBackgroundSchedulerLoop(): void {
+    if (this.schedulerTimer) {
+      clearInterval(this.schedulerTimer);
+      this.schedulerTimer = null;
+    }
+  }
+
+  /**
+   * Non-blocking wake hook called by external ping to `/api/health`.
+   * Returns immediately in <0.1ms without performing any Firestore writes.
+   */
+  public wakeFromHealthPing(recordHealthTimestamp = true): void {
+    if (recordHealthTimestamp) {
+      this.lastHealthWakeAtUtc = new Date().toISOString();
+    }
+    setImmediate(() => {
+      this.runDueBackgroundCycles().catch(() => {});
+    });
+  }
+
+  public async runDueBackgroundCycles(): Promise<void> {
+    if (this.globalKillSwitch || this.scheduledCycleRunning) return;
+    const targets = this.getConfiguredSchedulerAccountIds();
+    if (targets.length === 0) return;
+
+    this.scheduledCycleRunning = true;
+    try {
+      const nowMs = Date.now();
+      for (const acctId of targets) {
+        try {
+          const ctx = await this.ensureRecovered(acctId);
+          if (ctx.recoveryState !== "READY" || ctx.isCycleRunning) continue;
+          if (ctx.engine.account.killSwitchTriggered || ctx.engine.agentPaused) continue;
+
+          const intervalMs = Math.max(1, ctx.engine.config.cycleIntervalMinutes) * 60_000;
+          const lastCycleMs = ctx.engine.lastCycleAtUtc ? Date.parse(ctx.engine.lastCycleAtUtc) : 0;
+          if (nowMs - lastCycleMs < intervalMs && nowMs - ctx.lastCycleAttemptMs < intervalMs) {
+            continue;
+          }
+          ctx.lastCycleAttemptMs = nowMs;
+
+          await this.runAutonomousCycle(acctId, {
+            trigger: "SCHEDULER",
+            bootstrapIfCold: true,
+            nowMs,
+          });
+        } catch (err) {
+          console.warn(`[aatService] background scheduler cycle error for ${acctId}:`, err instanceof Error ? err.message : err);
+        }
+      }
+    } finally {
+      this.scheduledCycleRunning = false;
+    }
   }
 
   private getSchedulerHealthSummary(): AatStatusPayload["schedulerHealth"] {
@@ -500,7 +651,7 @@ export class AatService {
         maxOrderFrequencyPerDay: ctx.engine.config.maxOrderFrequencyPerDay ?? 24,
         maxPermittedSlippageBps: ctx.engine.config.maxPermittedSlippageBps ?? 35,
         suspendedSymbols: ctx.engine.config.suspendedSymbols ?? [],
-        portfolioHeatLimitPct: 1.5,
+        portfolioHeatLimitPct: ctx.engine.getEffectiveLearningCalibration().portfolioHeatLimitPct,
       },
       globalKillSwitch: this.globalKillSwitch,
       driftPsi: ctx.engine.driftPsi,
@@ -534,15 +685,24 @@ export class AatService {
 
   /* ------------------------ Per-Account Mutating Actions ------------------- */
 
-  async generateReport(accountId: string, period: "DAILY" | "WEEKLY" | "MATURITY"): Promise<AatReportRecord> {
+  async generateReport(
+    accountId: string,
+    period: "DAILY" | "WEEKLY" | "MATURITY",
+    opts?: { flushImmediately?: boolean }
+  ): Promise<AatReportRecord> {
     const ctx = await this.ensureRecovered(accountId);
     this.assertReadyForMutation(ctx);
     const rep = ctx.engine.generateReport(period);
-    await this.persistEngineState(ctx);
+    if (opts?.flushImmediately) {
+      await this.persistEngineState(ctx);
+      ctx.dirty = false;
+    } else {
+      ctx.dirty = true;
+    }
     return rep;
   }
 
-  async runDeskValidation(accountId: string) {
+  async runDeskValidation(accountId: string, opts?: { flushImmediately?: boolean }) {
     const ctx = await this.ensureRecovered(accountId);
     this.assertReadyForMutation(ctx);
     const primaryAsset = ctx.engine.config.assets[0] || "BTCUSDT";
@@ -554,7 +714,12 @@ export class AatService {
     );
     const refBars = series.health.healthy && series.bars.length >= 70 ? series.bars : undefined;
     const result = ctx.engine.runValidationLab(refBars);
-    await this.persistEngineState(ctx);
+    if (opts?.flushImmediately) {
+      await this.persistEngineState(ctx);
+      ctx.dirty = false;
+    } else {
+      ctx.dirty = true;
+    }
     return {
       ...result,
       symbolEvaluated: primaryAsset,
@@ -562,32 +727,48 @@ export class AatService {
     };
   }
 
-  async start(accountId: string): Promise<AatStatusPayload> {
+  async start(accountId: string, opts?: { flushImmediately?: boolean }): Promise<AatStatusPayload> {
     const ctx = await this.ensureRecovered(accountId);
     this.assertReadyForMutation(ctx);
     ctx.engine.resume();
-    await this.persistEngineState(ctx);
+    if (opts?.flushImmediately) {
+      await this.persistEngineState(ctx);
+      ctx.dirty = false;
+    } else {
+      ctx.dirty = true;
+    }
     return this.getStatusPayload(accountId);
   }
 
-  async pause(accountId: string): Promise<AatStatusPayload> {
+  async pause(accountId: string, opts?: { flushImmediately?: boolean }): Promise<AatStatusPayload> {
     const ctx = await this.ensureRecovered(accountId);
     this.assertReadyForMutation(ctx);
     ctx.engine.pause();
-    await this.persistEngineState(ctx);
+    if (opts?.flushImmediately) {
+      await this.persistEngineState(ctx);
+      ctx.dirty = false;
+    } else {
+      ctx.dirty = true;
+    }
     return this.getStatusPayload(accountId);
   }
 
   async triggerKillSwitch(
     accountId: string,
     action: "ENGAGE" | "CLEAR",
-    reason?: string
+    reason?: string,
+    opts?: { flushImmediately?: boolean }
   ): Promise<{ ok: boolean; message: string; status: AatStatusPayload }> {
     const ctx = await this.ensureRecovered(accountId);
     this.assertReadyForMutation(ctx);
     if (action === "ENGAGE") {
       ctx.engine.triggerKillSwitch(reason || "Manual emergency kill switch activated.");
-      await this.persistEngineState(ctx);
+      if (opts?.flushImmediately) {
+        await this.persistEngineState(ctx);
+        ctx.dirty = false;
+      } else {
+        ctx.dirty = true;
+      }
       return {
         ok: true,
         message: "Kill switch engaged — new simulated orders halted.",
@@ -595,14 +776,20 @@ export class AatService {
       };
     }
     const res = ctx.engine.clearKillSwitch();
-    await this.persistEngineState(ctx);
+    if (opts?.flushImmediately) {
+      await this.persistEngineState(ctx);
+      ctx.dirty = false;
+    } else {
+      ctx.dirty = true;
+    }
     return { ok: res.ok, message: res.reason, status: await this.getStatusPayload(accountId) };
   }
 
   async suspendSymbol(
     accountId: string,
     symbol: string,
-    suspended: boolean
+    suspended: boolean,
+    opts?: { flushImmediately?: boolean }
   ): Promise<{ ok: boolean; suspendedSymbols: string[]; status: AatStatusPayload }> {
     const ctx = await this.ensureRecovered(accountId);
     this.assertReadyForMutation(ctx);
@@ -617,7 +804,12 @@ export class AatService {
       },
       ctx.engine.config
     );
-    await this.persistEngineState(ctx);
+    if (opts?.flushImmediately) {
+      await this.persistEngineState(ctx);
+      ctx.dirty = false;
+    } else {
+      ctx.dirty = true;
+    }
     return {
       ok: true,
       suspendedSymbols: ctx.engine.config.suspendedSymbols ?? [],
@@ -625,26 +817,105 @@ export class AatService {
     };
   }
 
-  async rollbackChampion(accountId: string): Promise<{ ok: boolean; message: string; status: AatStatusPayload }> {
+  async rollbackChampion(
+    accountId: string,
+    opts?: { flushImmediately?: boolean }
+  ): Promise<{ ok: boolean; message: string; status: AatStatusPayload }> {
     const ctx = await this.ensureRecovered(accountId);
     this.assertReadyForMutation(ctx);
     const res = ctx.engine.rollbackChampion();
-    await this.persistEngineState(ctx);
+    if (opts?.flushImmediately) {
+      await this.persistEngineState(ctx);
+      ctx.dirty = false;
+    } else {
+      ctx.dirty = true;
+    }
     return { ok: res.ok, message: res.message, status: await this.getStatusPayload(accountId) };
   }
 
-  async updateSettings(accountId: string, partial: Partial<AatConfig>): Promise<AatStatusPayload> {
+  async promoteChallenger(
+    accountId: string,
+    opts?: { forceManual?: boolean; flushImmediately?: boolean }
+  ): Promise<{
+    ok: boolean;
+    promoted: boolean;
+    reason: string;
+    championVersion: string;
+    challengerVersion: string;
+    status: AatStatusPayload;
+  }> {
     const ctx = await this.ensureRecovered(accountId);
     this.assertReadyForMutation(ctx);
-    ctx.engine.config = sanitizeAatConfig(
-      {
-        ...partial,
-        riskConfigVersion: (ctx.engine.config.riskConfigVersion ?? 1) + 1,
-      },
-      ctx.engine.config
-    );
-    await this.persistEngineState(ctx);
+    const res = ctx.engine.evaluateAndPromoteChallenger(opts);
+    if (res.promoted) {
+      if (opts?.flushImmediately) {
+        await this.persistEngineState(ctx);
+        ctx.dirty = false;
+      } else {
+        ctx.dirty = true;
+      }
+    }
+    return {
+      ok: res.promoted,
+      ...res,
+      status: await this.getStatusPayload(accountId),
+    };
+  }
+
+  async updateSettings(
+    accountId: string,
+    partial: Partial<AatConfig>,
+    opts?: { flushImmediately?: boolean }
+  ): Promise<AatStatusPayload> {
+    const ctx = await this.ensureRecovered(accountId);
+    this.assertReadyForMutation(ctx);
+    ctx.engine.applyConfigUpdate(partial);
+    if (opts?.flushImmediately) {
+      await this.persistEngineState(ctx);
+      ctx.dirty = false;
+    } else {
+      ctx.dirty = true;
+    }
     return this.getStatusPayload(accountId);
+  }
+
+  /**
+   * Returns a read-only calibrated AAT signal evaluator bound to the operator's
+   * active calibrated AAT runtime for live AI Trading Arena competition.
+   */
+  public getArenaAatEvaluator(): (
+    params: Parameters<AutonomousTraderEngine["evaluateSignalForArena"]>[0]
+  ) => ReturnType<AutonomousTraderEngine["evaluateSignalForArena"]> {
+    return (evalParams) => {
+      const configuredIds = this.getConfiguredSchedulerAccountIds();
+      let activeCtx: AccountRuntime | null = null;
+
+      for (const id of configuredIds) {
+        const ctx = this.accounts.get(id);
+        if (ctx && ctx.recoveryState === "READY") {
+          activeCtx = ctx;
+          break;
+        }
+      }
+
+      if (!activeCtx) {
+        let newestTs = -1;
+        for (const ctx of this.accounts.values()) {
+          if (ctx.recoveryState === "READY" && ctx.lastAccessMs > newestTs) {
+            newestTs = ctx.lastAccessMs;
+            activeCtx = ctx;
+          }
+        }
+      }
+
+      if (!activeCtx && !this.arenaHydrationAttempted && configuredIds.length > 0) {
+        this.arenaHydrationAttempted = true;
+        void this.ensureRecovered(configuredIds[0]).catch(() => {});
+      }
+
+      const engine = activeCtx ? activeCtx.engine : this.fallbackArenaEngine;
+      return engine.evaluateSignalForArena(evalParams);
+    };
   }
 
   async runAutonomousCycle(
@@ -656,6 +927,7 @@ export class AatService {
       seriesOverride?: import("../../src/aat/types").AatValidatedSeries[];
       orderBooksOverride?: Record<string, AatOrderBookSnapshot>;
       nowMs?: number;
+      flushImmediately?: boolean;
     }
   ): Promise<{ ok: boolean; busy?: boolean; audit?: AatCycleAuditRecord; status: AatStatusPayload }> {
     const ctx = await this.ensureRecovered(accountId);
@@ -670,10 +942,12 @@ export class AatService {
     const idempotencyKey = (opts.idempotencyKey?.trim() || `${opts.trigger}-${accountId}-${bucket}`).slice(0, 120);
     const cycleId = `cyc-${nowMs}-${crypto.randomBytes(3).toString("hex")}`;
 
-    // Acquire durable per-account cycle lease with fencing token
-    const leaseRes = await this.store.acquireLease(accountId, this.workerId, cycleId, 180_000, nowMs);
-    if (!leaseRes.acquired) {
-      return { ok: false, busy: true, status: await this.getStatusPayload(accountId) };
+    let leaseRes: { acquired: boolean; lease: { fencingToken: number } } | null = null;
+    if (opts.flushImmediately) {
+      leaseRes = await this.store.acquireLease(accountId, this.workerId, cycleId, 180_000, nowMs);
+      if (!leaseRes.acquired) {
+        return { ok: false, busy: true, status: await this.getStatusPayload(accountId) };
+      }
     }
 
     ctx.isCycleRunning = true;
@@ -723,31 +997,37 @@ export class AatService {
         globalKillSwitchActive: this.globalKillSwitch,
       });
 
-      // Verify fencing token right before committing state to prevent split-brain overwrite
-      const leaseStillValid = await this.store.verifyLease(
-        accountId,
-        this.workerId,
-        leaseRes.lease.fencingToken,
-        Date.now()
-      );
-      if (!leaseStillValid) {
-        // Roll back in-memory state to pre-cycle snapshot so RAM matches durable storage
-        ctx.engine.hydrateSnapshot(preCycleSnapshot);
-        ctx.engine.stateVersion = preCycleVersion;
-        throw new AatUnavailableError(
-          409,
-          "AAT_LEASE_LOST",
-          "Cycle lease fencing token expired or was superseded before commit; aborted safely without committing."
+      if (opts.flushImmediately && leaseRes) {
+        // Verify fencing token right before committing state to prevent split-brain overwrite
+        const leaseStillValid = await this.store.verifyLease(
+          accountId,
+          this.workerId,
+          leaseRes.lease.fencingToken,
+          Date.now()
         );
-      }
+        if (!leaseStillValid) {
+          // Roll back in-memory state to pre-cycle snapshot so RAM matches durable storage
+          ctx.engine.hydrateSnapshot(preCycleSnapshot);
+          ctx.engine.stateVersion = preCycleVersion;
+          throw new AatUnavailableError(
+            409,
+            "AAT_LEASE_LOST",
+            "Cycle lease fencing token expired or was superseded before commit; aborted safely without committing."
+          );
+        }
 
-      try {
-        await this.persistEngineState(ctx);
-      } catch (saveErr) {
-        // Roll back RAM to pre-cycle snapshot on commit failure so RAM never diverges from storage
-        ctx.engine.hydrateSnapshot(preCycleSnapshot);
-        ctx.engine.stateVersion = preCycleVersion;
-        throw saveErr;
+        try {
+          await this.persistEngineState(ctx);
+          ctx.dirty = false;
+        } catch (saveErr) {
+          // Roll back RAM to pre-cycle snapshot on commit failure so RAM never diverges from storage
+          ctx.engine.hydrateSnapshot(preCycleSnapshot);
+          ctx.engine.stateVersion = preCycleVersion;
+          throw saveErr;
+        }
+      } else {
+        // RAM-first execution: mark state dirty; periodic 30m checkpoint coordinator or Save Data button will flush
+        ctx.dirty = true;
       }
 
       if (opts.trigger === "SCHEDULER") {
@@ -760,9 +1040,17 @@ export class AatService {
       }
 
       return { ok: audit.status !== "FAILED", audit, status: await this.getStatusPayload(accountId) };
+    } catch (cycleErr) {
+      if (!opts.flushImmediately) {
+        ctx.engine.hydrateSnapshot(preCycleSnapshot);
+        ctx.engine.stateVersion = preCycleVersion;
+      }
+      throw cycleErr;
     } finally {
       ctx.isCycleRunning = false;
-      await this.store.releaseLease(accountId, this.workerId, leaseRes.lease.fencingToken);
+      if (leaseRes) {
+        await this.store.releaseLease(accountId, this.workerId, leaseRes.lease.fencingToken).catch(() => {});
+      }
     }
   }
 

@@ -120,6 +120,12 @@ export function runTradingDeskCouncil(params: {
   dailyDdBreached: boolean;
   closedTradesCount: number;
   nowUtc: string;
+  croDriftVetoEnabled?: boolean;
+  croDriftVetoThreshold?: number;
+  criticDriftWarningThreshold?: number;
+  croMaxFomoAtr?: number;
+  croMaxCriticObjections?: number;
+  minNetEdgeBps?: number;
 }): AatDeskEvaluation {
   const {
     cycleId,
@@ -144,6 +150,12 @@ export function runTradingDeskCouncil(params: {
     closedTradesCount,
     nowUtc,
   } = params;
+  const croDriftVetoEnabled = params.croDriftVetoEnabled ?? true;
+  const croDriftVetoThreshold = params.croDriftVetoThreshold ?? 0.35;
+  const criticDriftWarningThreshold = params.criticDriftWarningThreshold ?? 0.25;
+  const croMaxFomoAtr = params.croMaxFomoAtr ?? 2.6;
+  const croMaxCriticObjections = params.croMaxCriticObjections ?? 3;
+  const minNetEdgeBps = params.minNetEdgeBps ?? 10;
 
   const missingDataDisclosures: string[] = [];
   if (!context.orderBook || !context.orderBook.available) {
@@ -182,7 +194,11 @@ export function runTradingDeskCouncil(params: {
   // 2. Quantitative Research
   const netEdgeBps = (expectedReturnFrac - roundTripCostFrac) * 10_000;
   const qrVerdict: AatAgentReport["verdict"] =
-    driftPsi >= 0.35 ? "VETO" : metaLabel.decision === "REJECT" || driftPsi >= 0.22 ? "CAUTION" : "APPROVE";
+    croDriftVetoEnabled && driftPsi >= croDriftVetoThreshold
+      ? "VETO"
+      : metaLabel.decision === "REJECT" || driftPsi >= criticDriftWarningThreshold
+        ? "CAUTION"
+        : "APPROVE";
   const quantResearch: AatAgentReport = {
     agentId: "QUANT_RESEARCH",
     roleTitle: "Quantitative Research",
@@ -240,7 +256,7 @@ export function runTradingDeskCouncil(params: {
       criticObjections.push(`Bearish structure event (${context.structure.bosDetected !== "NONE" ? context.structure.bosDetected : context.structure.chochDetected}).`);
     }
     if (metaLabel.decision === "REJECT") criticObjections.push(metaLabel.reason);
-    if (driftPsi >= 0.25) criticObjections.push(`Feature/return drift elevated (PSI ${driftPsi.toFixed(2)}).`);
+    if (driftPsi >= criticDriftWarningThreshold) criticObjections.push(`Feature/return drift elevated (PSI ${driftPsi.toFixed(2)}).`);
     if (!strategyCompatible) criticObjections.push(`Strategy ${selectedStrategyId} mismatches ${context.detailedRegime}.`);
     if (portfolioRisk.psychologyState.cooldownActive) criticObjections.push(portfolioRisk.psychologyState.reason);
     if (context.momentum.rsi14 >= 72) criticObjections.push(`Overbought RSI (${context.momentum.rsi14.toFixed(1)} >= 72).`);
@@ -279,21 +295,21 @@ export function runTradingDeskCouncil(params: {
     } else if (portfolioRisk.portfolioHeatPct >= portfolioRisk.portfolioHeatLimitPct) {
       croVetoed = true;
       croVetoReason = `CRO Veto: Portfolio heat (${portfolioRisk.portfolioHeatPct.toFixed(2)}%) hit ${portfolioRisk.portfolioHeatLimitPct.toFixed(2)}% cap.`;
-    } else if (fomoDistanceAtr > 2.6) {
+    } else if (fomoDistanceAtr > croMaxFomoAtr) {
       croVetoed = true;
-      croVetoReason = `CRO Veto: FOMO chase filter (${fomoDistanceAtr.toFixed(2)} ATR above EMA20 > 2.6 limit).`;
-    } else if (driftPsi >= 0.35) {
+      croVetoReason = `CRO Veto: FOMO chase filter (${fomoDistanceAtr.toFixed(2)} ATR above EMA20 > ${croMaxFomoAtr.toFixed(1)} limit).`;
+    } else if (croDriftVetoEnabled && driftPsi >= croDriftVetoThreshold) {
       croVetoed = true;
-      croVetoReason = `CRO Veto: Severe concept drift (PSI ${driftPsi.toFixed(2)} >= 0.35).`;
+      croVetoReason = `CRO Veto: Severe concept drift (PSI ${driftPsi.toFixed(2)} >= ${croDriftVetoThreshold.toFixed(2)}).`;
     } else if (portfolioRisk.psychologyState.cooldownActive && ensembleConf < 0.72) {
       croVetoed = true;
       croVetoReason = `CRO Veto: Post-loss cooldown requires >=72% conviction (got ${Math.round(ensembleConf * 100)}%).`;
-    } else if (criticObjections.length >= 3) {
+    } else if (criticObjections.length >= croMaxCriticObjections) {
       croVetoed = true;
-      croVetoReason = `CRO Veto: Critic raised ${criticObjections.length} simultaneous objections.`;
-    } else if (metaLabel.decision === "REJECT" && netEdgeBps < 10) {
+      croVetoReason = `CRO Veto: Critic raised ${criticObjections.length} simultaneous objections (limit ${croMaxCriticObjections}).`;
+    } else if (metaLabel.decision === "REJECT" && netEdgeBps < minNetEdgeBps) {
       croVetoed = true;
-      croVetoReason = `CRO Veto: Net expected edge after costs too thin (${netEdgeBps.toFixed(0)} bps).`;
+      croVetoReason = `CRO Veto: Net expected edge after costs too thin (${netEdgeBps.toFixed(0)} bps < ${minNetEdgeBps} bps).`;
     }
   }
 

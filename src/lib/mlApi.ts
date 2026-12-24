@@ -7,6 +7,7 @@
 
 import { apiFetch } from "./authApi";
 import type { MlCheckpoint, MlSampleRow } from "../quant/mlPipeline";
+import { markServerDirty } from "./localSyncBuffer";
 
 export interface MlModelStatus {
   status: "warmup" | "calibrated" | "degraded";
@@ -63,7 +64,9 @@ export async function pushMlSamples(
     body: JSON.stringify({ symbol, timeframe: tf, horizonBars, samples: samples.slice(0, 250) }),
   });
   if (!res.ok) return null;
-  return (await res.json()) as { ok: boolean; inserted: number; totalDay: number };
+  const result = (await res.json()) as { ok: boolean; inserted: number; totalDay: number };
+  if (result.inserted > 0) markServerDirty();
+  return result;
 }
 
 export interface MlTrainResult {
@@ -107,6 +110,7 @@ export async function triggerMlTrain(
       error: (data as { error?: string }).error || "Train request failed.",
     };
   }
+  markServerDirty();
   return data as MlTrainResult;
 }
 
@@ -124,6 +128,7 @@ export async function rollbackMl(
   if (!res.ok || !data?.ok) {
     return { ok: false, modelVersion: null, modelStatus: null, error: data?.error || "Rollback failed." };
   }
+  markServerDirty();
   return { ok: true, modelVersion: data.modelVersion ?? null, modelStatus: data.modelStatus ?? null };
 }
 

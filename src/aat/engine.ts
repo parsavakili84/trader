@@ -67,11 +67,13 @@ import {
   type RelativeStrengthRankItem,
   type StrategyBacktestResult,
 } from "./strategiesV2";
+import type { OhlcBar } from "../quant/types";
 import {
   AAT_FEATURE_SCHEMA_VERSION,
   AAT_HORIZON_MS,
   assertPaperOnlyConfig,
   DEFAULT_AAT_CONFIG,
+  DEFAULT_AAT_LEARNING_CALIBRATION,
   type AatAccountState,
   type AatAnalyticsMetrics,
   type AatClosedTradeRecord,
@@ -81,6 +83,7 @@ import {
   type AatDecisionRecord,
   type AatEquityPoint,
   type AatHorizon,
+  type AatLearningCalibrationConfig,
   type AatLedgerEntry,
   type AatLinUcbState,
   type AatMarketHealth,
@@ -163,6 +166,105 @@ function createEmptyStrategyStats(): Record<AatStrategyId, AatStrategyPerformanc
   return out;
 }
 
+export function sanitizeLearningCalibration(
+  input: Partial<AatLearningCalibrationConfig> | null | undefined,
+  current: AatLearningCalibrationConfig = DEFAULT_AAT_LEARNING_CALIBRATION
+): AatLearningCalibrationConfig {
+  const num = (v: unknown, lo: number, hi: number, fallback: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
+  };
+  const src = input ?? {};
+  const psiPauseThreshold = r4(num(src.psiPauseThreshold, 0.05, 5.0, current.psiPauseThreshold));
+  const psiResumeThreshold = r4(
+    Math.min(psiPauseThreshold, num(src.psiResumeThreshold, 0.01, psiPauseThreshold, current.psiResumeThreshold))
+  );
+  const metaLabelSoftPsiThreshold = r4(
+    num(src.metaLabelSoftPsiThreshold, 0.05, 3.0, current.metaLabelSoftPsiThreshold)
+  );
+  const metaLabelHardPsiThreshold = r4(
+    Math.max(
+      metaLabelSoftPsiThreshold,
+      num(src.metaLabelHardPsiThreshold, metaLabelSoftPsiThreshold, 5.0, current.metaLabelHardPsiThreshold)
+    )
+  );
+
+  const rawW = src.manualEnsembleWeights ?? current.manualEnsembleWeights;
+  const wMlp = Math.max(0, Math.min(1, Number.isFinite(Number(rawW?.mlp)) ? Number(rawW.mlp) : current.manualEnsembleWeights.mlp));
+  const wSgd = Math.max(0, Math.min(1, Number.isFinite(Number(rawW?.sgd)) ? Number(rawW.sgd) : current.manualEnsembleWeights.sgd));
+  const wStrat = Math.max(0, Math.min(1, Number.isFinite(Number(rawW?.strategy)) ? Number(rawW.strategy) : current.manualEnsembleWeights.strategy));
+  const wSum = wMlp + wSgd + wStrat;
+  const normMlp = wSum > 1e-6 ? r4(wMlp / wSum) : 0.4;
+  const normSgd = wSum > 1e-6 ? r4(wSgd / wSum) : 0.25;
+  const normStrat = wSum > 1e-6 ? r4(Math.max(0, 1 - normMlp - normSgd)) : 0.35;
+
+  return {
+    learningControlMode:
+      src.learningControlMode === "AUTO_DEFAULT" ||
+      src.learningControlMode === "AUTO_CALIBRATED" ||
+      src.learningControlMode === "MANUAL"
+        ? src.learningControlMode
+        : current.learningControlMode,
+    manualLearningEnabled:
+      typeof src.manualLearningEnabled === "boolean" ? src.manualLearningEnabled : current.manualLearningEnabled,
+    autoPauseOnDriftEnabled:
+      typeof src.autoPauseOnDriftEnabled === "boolean"
+        ? src.autoPauseOnDriftEnabled
+        : current.autoPauseOnDriftEnabled,
+    psiPauseThreshold,
+    psiResumeThreshold,
+    psiRefWindowBars: Math.round(num(src.psiRefWindowBars, 40, 400, current.psiRefWindowBars)),
+    psiCurWindowBars: Math.round(num(src.psiCurWindowBars, 8, 120, current.psiCurWindowBars)),
+    psiBins: Math.round(num(src.psiBins, 4, 24, current.psiBins)),
+
+    mlpChampionLr: r4(num(src.mlpChampionLr, 0.0001, 0.05, current.mlpChampionLr)),
+    mlpChallengerLr: r4(num(src.mlpChallengerLr, 0.0001, 0.05, current.mlpChallengerLr)),
+    mlpL2Reg: num(src.mlpL2Reg, 0, 0.05, current.mlpL2Reg),
+    mlpMaxIterations: Math.round(num(src.mlpMaxIterations, 1, 8, current.mlpMaxIterations)),
+    mlpBatchSize: Math.round(num(src.mlpBatchSize, 4, 64, current.mlpBatchSize)),
+    sgdLr: r4(num(src.sgdLr, 0.0005, 0.1, current.sgdLr)),
+    sgdL2Reg: num(src.sgdL2Reg, 0, 0.05, current.sgdL2Reg),
+    banditAlpha: r4(num(src.banditAlpha, 0.02, 2.5, current.banditAlpha)),
+    directionNeutralBand: num(src.directionNeutralBand, 0.0002, 0.02, current.directionNeutralBand),
+
+    metaLabelAcceptThreshold: r4(num(src.metaLabelAcceptThreshold, 0.2, 0.9, current.metaLabelAcceptThreshold)),
+    metaLabelMinNetEdgeBps: r2(num(src.metaLabelMinNetEdgeBps, -50, 100, current.metaLabelMinNetEdgeBps)),
+    metaLabelSoftPsiThreshold,
+    metaLabelHardPsiThreshold,
+    metaLabelMaxEceThreshold: r4(num(src.metaLabelMaxEceThreshold, 0.03, 0.5, current.metaLabelMaxEceThreshold)),
+    croDriftVetoEnabled:
+      typeof src.croDriftVetoEnabled === "boolean" ? src.croDriftVetoEnabled : current.croDriftVetoEnabled,
+    croDriftVetoThreshold: r4(num(src.croDriftVetoThreshold, 0.05, 5.0, current.croDriftVetoThreshold)),
+    criticDriftWarningThreshold: r4(
+      num(src.criticDriftWarningThreshold, 0.05, 5.0, current.criticDriftWarningThreshold)
+    ),
+    croMaxFomoAtr: r2(num(src.croMaxFomoAtr, 0.5, 10.0, current.croMaxFomoAtr)),
+    croMaxCriticObjections: Math.round(num(src.croMaxCriticObjections, 1, 10, current.croMaxCriticObjections)),
+    portfolioHeatLimitPct: r2(num(src.portfolioHeatLimitPct, 0.2, 10.0, current.portfolioHeatLimitPct)),
+
+    ensembleWeightMode:
+      src.ensembleWeightMode === "AUTO_ADAPTIVE" || src.ensembleWeightMode === "MANUAL"
+        ? src.ensembleWeightMode
+        : current.ensembleWeightMode,
+    manualEnsembleWeights: { mlp: normMlp, sgd: normSgd, strategy: normStrat },
+    buyScoreThreshold: r4(num(src.buyScoreThreshold, 0.01, 0.95, current.buyScoreThreshold)),
+    sellScoreThreshold: r4(num(src.sellScoreThreshold, -0.95, -0.01, current.sellScoreThreshold)),
+    reduceScoreThreshold: r4(num(src.reduceScoreThreshold, -0.95, 0.05, current.reduceScoreThreshold)),
+    rewardCorrectDirBonus: r4(num(src.rewardCorrectDirBonus, 0.05, 2.0, current.rewardCorrectDirBonus)),
+    rewardWrongDirPenalty: r4(num(src.rewardWrongDirPenalty, -2.0, 0, current.rewardWrongDirPenalty)),
+    rewardAbsErrorMultiplier: r2(num(src.rewardAbsErrorMultiplier, 0, 50, current.rewardAbsErrorMultiplier)),
+    challengerPromotionMinResolved: Math.round(
+      num(src.challengerPromotionMinResolved, 5, 200, current.challengerPromotionMinResolved)
+    ),
+    challengerPromotionMinBrierGain: r4(
+      num(src.challengerPromotionMinBrierGain, 0, 0.25, current.challengerPromotionMinBrierGain)
+    ),
+    challengerPromotionMaxEce: r4(
+      num(src.challengerPromotionMaxEce, 0.02, 0.5, current.challengerPromotionMaxEce)
+    ),
+  };
+}
+
 export function sanitizeAatConfig(input: Partial<AatConfig>, current: AatConfig = DEFAULT_AAT_CONFIG): AatConfig {
   const allowedAssets = new Set(["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "ADAUSDT", "DOGEUSDT", "AVAXUSDT"]);
   const rawAssets = Array.isArray(input.assets) ? input.assets : current.assets;
@@ -228,6 +330,10 @@ export function sanitizeAatConfig(input: Partial<AatConfig>, current: AatConfig 
     maxStaleMinutes: Math.round(num(input.maxStaleMinutes, 30, 1440, current.maxStaleMinutes)),
     minDecisionConfidence: r4(num(input.minDecisionConfidence, 0.35, 0.85, current.minDecisionConfidence)),
     newsEnabled: typeof input.newsEnabled === "boolean" ? input.newsEnabled : current.newsEnabled,
+    learningCalibration: sanitizeLearningCalibration(
+      input.learningCalibration,
+      current.learningCalibration ?? DEFAULT_AAT_LEARNING_CALIBRATION
+    ),
   };
   assertPaperOnlyConfig(sanitized);
   return sanitized;
@@ -301,7 +407,7 @@ export class AutonomousTraderEngine {
   public validationReport: MonteCarloStressResult | null = null;
   public featureReturnRef: number[] = [];
   public featureReturnCur: number[] = [];
-  private latestSeriesBars: Record<string, import("../quant/types").OhlcBar[]> = {};
+  private latestSeriesBars: Record<string, OhlcBar[]> = {};
 
   private pendingNotifications: AatNotificationRecord[] = [];
 
@@ -314,12 +420,15 @@ export class AutonomousTraderEngine {
     this.account = account;
     this.ledger = [depositEntry];
 
+    const cal = this.getEffectiveLearningCalibration();
     this.champion = new AatMlpNetwork("model_0001", 42);
     this.challenger = new AatMlpNetwork("model_0002_cand", 137);
     this.sgd = new AatOnlineLinearSgd("sgd_v1");
     this.scaler = createInitialScaler();
-    this.bandit = createInitialLinUcb(0.35);
+    this.bandit = createInitialLinUcb(cal.banditAlpha);
     this.strategyStats = createEmptyStrategyStats();
+    this.updateEnsembleWeights();
+    this.reevaluateLearningState();
 
     this.modelVersions = [
       {
@@ -408,6 +517,68 @@ export class AutonomousTraderEngine {
     const copy = this.pendingNotifications.slice();
     this.pendingNotifications = [];
     return copy;
+  }
+
+  public getEffectiveLearningCalibration(): AatLearningCalibrationConfig {
+    const raw = this.config.learningCalibration ?? DEFAULT_AAT_LEARNING_CALIBRATION;
+    if (raw.learningControlMode === "AUTO_DEFAULT") {
+      return {
+        ...DEFAULT_AAT_LEARNING_CALIBRATION,
+        manualEnsembleWeights: { ...DEFAULT_AAT_LEARNING_CALIBRATION.manualEnsembleWeights },
+        learningControlMode: "AUTO_DEFAULT",
+      };
+    }
+    return raw;
+  }
+
+  public reevaluateLearningState(): void {
+    const cal = this.getEffectiveLearningCalibration();
+    if (cal.learningControlMode === "MANUAL") {
+      if (cal.manualLearningEnabled) {
+        this.learningDegraded = false;
+        this.learningDegradedReason = null;
+      } else {
+        this.learningDegraded = true;
+        this.learningDegradedReason =
+          "Online learning manually paused by operator override (MANUAL mode OFF).";
+      }
+      return;
+    }
+
+    if (!cal.autoPauseOnDriftEnabled) {
+      this.learningDegraded = false;
+      this.learningDegradedReason = null;
+      return;
+    }
+
+    if (this.driftPsi >= cal.psiPauseThreshold) {
+      this.learningDegraded = true;
+      this.learningDegradedReason = `Severe distribution shift detected (PSI=${this.driftPsi.toFixed(2)} >= ${cal.psiPauseThreshold.toFixed(2)}); online MLP updates paused.`;
+    } else if (this.learningDegraded && this.driftPsi < cal.psiResumeThreshold) {
+      this.learningDegraded = false;
+      this.learningDegradedReason = null;
+    } else if (!this.learningDegraded) {
+      this.learningDegradedReason = null;
+    }
+  }
+
+  public applyConfigUpdate(patch: Partial<AatConfig>): AatConfig {
+    const nextPatch: Partial<AatConfig> = { ...patch };
+    if (patch.learningCalibration) {
+      nextPatch.learningCalibration = sanitizeLearningCalibration(
+        patch.learningCalibration,
+        this.config.learningCalibration ?? DEFAULT_AAT_LEARNING_CALIBRATION
+      );
+    }
+    this.config = sanitizeAatConfig(
+      { ...nextPatch, riskConfigVersion: (this.config.riskConfigVersion ?? 1) + 1 },
+      this.config
+    );
+    const cal = this.getEffectiveLearningCalibration();
+    this.bandit.alpha = cal.banditAlpha;
+    this.updateEnsembleWeights();
+    this.reevaluateLearningState();
+    return this.config;
   }
 
   private recordRegimeSeen(regime: AatMarketRegime): void {
@@ -636,32 +807,32 @@ export class AutonomousTraderEngine {
       if (this.benchmarkStartBtcPrice === null && latestPrices.BTCUSDT && latestPrices.BTCUSDT > 0) {
         this.benchmarkStartBtcPrice = latestPrices.BTCUSDT;
       }
-      const barMap: Record<string, import("../quant/types").OhlcBar[]> = {};
+      const cal = this.getEffectiveLearningCalibration();
+      this.bandit.alpha = cal.banditAlpha;
+
+      const barMap: Record<string, OhlcBar[]> = {};
       for (const s of params.seriesList) {
         if (s.bars.length > 0) barMap[s.symbol] = s.bars;
       }
       this.latestSeriesBars = barMap;
       // Populate reference/current 1-bar return samples from BTC or first valid series for PSI drift monitoring
-      const refSeries = params.seriesList.find((s) => s.symbol === "BTCUSDT" && s.bars.length >= 60) ?? params.seriesList.find((s) => s.bars.length >= 60);
+      const minPsiBars = Math.max(40, cal.psiCurWindowBars + 24);
+      const refSeries =
+        params.seriesList.find((s) => s.symbol === "BTCUSDT" && s.bars.length >= minPsiBars) ??
+        params.seriesList.find((s) => s.bars.length >= minPsiBars);
       if (refSeries) {
         const rets: number[] = [];
         for (let i = 1; i < refSeries.bars.length; i++) {
           const prev = refSeries.bars[i - 1].close;
           if (prev > 0) rets.push((refSeries.bars[i].close - prev) / prev);
         }
-        if (rets.length >= 40) {
-          this.featureReturnRef = rets.slice(0, -20).slice(-120);
-          this.featureReturnCur = rets.slice(-20);
-          this.driftPsi = computePsi(this.featureReturnRef, this.featureReturnCur, 8);
-          if (this.driftPsi >= 0.45) {
-            this.learningDegraded = true;
-            this.learningDegradedReason = `Severe distribution shift detected (PSI=${this.driftPsi.toFixed(2)} >= 0.45); online MLP updates paused.`;
-          } else if (this.learningDegraded && this.driftPsi < 0.35) {
-            this.learningDegraded = false;
-            this.learningDegradedReason = null;
-          }
+        if (rets.length >= cal.psiCurWindowBars + 16) {
+          this.featureReturnRef = rets.slice(0, -cal.psiCurWindowBars).slice(-cal.psiRefWindowBars);
+          this.featureReturnCur = rets.slice(-cal.psiCurWindowBars);
+          this.driftPsi = computePsi(this.featureReturnRef, this.featureReturnCur, cal.psiBins);
         }
       }
+      this.reevaluateLearningState();
       this.relativeStrengthRanking = computeRelativeStrengthRanking(barMap);
       stepsCompleted += 3;
 
@@ -814,7 +985,7 @@ export class AutonomousTraderEngine {
         closedTrades: this.closedTrades,
         equityCurve: this.equityCurve,
         seriesBarsBySymbol: barMap,
-        heatLimitPct: 1.5,
+        heatLimitPct: cal.portfolioHeatLimitPct,
         nowMs,
       });
       stepsCompleted += 2;
@@ -832,7 +1003,7 @@ export class AutonomousTraderEngine {
 
         const realizedPrice = s.health.lastPrice;
         const realizedReturn = (realizedPrice - pred.originPrice) / pred.originPrice;
-        const actualDir = returnToDirectionClass(realizedReturn, 0.0025);
+        const actualDir = returnToDirectionClass(realizedReturn, cal.directionNeutralBand);
         const actualIdx = directionClassToIndex(actualDir);
 
         const oneHot: [number, number, number] = [0, 0, 0];
@@ -849,7 +1020,9 @@ export class AutonomousTraderEngine {
         const sgdAbsError = Math.abs(realizedReturn - pred.sgdExpectedReturn);
 
         const rewardScore = r4(
-          (dirCorrect ? 0.5 : -0.4) - Math.min(0.5, absError * 10) + (0.33 - brier)
+          (dirCorrect ? cal.rewardCorrectDirBonus : cal.rewardWrongDirPenalty) -
+            Math.min(0.5, absError * cal.rewardAbsErrorMultiplier) +
+            (0.33 - brier)
         );
 
         pred.status = "RESOLVED";
@@ -887,15 +1060,25 @@ export class AutonomousTraderEngine {
           };
           newOnlineSamples.push(sample);
           if (!this.learningDegraded) {
-            this.sgd.partialFit(sample, 0.012);
+            this.sgd.partialFit(sample, cal.sgdLr, cal.sgdL2Reg);
           }
         }
       }
 
       if (newOnlineSamples.length > 0 && !this.learningDegraded) {
         const tTrain = Date.now();
-        const res = this.champion.trainBatch(newOnlineSamples, { maxIterations: 3, batchSize: 16 });
-        this.challenger.trainBatch(newOnlineSamples, { maxIterations: 4, batchSize: 16, lr: 0.0045 });
+        const res = this.champion.trainBatch(newOnlineSamples, {
+          lr: cal.mlpChampionLr,
+          l2: cal.mlpL2Reg,
+          maxIterations: cal.mlpMaxIterations,
+          batchSize: cal.mlpBatchSize,
+        });
+        this.challenger.trainBatch(newOnlineSamples, {
+          lr: cal.mlpChallengerLr,
+          l2: cal.mlpL2Reg,
+          maxIterations: Math.min(8, cal.mlpMaxIterations + 1),
+          batchSize: cal.mlpBatchSize,
+        });
         trainingSamplesAdded += newOnlineSamples.length;
         this.trainingRuns.unshift({
           id: `trn-onl-${Date.now()}`,
@@ -912,6 +1095,7 @@ export class AutonomousTraderEngine {
         });
         if (this.trainingRuns.length > MAX_TRAINING_RUNS) this.trainingRuns.length = MAX_TRAINING_RUNS;
         this.updateEnsembleWeights();
+        this.evaluateAndPromoteChallenger({ forceManual: false });
       }
       stepsCompleted += 3;
 
@@ -1053,7 +1237,11 @@ export class AutonomousTraderEngine {
         this.totalDecisionEvaluations += 1;
 
         if (!existingPos) {
-          if (ensembleScore >= 0.22 && ensembleConf >= this.config.minDecisionConfidence && bestStrat.action === "BUY") {
+          if (
+            ensembleScore >= cal.buyScoreThreshold &&
+            ensembleConf >= this.config.minDecisionConfidence &&
+            bestStrat.action === "BUY"
+          ) {
             action = "BUY";
             reason = `Ensemble bullish (+${ensembleScore.toFixed(2)}) confirmed by ${bestStrat.strategyId} with ${Math.round(ensembleConf * 100)}% confidence.`;
             rejectedAlternatives.push("SELL rejected (spot-only, no shorting).");
@@ -1069,11 +1257,11 @@ export class AutonomousTraderEngine {
             rejectedAlternatives.push("SELL rejected (no open spot position).");
           }
         } else {
-          if (ensembleScore <= -0.25 && bestStrat.action === "SELL") {
+          if (ensembleScore <= cal.sellScoreThreshold && bestStrat.action === "SELL") {
             action = "SELL";
             reason = `Ensemble & ${bestStrat.strategyId} turned bearish (${ensembleScore.toFixed(2)}); closing spot position.`;
             rejectedAlternatives.push("HOLD rejected (exit consensus exceeded threshold).");
-          } else if (ensembleScore <= -0.14 && existingPos.unrealizedPnlPct > 0.8) {
+          } else if (ensembleScore <= cal.reduceScoreThreshold && existingPos.unrealizedPnlPct > 0.8) {
             action = "REDUCE_POSITION";
             reason = `Softening momentum (${ensembleScore.toFixed(2)}); trimming 50% to lock partial profit.`;
             rejectedAlternatives.push("Full SELL rejected (mild signal only).");
@@ -1109,6 +1297,11 @@ export class AutonomousTraderEngine {
           mtfConflicting: advContext.mtf.conflicting,
           driftPsi: this.driftPsi,
           calibrationEce: this.calibrationReport?.ece ?? null,
+          acceptThreshold: cal.metaLabelAcceptThreshold,
+          minNetEdgeBps: cal.metaLabelMinNetEdgeBps,
+          softPsiThreshold: cal.metaLabelSoftPsiThreshold,
+          hardPsiThreshold: cal.metaLabelHardPsiThreshold,
+          maxEceThreshold: cal.metaLabelMaxEceThreshold,
         });
         const strategyCompatible = isStrategyRegimeCompatible(bestStrat.strategyId, advContext.detailedRegime);
         const deskEval = runTradingDeskCouncil({
@@ -1133,6 +1326,12 @@ export class AutonomousTraderEngine {
           dailyDdBreached: ddStatus.breachedDailyDd,
           closedTradesCount: this.closedTrades.length,
           nowUtc: startedAtUtc,
+          croDriftVetoEnabled: cal.croDriftVetoEnabled,
+          croDriftVetoThreshold: cal.croDriftVetoThreshold,
+          criticDriftWarningThreshold: cal.criticDriftWarningThreshold,
+          croMaxFomoAtr: cal.croMaxFomoAtr,
+          croMaxCriticObjections: cal.croMaxCriticObjections,
+          minNetEdgeBps: cal.metaLabelMinNetEdgeBps,
         });
         this.deskEvaluations[s.symbol] = deskEval;
         // Include extended v2 signals summary in decision evidence for transparency
@@ -1372,7 +1571,7 @@ export class AutonomousTraderEngine {
         closedTrades: this.closedTrades,
         equityCurve: this.equityCurve,
         seriesBarsBySymbol: barMap,
-        heatLimitPct: 1.5,
+        heatLimitPct: cal.portfolioHeatLimitPct,
         nowMs,
       });
 
@@ -1511,6 +1710,19 @@ export class AutonomousTraderEngine {
   }
 
   private updateEnsembleWeights(): void {
+    const cal = this.getEffectiveLearningCalibration();
+    if (cal.ensembleWeightMode === "MANUAL") {
+      const mw = cal.manualEnsembleWeights;
+      const sum = mw.mlp + mw.sgd + mw.strategy || 1;
+      const mlp = r2(mw.mlp / sum);
+      const sgd = r2(mw.sgd / sum);
+      this.championEnsembleWeights = {
+        mlp,
+        sgd,
+        strategy: r2(Math.max(0, 1 - mlp - sgd)),
+      };
+      return;
+    }
     const m = this.computeMetrics();
     const mlpEdge = Math.max(0.15, (m.directionalAccuracyPct - 30) / 70);
     const sgdEdge = Math.max(0.15, (m.sgdDirectionalAccuracyPct - 30) / 70);
@@ -1520,6 +1732,407 @@ export class AutonomousTraderEngine {
       mlp: r2(mlpEdge / sum),
       sgd: r2(sgdEdge / sum),
       strategy: r2(Math.max(0, 1 - r2(mlpEdge / sum) - r2(sgdEdge / sum))),
+    };
+  }
+
+  public evaluateAndPromoteChallenger(opts?: { forceManual?: boolean }): {
+    promoted: boolean;
+    reason: string;
+    championVersion: string;
+    challengerVersion: string;
+  } {
+    const forceManual = Boolean(opts?.forceManual);
+    const cal = this.getEffectiveLearningCalibration();
+    const resolved = this.predictions.filter(
+      (p) => p.status === "RESOLVED" && typeof p.brierScore === "number" && p.featureVector.length > 0 && p.actualDirection
+    );
+
+    if (!forceManual && resolved.length < cal.challengerPromotionMinResolved) {
+      return {
+        promoted: false,
+        reason: `Insufficient resolved OOS predictions (${resolved.length}/${cal.challengerPromotionMinResolved}).`,
+        championVersion: this.champion.version,
+        challengerVersion: this.challenger.version,
+      };
+    }
+
+    let brierGain = 0;
+    const ece = this.calibrationReport?.ece ?? 0;
+    if (resolved.length > 0) {
+      let champBrierSum = 0;
+      let challBrierSum = 0;
+      for (const pred of resolved) {
+        champBrierSum += pred.brierScore ?? 0.33;
+        const cOut = this.challenger.predict(pred.featureVector);
+        const idx = directionClassToIndex(pred.actualDirection!);
+        const oh: [number, number, number] = [0, 0, 0];
+        oh[idx] = 1;
+        challBrierSum +=
+          ((cOut.directionProbs[0] - oh[0]) ** 2 +
+            (cOut.directionProbs[1] - oh[1]) ** 2 +
+            (cOut.directionProbs[2] - oh[2]) ** 2) /
+          3;
+      }
+      brierGain = r4(champBrierSum / resolved.length - challBrierSum / resolved.length);
+    }
+
+    if (!forceManual) {
+      if (ece > cal.challengerPromotionMaxEce) {
+        return {
+          promoted: false,
+          reason: `Calibration ECE (${ece.toFixed(3)}) exceeds promotion limit (${cal.challengerPromotionMaxEce.toFixed(3)}).`,
+          championVersion: this.champion.version,
+          challengerVersion: this.challenger.version,
+        };
+      }
+      if (brierGain < cal.challengerPromotionMinBrierGain) {
+        return {
+          promoted: false,
+          reason: `Challenger Brier gain (${brierGain.toFixed(4)}) below minimum (${cal.challengerPromotionMinBrierGain.toFixed(4)}).`,
+          championVersion: this.champion.version,
+          challengerVersion: this.challenger.version,
+        };
+      }
+    }
+
+    const nowUtc = new Date().toISOString();
+    const oldChampionVersion = this.champion.version;
+    const oldChallengerVersion = this.challenger.version;
+    this.previousChampionCheckpoint = this.champion.serialize();
+
+    const seqNum = Math.max(2, this.modelVersions.length + 1);
+    const newChampionVersion = `model_${String(seqNum).padStart(4, "0")}`;
+    const newChallengerVersion = `model_${String(seqNum + 1).padStart(4, "0")}_cand`;
+
+    const promotedModel = this.challenger.cloneAs(newChampionVersion, 0);
+    this.champion = promotedModel;
+    this.challenger = promotedModel.cloneAs(newChallengerVersion, 0.015);
+
+    for (const meta of this.modelVersions) {
+      if (meta.role === "CHAMPION" || meta.role === "CHALLENGER") {
+        meta.role = "ARCHIVED";
+        meta.statusNote =
+          meta.version === oldChampionVersion
+            ? `Superseded by ${newChampionVersion} (${forceManual ? "manual promotion" : `Brier gain +${brierGain.toFixed(4)}`}).`
+            : `Promoted as ${newChampionVersion}.`;
+      }
+    }
+    const m = this.computeMetrics();
+    this.modelVersions.unshift(
+      {
+        version: newChallengerVersion,
+        role: "CHALLENGER",
+        architecture: "MLP [20 -> 32 -> 16] ReLU/AdamW/L2 (Experimental)",
+        featureSchemaVersion: AAT_FEATURE_SCHEMA_VERSION,
+        trainedSamples: this.challenger.trainedSamples,
+        resolvedPredictions: 0,
+        directionalAccuracyPct: m.directionalAccuracyPct,
+        sgdDirectionalAccuracyPct: m.sgdDirectionalAccuracyPct,
+        brierScore: m.brierScore ?? 0.33,
+        meanAbsError: 0,
+        calibrationError: ece,
+        netReturnAfterCostsPct: m.totalReturnPct,
+        maxDrawdownPct: m.maxDrawdownPct,
+        createdAtUtc: nowUtc,
+        promotedAtUtc: null,
+        statusNote: "Fresh challenger forked after promotion.",
+      },
+      {
+        version: newChampionVersion,
+        role: "CHAMPION",
+        architecture: "MLP [20 -> 32 -> 16] ReLU/AdamW/L2 (3 Heads)",
+        featureSchemaVersion: AAT_FEATURE_SCHEMA_VERSION,
+        trainedSamples: this.champion.trainedSamples,
+        resolvedPredictions: resolved.length,
+        directionalAccuracyPct: m.directionalAccuracyPct,
+        sgdDirectionalAccuracyPct: m.sgdDirectionalAccuracyPct,
+        brierScore: m.brierScore ?? 0.33,
+        meanAbsError: 0,
+        calibrationError: ece,
+        netReturnAfterCostsPct: m.totalReturnPct,
+        maxDrawdownPct: m.maxDrawdownPct,
+        createdAtUtc: nowUtc,
+        promotedAtUtc: nowUtc,
+        statusNote: forceManual
+          ? `Manually promoted from ${oldChallengerVersion}.`
+          : `Auto-promoted over ${oldChampionVersion} (Brier gain +${brierGain.toFixed(4)}).`,
+      }
+    );
+    if (this.modelVersions.length > 20) this.modelVersions.length = 20;
+
+    const promReason = forceManual
+      ? `Operator manually promoted challenger ${oldChallengerVersion} -> ${newChampionVersion}.`
+      : `Challenger ${oldChallengerVersion} promoted -> ${newChampionVersion} (OOS Brier gain +${brierGain.toFixed(4)}, ECE ${ece.toFixed(3)}).`;
+    this.promotions.unshift({
+      id: `prom-${Date.now()}`,
+      candidateVersion: newChampionVersion,
+      previousChampionVersion: oldChampionVersion,
+      decision: "PROMOTED",
+      reason: promReason,
+      timestampUtc: nowUtc,
+    });
+    if (this.promotions.length > 40) this.promotions.length = 40;
+
+    this.emitNotification({
+      dedupeKey: `promote-${newChampionVersion}`,
+      category: "MODEL_PROMOTED",
+      severity: "SUCCESS",
+      modelVersion: newChampionVersion,
+      titleEn: `Challenger Promoted → ${newChampionVersion}`,
+      titleFa: `مدل رقیب ارتقا یافت ← ${newChampionVersion}`,
+      bodyEn: promReason,
+      bodyFa: promReason,
+      simulatedLabel: false,
+    });
+
+    this.syncModelMetadata();
+    return {
+      promoted: true,
+      reason: promReason,
+      championVersion: newChampionVersion,
+      challengerVersion: newChallengerVersion,
+    };
+  }
+
+  /**
+   * Read-only calibrated AAT decision evaluator for AI Trading Arena competition.
+   * Zero side effects on AAT live paper ledger or training buffers.
+   */
+  public evaluateSignalForArena(params: {
+    symbol: string;
+    bars: OhlcBar[];
+    spreadBps?: number;
+    equityUsd: number;
+    hasOpenPosition: boolean;
+    openUnrealizedPct?: number;
+    nowMs?: number;
+  }): {
+    proposedAction: AatDecisionRecord["action"];
+    finalAction: AatDecisionRecord["action"];
+    confidence: number;
+    ensembleScore: number;
+    expectedReturnFrac: number;
+    metaLabelProbPct: number;
+    driftPsi: number;
+    croVetoed: boolean;
+    croVetoReason: string | null;
+    selectedStrategyId: AatStrategyId;
+    suggestedStopPct: number;
+    suggestedTakeProfitPct: number;
+    learningControlMode: string;
+    reason: string;
+  } {
+    const nowMs = params.nowMs ?? Date.now();
+    const cal = this.getEffectiveLearningCalibration();
+    if (!params.bars || params.bars.length < 55) {
+      return {
+        proposedAction: "NO_TRADE",
+        finalAction: "NO_TRADE",
+        confidence: 0,
+        ensembleScore: 0,
+        expectedReturnFrac: 0,
+        metaLabelProbPct: 0,
+        driftPsi: this.driftPsi,
+        croVetoed: false,
+        croVetoReason: null,
+        selectedStrategyId: "MOMENTUM",
+        suggestedStopPct: 0.025,
+        suggestedTakeProfitPct: 0.05,
+        learningControlMode: cal.learningControlMode,
+        reason: "Insufficient bars for calibrated AAT feature window.",
+      };
+    }
+
+    const regimeAssess = detectAatMarketRegime(params.symbol, params.bars, nowMs);
+    const advContext = buildAdvancedMarketContext({
+      symbol: params.symbol,
+      bars1h: params.bars,
+      orderBook: null,
+      nowMs,
+    });
+    const feat = buildCausalFeatureVector({
+      bars: params.bars,
+      regime: regimeAssess.regime,
+      spreadBps: params.spreadBps ?? 6,
+      scaler: this.scaler,
+    });
+    if (!feat) {
+      return {
+        proposedAction: "NO_TRADE",
+        finalAction: "NO_TRADE",
+        confidence: 0,
+        ensembleScore: 0,
+        expectedReturnFrac: 0,
+        metaLabelProbPct: 0,
+        driftPsi: this.driftPsi,
+        croVetoed: false,
+        croVetoReason: null,
+        selectedStrategyId: "MOMENTUM",
+        suggestedStopPct: 0.025,
+        suggestedTakeProfitPct: 0.05,
+        learningControlMode: cal.learningControlMode,
+        reason: "Causal feature builder returned empty.",
+      };
+    }
+
+    const mlpOut = this.champion.predict(feat.normalized);
+    const sgdOut = this.sgd.predict(feat.normalized);
+    const stratSignals = evaluateAllStrategies(params.symbol, params.bars, regimeAssess.regime);
+
+    const banditCtx = buildBanditContext(
+      regimeAssess.regime,
+      regimeAssess.trendStrength,
+      regimeAssess.volatilityPercentile,
+      regimeAssess.momentumScore
+    );
+    const scores = scoreLinUcbArms(
+      { ...this.bandit, alpha: cal.banditAlpha },
+      banditCtx
+    );
+    let bestStrat = stratSignals[0];
+    let bestScore = -Infinity;
+    for (const sig of stratSignals) {
+      const actBoost = sig.action === "BUY" || sig.action === "SELL" ? sig.strength * 0.45 : 0;
+      const sc = (scores[sig.strategyId] ?? 0) + actBoost;
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestStrat = sig;
+      }
+    }
+
+    const mlpScore = mlpOut.directionProbs[2] - mlpOut.directionProbs[0];
+    const sgdScore = sgdOut.directionProbs[2] - sgdOut.directionProbs[0];
+    const stratDir = bestStrat.action === "BUY" ? bestStrat.strength : bestStrat.action === "SELL" ? -bestStrat.strength : 0;
+    const w =
+      cal.ensembleWeightMode === "MANUAL"
+        ? cal.manualEnsembleWeights
+        : this.championEnsembleWeights;
+    const wSum = w.mlp + w.sgd + w.strategy || 1;
+    const ensembleScore = r4(
+      (w.mlp / wSum) * mlpScore + (w.sgd / wSum) * sgdScore + (w.strategy / wSum) * stratDir
+    );
+    const ensembleConf = r4(
+      Math.min(0.95, Math.max(mlpOut.confidence, Math.abs(ensembleScore) * 0.75 + 0.25))
+    );
+
+    let proposedAction: AatDecisionRecord["action"] = "NO_TRADE";
+    let reason = `Ensemble ${ensembleScore.toFixed(2)} below conviction gates.`;
+    if (!params.hasOpenPosition) {
+      if (
+        ensembleScore >= cal.buyScoreThreshold &&
+        ensembleConf >= this.config.minDecisionConfidence &&
+        bestStrat.action === "BUY"
+      ) {
+        proposedAction = "BUY";
+        reason = `Calibrated BUY (${ensembleScore.toFixed(2)} >= ${cal.buyScoreThreshold}, ${bestStrat.strategyId}).`;
+      }
+    } else {
+      const unPnl = params.openUnrealizedPct ?? 0;
+      if (ensembleScore <= cal.sellScoreThreshold && bestStrat.action === "SELL") {
+        proposedAction = "SELL";
+        reason = `Calibrated SELL (${ensembleScore.toFixed(2)} <= ${cal.sellScoreThreshold}, ${bestStrat.strategyId}).`;
+      } else if (ensembleScore <= cal.reduceScoreThreshold && unPnl > 0.8) {
+        proposedAction = "REDUCE_POSITION";
+        reason = `Calibrated REDUCE (${ensembleScore.toFixed(2)} <= ${cal.reduceScoreThreshold}).`;
+      } else {
+        proposedAction = "HOLD";
+        reason = `Holding spot position (${ensembleScore.toFixed(2)}).`;
+      }
+    }
+
+    const spreadBps = params.spreadBps ?? 6;
+    const roundTripCostFrac = ((this.config.tradingFeeBps + this.config.slippageBps) * 2 + spreadBps) / 10_000;
+    const metaLabel = evaluateMetaLabelGate({
+      primaryConfidence: ensembleConf,
+      expectedReturnFrac: mlpOut.expectedReturn,
+      roundTripCostFrac,
+      regimeRiskFactor: advContext.regimeRiskFactor,
+      mtfConflicting: advContext.mtf.conflicting,
+      driftPsi: this.driftPsi,
+      calibrationEce: this.calibrationReport?.ece ?? null,
+      acceptThreshold: cal.metaLabelAcceptThreshold,
+      minNetEdgeBps: cal.metaLabelMinNetEdgeBps,
+      softPsiThreshold: cal.metaLabelSoftPsiThreshold,
+      hardPsiThreshold: cal.metaLabelHardPsiThreshold,
+      maxEceThreshold: cal.metaLabelMaxEceThreshold,
+    });
+
+    const mockPortfolioRisk: AatPortfolioRiskSnapshot = this.portfolioRisk
+      ? { ...this.portfolioRisk, portfolioHeatLimitPct: cal.portfolioHeatLimitPct }
+      : {
+          computedAtUtc: new Date(nowMs).toISOString(),
+          grossExposureUsd: 0,
+          grossExposurePct: 0,
+          cashReservePct: 100,
+          portfolioHeatUsd: 0,
+          portfolioHeatPct: 0,
+          portfolioHeatLimitPct: cal.portfolioHeatLimitPct,
+          portfolioVolAnnualizedPct: null,
+          sampleReturnCount: 0,
+          correlationMatrix: {},
+          concentrationMaxPct: 0,
+          var95Pct: null,
+          cvar95Pct: null,
+          riskParityWeights: {},
+          psychologyState: {
+            consecutiveLosses: 0,
+            cooldownActive: false,
+            riskScaleMultiplier: 1,
+            reason: "Neutral equity state.",
+          },
+        };
+
+    const deskEval = runTradingDeskCouncil({
+      cycleId: "arena-eval",
+      symbol: params.symbol,
+      proposedAction,
+      context: advContext,
+      selectedStrategyId: bestStrat.strategyId,
+      strategyCompatible: isStrategyRegimeCompatible(bestStrat.strategyId, advContext.detailedRegime),
+      ensembleScore,
+      ensembleConf,
+      expectedReturnFrac: mlpOut.expectedReturn,
+      roundTripCostFrac,
+      spreadBps,
+      estimatedImpactBps: 1.5,
+      metaLabel,
+      calibration: this.calibrationReport ?? {
+        sampleSize: 0,
+        brierScore: null,
+        ece: null,
+        bins: [],
+        status: "INSUFFICIENT_DATA",
+      },
+      driftPsi: this.driftPsi,
+      portfolioRisk: mockPortfolioRisk,
+      dataStale: false,
+      killSwitchActive: false,
+      dailyDdBreached: false,
+      closedTradesCount: this.closedTrades.length,
+      nowUtc: new Date(nowMs).toISOString(),
+      croDriftVetoEnabled: cal.croDriftVetoEnabled,
+      croDriftVetoThreshold: cal.croDriftVetoThreshold,
+      criticDriftWarningThreshold: cal.criticDriftWarningThreshold,
+      croMaxFomoAtr: cal.croMaxFomoAtr,
+      croMaxCriticObjections: cal.croMaxCriticObjections,
+      minNetEdgeBps: cal.metaLabelMinNetEdgeBps,
+    });
+
+    return {
+      proposedAction,
+      finalAction: deskEval.finalAction,
+      confidence: ensembleConf,
+      ensembleScore,
+      expectedReturnFrac: mlpOut.expectedReturn,
+      metaLabelProbPct: Math.round(metaLabel.probability * 100),
+      driftPsi: this.driftPsi,
+      croVetoed: deskEval.croVetoed,
+      croVetoReason: deskEval.croVetoReason,
+      selectedStrategyId: bestStrat.strategyId,
+      suggestedStopPct: bestStrat.suggestedStopPct,
+      suggestedTakeProfitPct: bestStrat.suggestedTakeProfitPct,
+      learningControlMode: cal.learningControlMode,
+      reason: deskEval.croVetoed && deskEval.croVetoReason ? deskEval.croVetoReason : reason,
     };
   }
 
@@ -2030,6 +2643,10 @@ export class AutonomousTraderEngine {
     if (snap.validationReport !== undefined) this.validationReport = snap.validationReport;
     if (Array.isArray(snap.featureReturnRef)) this.featureReturnRef = snap.featureReturnRef;
     if (Array.isArray(snap.featureReturnCur)) this.featureReturnCur = snap.featureReturnCur;
+    const cal = this.getEffectiveLearningCalibration();
+    this.bandit.alpha = cal.banditAlpha;
+    this.updateEnsembleWeights();
+    this.reevaluateLearningState();
     reconcileAccount(this.account, this.positions);
   }
 

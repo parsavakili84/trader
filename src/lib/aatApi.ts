@@ -3,6 +3,7 @@
  */
 
 import { apiFetch } from "./authApi";
+import { markServerDirty } from "./localSyncBuffer";
 import type {
   AatClosedTradeRecord,
   AatConfig,
@@ -47,6 +48,7 @@ export async function runAatCycle(idempotencyKey?: string): Promise<{
   if ((!res.ok && res.status !== 409) || !data.status) {
     throw new Error(data.error || "Failed to execute AAT cycle.");
   }
+  if (data.ok) markServerDirty();
   return { ok: Boolean(data.ok), busy: data.busy, audit: data.audit, status: data.status };
 }
 
@@ -54,6 +56,7 @@ export async function pauseAatAgent(): Promise<AatStatusPayload> {
   const res = await apiFetch("/api/v1/agent/pause", { method: "POST" });
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; status?: AatStatusPayload; error?: string };
   if (!res.ok || !data.status) throw new Error(data.error || "Failed to pause AAT.");
+  markServerDirty();
   return data.status;
 }
 
@@ -61,6 +64,7 @@ export async function resumeAatAgent(): Promise<AatStatusPayload> {
   const res = await apiFetch("/api/v1/agent/resume", { method: "POST" });
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; status?: AatStatusPayload; error?: string };
   if (!res.ok || !data.status) throw new Error(data.error || "Failed to resume AAT.");
+  markServerDirty();
   return data.status;
 }
 
@@ -72,6 +76,7 @@ export async function setAatKillSwitch(action: "ENGAGE" | "CLEAR", reason?: stri
   });
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; status?: AatStatusPayload; error?: string };
   if (!res.ok || !data.status) throw new Error(data.error || "Failed to update kill switch.");
+  markServerDirty();
   return { ok: Boolean(data.ok), message: data.message || "", status: data.status };
 }
 
@@ -83,6 +88,7 @@ export async function suspendAatSymbol(symbol: string, suspend: boolean): Promis
   });
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; suspendedSymbols?: string[]; status?: AatStatusPayload; error?: string };
   if (!res.ok || !data.status) throw new Error(data.error || "Failed to update symbol suspension.");
+  markServerDirty();
   return { ok: Boolean(data.ok), suspendedSymbols: data.suspendedSymbols ?? [], status: data.status };
 }
 
@@ -176,7 +182,33 @@ export async function rollbackAatModel(): Promise<{ ok: boolean; message: string
   const res = await apiFetch("/api/v1/models/rollback", { method: "POST" });
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; status?: AatStatusPayload; error?: string };
   if (!res.ok || !data.status) throw new Error(data.error || "Rollback failed.");
+  markServerDirty();
   return { ok: Boolean(data.ok), message: data.message || "", status: data.status };
+}
+
+export async function promoteAatChallenger(
+  forceManual = true
+): Promise<{ ok: boolean; promoted: boolean; message: string; status: AatStatusPayload }> {
+  const res = await apiFetch("/api/v1/models/promote", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ forceManual }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    promoted?: boolean;
+    message?: string;
+    status?: AatStatusPayload;
+    error?: string;
+  };
+  if (!res.ok || !data.status) throw new Error(data.error || "Challenger promotion failed.");
+  if (data.promoted) markServerDirty();
+  return {
+    ok: Boolean(data.ok),
+    promoted: Boolean(data.promoted),
+    message: data.message || "",
+    status: data.status,
+  };
 }
 
 export async function generateAatReport(period: "DAILY" | "WEEKLY" | "MATURITY"): Promise<AatReportRecord> {
@@ -187,6 +219,7 @@ export async function generateAatReport(period: "DAILY" | "WEEKLY" | "MATURITY")
   });
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; report?: AatReportRecord; error?: string };
   if (!res.ok || !data.report) throw new Error(data.error || "Failed to generate report.");
+  markServerDirty();
   return data.report;
 }
 
@@ -198,6 +231,7 @@ export async function updateAatSettings(partial: Partial<AatConfig>): Promise<Aa
   });
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; status?: AatStatusPayload; error?: string };
   if (!res.ok || !data.status) throw new Error(data.error || "Failed to save AAT settings.");
+  markServerDirty();
   return data.status;
 }
 

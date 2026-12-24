@@ -29,6 +29,11 @@ import {
 export interface MlPersistenceAdapter {
   getUserSubDoc(userId: string, sub: string, docId: string): Promise<Record<string, unknown> | null>;
   setUserSubDoc(userId: string, sub: string, docId: string, data: Record<string, unknown>): Promise<void>;
+  setUserSubDocsBatch?: (
+    userId: string,
+    subCollection: string,
+    docs: Array<{ docId: string; data: Record<string, unknown> }>
+  ) => Promise<void>;
   deleteUserSubDoc(userId: string, sub: string, docId: string): Promise<void>;
   listUserSubCollection(userId: string, sub: string): Promise<Array<{ id: string; data: Record<string, unknown> }>>;
   getStatus(): Promise<{ storageBackend: "firestore" | "local-fallback"; storageNotice: string | null }>;
@@ -37,6 +42,8 @@ export interface MlPersistenceAdapter {
 const MODELS_SUB = "ml_models";
 const SAMPLES_SUB = "ml_sample_batches";
 const RUNS_SUB = "ml_runs";
+
+export const ML_CHECKPOINT_INTERVAL_MS = 30 * 60_000;
 
 /** Max prior checkpoints kept for rollback (champion + 3 = 4 total, well under 1 MiB). */
 export const ML_MAX_PRIOR_CHECKPOINTS = 3;
@@ -99,8 +106,26 @@ export interface MlRunsDoc {
 
 /** A loaded champion cached in RAM (no Firestore calls on subsequent reads). */
 export interface MlChampionEntry {
+  owner: string;
+  scope: string;
   doc: MlModelsDoc;
   loadedAtMs: number;
+  dirty: boolean;
+}
+
+interface MlSampleBatchEntry {
+  owner: string;
+  scope: string;
+  docId: string;
+  doc: MlSampleBatchDoc;
+  dirty: boolean;
+}
+
+interface MlRunsEntry {
+  owner: string;
+  scope: string;
+  doc: MlRunsDoc;
+  dirty: boolean;
 }
 
 function normScopeDoc(raw: Record<string, unknown> | null, symbol: string, tf: string): MlModelsDoc {
@@ -126,9 +151,12 @@ function normScopeDoc(raw: Record<string, unknown> | null, symbol: string, tf: s
 
 export class MlStore {
   private readonly ramChampion = new Map<string, MlChampionEntry>();
+  private readonly ramSampleBatches = new Map<string, MlSampleBatchEntry>();
+  private readonly ramRuns = new Map<string, MlRunsEntry>();
+  private readonly scopePruneCandidates = new Map<string, { owner: string; scope: string }>();
   private readonly inflight = new Map<string, Promise<unknown>>();
   private lastPruneAtMs = 0;
-  private lastBatchWriteAtMs = 0;
+  private lastFlushAtMs = 0;
 
   constructor(private readonly store: MlPersistenceAdapter) {}
 
@@ -136,13 +164,28 @@ export class MlStore {
     return this.store.getStatus();
   }
 
+  hasDirtyState(): boolean {
+    for (const e of this.ramChampion.values()) if (e.dirty) return true;
+    for (const e of this.ramSampleBatches.values()) if (e.dirty) return true;
+    for (const e of this.ramRuns.values()) if (e.dirty) return true;
+    return false;
+  }
+
+  getDirtyCount(): number {
+    let count = 0;
+    for (const e of this.ramChampion.values()) if (e.dirty) count++;
+    for (const e of this.ramSampleBatches.values()) if (e.dirty) count++;
+    for (const e of this.ramRuns.values()) if (e.dirty) count++;
+    return count;
+  }
+
   /** Synchronous RAM read of a champion (no Firestore). Null if not yet loaded. */
   getChampionCached(owner: string, symbol: string, tf: string): MlChampionEntry | null {
     const k = `${owner}::${mlScopeKey(symbol, tf)}`;
     const e = this.ramChampion.get(k);
     if (!e) return null;
-    if (Date.now() - e.loadedAtMs > 10 * 60_000) {
-      // Stale after 10 min — treat as cache miss so the next await refreshes.
+    if (!e.dirty && Date.now() - e.loadedAtMs > 10 * 60_000) {
+      // Stale clean entry after 10 min — refresh lazily on next await; never discard dirty RAM!
       return null;
     }
     return e;
@@ -154,7 +197,13 @@ export class MlStore {
    * corruption) and never overwrites a valid stored checkpoint from a bad load.
    */
   async loadModels(owner: string, symbol: string, tf: string, force = false): Promise<MlModelsDoc> {
-    const key = `${owner}::${mlScopeKey(symbol, tf)}`;
+    const scope = mlScopeKey(symbol, tf);
+    const key = `${owner}::${scope}`;
+    const existing = this.ramChampion.get(key);
+    if (existing?.dirty) {
+      // Never overwrite uncommitted RAM changes with stale storage state
+      return existing.doc;
+    }
     if (!force) {
       const cached = this.getChampionCached(owner, symbol, tf);
       if (cached) return cached.doc;
@@ -164,10 +213,9 @@ export class MlStore {
 
     const task = (async () => {
       try {
-        const scope = mlScopeKey(symbol, tf);
         const raw = await this.store.getUserSubDoc(owner, MODELS_SUB, scope);
         const doc = normScopeDoc(raw, symbol, tf);
-        this.ramChampion.set(key, { doc, loadedAtMs: Date.now() });
+        this.ramChampion.set(key, { owner, scope, doc, loadedAtMs: Date.now(), dirty: false });
         return doc;
       } finally {
         this.inflight.delete(key);
@@ -178,8 +226,8 @@ export class MlStore {
   }
 
   /**
-   * Installs a new champion, pushing the previous champion into `history`
-   * (capped at `ML_MAX_PRIOR_CHECKPOINTS`). Writes are idempotent per doc.
+   * Installs a new champion in RAM (`dirty = true`), pushing the previous champion into `history`
+   * (capped at `ML_MAX_PRIOR_CHECKPOINTS`). Persists to Firestore on checkpoint/manual flush/shutdown.
    */
   async saveChampion(owner: string, symbol: string, tf: string, next: MlCheckpoint): Promise<MlModelsDoc> {
     const scope = mlScopeKey(symbol, tf);
@@ -193,20 +241,18 @@ export class MlStore {
       history: history.slice(-ML_MAX_PRIOR_CHECKPOINTS),
       updatedAt: new Date().toISOString(),
     };
-    await this.store.setUserSubDoc(owner, MODELS_SUB, scope, {
-      symbol: doc.symbol,
-      timeframe: doc.timeframe,
-      champion: doc.champion,
-      history: doc.history,
-      updatedAt: doc.updatedAt,
+    this.ramChampion.set(`${owner}::${scope}`, {
+      owner,
+      scope,
+      doc,
+      loadedAtMs: Date.now(),
+      dirty: true,
     });
-    this.ramChampion.set(`${owner}::${scope}`, { doc, loadedAtMs: Date.now() });
     return doc;
   }
 
   /** Rolls the champion back to a prior checkpoint from `history` (by index or modelVersion). */
   async rollback(owner: string, symbol: string, tf: string, target: number | "newest"): Promise<MlModelsDoc> {
-    const scope = mlScopeKey(symbol, tf);
     const cur = await this.loadModels(owner, symbol, tf);
     if (!cur.history.length) return cur;
     const pick =
@@ -214,16 +260,13 @@ export class MlStore {
         ? cur.history[cur.history.length - 1]
         : cur.history.find((h) => h.modelVersion === target) ?? cur.history[cur.history.length - 1];
     if (!(pick && verifyMlCheckpoint(pick))) return cur;
-    // The restored checkpoint becomes the champion again; its own checksum is
-    // recomputed so the stored doc stays self-consistent.
     const restored = sanitizeMlCheckpoint({ ...pick }) ?? pick;
     return this.saveChampion(owner, symbol, tf, restored);
   }
 
   /**
-   * Merges new sample rows into the daily batch doc with deterministic dedup
-   * (by `key`) and rolling retention. Writes are debounced (250 ms) so a
-   * burst of appends produces at most one Firestore write per window.
+   * Merges new sample rows into the daily RAM batch (`dirty = true`) with deterministic dedup
+   * (by `key`). Zero Firestore writes on sample ingestion — flushed via `flushDirtyToStorage`.
    */
   async addSampleBatch(
     owner: string,
@@ -234,16 +277,38 @@ export class MlStore {
     horizonBars: number
   ): Promise<{ inserted: number; totalDay: number; prunedDays: number }> {
     const scope = mlScopeKey(symbol, tf);
-    const now = Date.now();
-    const throttled = now - this.lastBatchWriteAtMs < 250;
-
     const docId = `${scope}__${day}`;
-    const existingRaw = await this.store.getUserSubDoc(owner, SAMPLES_SUB, docId);
-    const rows: Record<string, MlSampleRow> =
-      existingRaw && typeof existingRaw.rows === "object" && existingRaw.rows
-        ? (existingRaw.rows as Record<string, MlSampleRow>)
-        : {};
+    const cacheKey = `${owner}::${docId}`;
+    this.scopePruneCandidates.set(`${owner}::${scope}`, { owner, scope });
+
+    let entry = this.ramSampleBatches.get(cacheKey);
+    if (!entry) {
+      const existingRaw = await this.store.getUserSubDoc(owner, SAMPLES_SUB, docId);
+      const rows: Record<string, MlSampleRow> =
+        existingRaw && typeof existingRaw.rows === "object" && existingRaw.rows
+          ? { ...(existingRaw.rows as Record<string, MlSampleRow>) }
+          : {};
+      entry = {
+        owner,
+        scope,
+        docId,
+        dirty: false,
+        doc: {
+          day,
+          symbol: scope.split("__")[0],
+          timeframe: scope.split("__")[1],
+          horizonBars,
+          rows,
+          count: Object.keys(rows).length,
+          updatedAt: typeof existingRaw?.updatedAt === "string" ? existingRaw.updatedAt : new Date().toISOString(),
+        },
+      };
+      this.ramSampleBatches.set(cacheKey, entry);
+    }
+
+    const rows = entry.doc.rows;
     let inserted = 0;
+    let changed = false;
     for (const raw of rawRows) {
       const clean = sanitizeMlSampleRow(raw);
       if (!clean) continue;
@@ -251,40 +316,30 @@ export class MlStore {
       if (prev && prev.closeTs === clean.closeTs && prev.y === clean.y) continue;
       if (!rows[clean.key]) inserted++;
       rows[clean.key] = clean;
+      changed = true;
     }
-    // Cap the day doc so it stays well under Firestore's 1 MiB document limit.
+
     const keys = Object.keys(rows);
     if (keys.length > ML_MAX_ROWS_PER_DAY_DOC) {
       keys.sort();
-      for (let i = 0; i < keys.length - ML_MAX_ROWS_PER_DAY_DOC; i++) delete rows[keys[i]];
+      for (let i = 0; i < keys.length - ML_MAX_ROWS_PER_DAY_DOC; i++) {
+        delete rows[keys[i]];
+        changed = true;
+      }
     }
 
-    const prunedDays = await this.pruneSampleBatches(owner, scope);
-
-    if (!throttled || inserted > 0 || keys.length !== (existingRaw?.count ?? 0)) {
-      const count = Object.keys(rows).length;
-      await this.store.setUserSubDoc(owner, SAMPLES_SUB, docId, {
-        day,
-        symbol: scope.split("__")[0],
-        timeframe: scope.split("__")[1],
-        horizonBars,
-        rows,
-        count,
-        updatedAt: new Date().toISOString(),
-      } satisfies Record<string, unknown>);
-      this.lastBatchWriteAtMs = now;
+    if (changed) {
+      entry.doc.count = Object.keys(rows).length;
+      entry.doc.horizonBars = horizonBars;
+      entry.doc.updatedAt = new Date().toISOString();
+      entry.dirty = true;
     }
-    return { inserted, totalDay: Object.keys(rows).length, prunedDays };
+
+    return { inserted, totalDay: entry.doc.count, prunedDays: 0 };
   }
 
-  /**
-   * Lists all sample-batch days for a scope and deletes those older than the
-   * rolling retention window (runs at most once every 6 h per process).
-   */
   private async pruneSampleBatches(owner: string, scope: string): Promise<number> {
     const now = Date.now();
-    if (now - this.lastPruneAtMs < 6 * 3600_000) return 0;
-    this.lastPruneAtMs = now;
     const cutoff = new Date(now - ML_SAMPLE_BATCH_RETENTION_DAYS * 86_400_000).toISOString().slice(0, 10);
     const all = await this.store.listUserSubCollection(owner, SAMPLES_SUB);
     let pruned = 0;
@@ -293,13 +348,14 @@ export class MlStore {
       const day = item.id.slice(scope.length + 2);
       if (day && day < cutoff) {
         await this.store.deleteUserSubDoc(owner, SAMPLES_SUB, item.id);
+        this.ramSampleBatches.delete(`${owner}::${item.id}`);
         pruned++;
       }
     }
     return pruned;
   }
 
-  /** Loads every stored day for a scope, deduped by key, as a flat row list. */
+  /** Loads every stored day for a scope + uncommitted RAM batches, deduped by key, as a flat row list. */
   async readSampleRows(owner: string, symbol: string, tf: string): Promise<MlSampleRow[]> {
     const scope = mlScopeKey(symbol, tf);
     const all = await this.store.listUserSubCollection(owner, SAMPLES_SUB);
@@ -309,41 +365,178 @@ export class MlStore {
       const rows = (item.data.rows as Record<string, MlSampleRow> | undefined) ?? {};
       for (const r of Object.values(rows)) byKey.set(r.key, r);
     }
+    // Overlay RAM entries (including dirty uncommitted rows)
+    const prefix = `${owner}::${scope}__`;
+    for (const [k, entry] of this.ramSampleBatches.entries()) {
+      if (!k.startsWith(prefix)) continue;
+      for (const r of Object.values(entry.doc.rows)) byKey.set(r.key, r);
+    }
     return [...byKey.values()];
   }
 
-  /** Appends a training run to the capped ring buffer (last 30). */
+  /** Appends a training run to the capped ring buffer (last 30) in RAM (`dirty = true`). */
   async appendRun(owner: string, symbol: string, tf: string, run: MlRunRecord): Promise<MlRunsDoc> {
     const scope = mlScopeKey(symbol, tf);
-    const raw = await this.store.getUserSubDoc(owner, RUNS_SUB, scope);
-    const runs: MlRunRecord[] = Array.isArray(raw?.runs) ? (raw!.runs as MlRunRecord[]) : [];
-    runs.push(run);
-    const capped = runs.slice(-ML_RUNS_RING_SIZE);
+    const cur = await this.readRuns(owner, symbol, tf);
+    const runs = [...cur.runs, run].slice(-ML_RUNS_RING_SIZE);
     const doc: MlRunsDoc = {
       symbol: scope.split("__")[0],
       timeframe: scope.split("__")[1],
-      runs: capped,
+      runs,
       updatedAt: new Date().toISOString(),
     };
-    await this.store.setUserSubDoc(owner, RUNS_SUB, scope, {
-      symbol: doc.symbol,
-      timeframe: doc.timeframe,
-      runs: doc.runs,
-      updatedAt: doc.updatedAt,
+    this.ramRuns.set(`${owner}::${scope}`, {
+      owner,
+      scope,
+      doc,
+      dirty: true,
     });
     return doc;
   }
 
   async readRuns(owner: string, symbol: string, tf: string): Promise<MlRunsDoc> {
     const scope = mlScopeKey(symbol, tf);
+    const cacheKey = `${owner}::${scope}`;
+    const cached = this.ramRuns.get(cacheKey);
+    if (cached) return cached.doc;
+
     const raw = await this.store.getUserSubDoc(owner, RUNS_SUB, scope);
     const runs = Array.isArray(raw?.runs) ? (raw!.runs as MlRunRecord[]) : [];
-    return {
+    const doc: MlRunsDoc = {
       symbol: scope.split("__")[0],
       timeframe: scope.split("__")[1],
       runs: runs.slice(-ML_RUNS_RING_SIZE),
       updatedAt: typeof raw?.updatedAt === "string" ? raw.updatedAt : new Date().toISOString(),
     };
+    this.ramRuns.set(cacheKey, { owner, scope, doc, dirty: false });
+    return doc;
+  }
+
+  /**
+   * Flushes all dirty ML checkpoints, sample batches, and run logs to storage,
+   * throttled to at most once per 30 minutes unless `force === true`.
+   */
+  async flushDirtyToStorage(force = false): Promise<{
+    flushedDocs: number;
+    skippedClean?: boolean;
+    throttled?: boolean;
+  }> {
+    if (!this.hasDirtyState()) {
+      return { flushedDocs: 0, skippedClean: true };
+    }
+    const nowMs = Date.now();
+    if (!force && this.lastFlushAtMs > 0 && nowMs - this.lastFlushAtMs < ML_CHECKPOINT_INTERVAL_MS) {
+      return { flushedDocs: 0, throttled: true };
+    }
+
+    const grouped = new Map<string, {
+      owner: string;
+      sub: string;
+      docs: Array<{ docId: string; data: Record<string, unknown>; onSuccess: () => void }>;
+    }>();
+
+    const enqueue = (
+      owner: string,
+      sub: string,
+      docId: string,
+      data: Record<string, unknown>,
+      onSuccess: () => void
+    ) => {
+      const gk = `${owner}::${sub}`;
+      let bucket = grouped.get(gk);
+      if (!bucket) {
+        bucket = { owner, sub, docs: [] };
+        grouped.set(gk, bucket);
+      }
+      bucket.docs.push({ docId, data, onSuccess });
+    };
+
+    for (const entry of this.ramChampion.values()) {
+      if (!entry.dirty) continue;
+      enqueue(
+        entry.owner,
+        MODELS_SUB,
+        entry.scope,
+        {
+          symbol: entry.doc.symbol,
+          timeframe: entry.doc.timeframe,
+          champion: entry.doc.champion,
+          history: entry.doc.history,
+          updatedAt: entry.doc.updatedAt,
+        },
+        () => {
+          entry.dirty = false;
+        }
+      );
+    }
+
+    for (const entry of this.ramSampleBatches.values()) {
+      if (!entry.dirty) continue;
+      enqueue(
+        entry.owner,
+        SAMPLES_SUB,
+        entry.docId,
+        {
+          day: entry.doc.day,
+          symbol: entry.doc.symbol,
+          timeframe: entry.doc.timeframe,
+          horizonBars: entry.doc.horizonBars,
+          rows: entry.doc.rows,
+          count: entry.doc.count,
+          updatedAt: entry.doc.updatedAt,
+        },
+        () => {
+          entry.dirty = false;
+        }
+      );
+    }
+
+    for (const entry of this.ramRuns.values()) {
+      if (!entry.dirty) continue;
+      enqueue(
+        entry.owner,
+        RUNS_SUB,
+        entry.scope,
+        {
+          symbol: entry.doc.symbol,
+          timeframe: entry.doc.timeframe,
+          runs: entry.doc.runs,
+          updatedAt: entry.doc.updatedAt,
+        },
+        () => {
+          entry.dirty = false;
+        }
+      );
+    }
+
+    let flushedDocs = 0;
+    for (const group of grouped.values()) {
+      if (typeof this.store.setUserSubDocsBatch === "function") {
+        await this.store.setUserSubDocsBatch(
+          group.owner,
+          group.sub,
+          group.docs.map((d) => ({ docId: d.docId, data: d.data }))
+        );
+      } else {
+        for (const d of group.docs) {
+          await this.store.setUserSubDoc(group.owner, group.sub, d.docId, d.data);
+        }
+      }
+      for (const d of group.docs) {
+        d.onSuccess();
+        flushedDocs++;
+      }
+    }
+
+    if (nowMs - this.lastPruneAtMs >= 6 * 3600_000) {
+      this.lastPruneAtMs = nowMs;
+      for (const item of this.scopePruneCandidates.values()) {
+        await this.pruneSampleBatches(item.owner, item.scope).catch(() => 0);
+      }
+    }
+
+    this.lastFlushAtMs = nowMs;
+    return { flushedDocs };
   }
 
   /** Validates a checkpoint document for import: finite, schema-version + checksum safe. */

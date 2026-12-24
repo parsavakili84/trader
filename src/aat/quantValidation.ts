@@ -144,27 +144,38 @@ export function evaluateMetaLabelGate(params: {
   mtfConflicting: boolean;
   driftPsi: number;
   calibrationEce: number | null;
+  acceptThreshold?: number;
+  minNetEdgeBps?: number;
+  softPsiThreshold?: number;
+  hardPsiThreshold?: number;
+  maxEceThreshold?: number;
 }): MetaLabelAssessment {
   const { primaryConfidence, expectedReturnFrac, roundTripCostFrac, regimeRiskFactor, mtfConflicting, driftPsi, calibrationEce } = params;
+  const acceptThreshold = params.acceptThreshold ?? 0.52;
+  const minNetEdgeBps = params.minNetEdgeBps ?? 10;
+  const softPsiThreshold = params.softPsiThreshold ?? 0.25;
+  const hardPsiThreshold = params.hardPsiThreshold ?? 0.35;
+  const maxEceThreshold = params.maxEceThreshold ?? 0.15;
+
   const netEdgeBps = (expectedReturnFrac - roundTripCostFrac) * 10_000;
   let score = (primaryConfidence - 0.45) * 1.4 + netEdgeBps / 120 + (regimeRiskFactor - 0.65) * 0.6;
   if (mtfConflicting) score -= 0.45;
-  if (driftPsi >= 0.25) score -= 0.6;
-  if (calibrationEce !== null && calibrationEce > 0.15) score -= 0.35;
+  if (driftPsi >= softPsiThreshold) score -= 0.6;
+  if (calibrationEce !== null && calibrationEce > maxEceThreshold) score -= 0.35;
   const prob = Math.round((1 / (1 + Math.exp(-score * 2.2))) * 1000) / 1000;
-  if (netEdgeBps < 10) {
-    return { decision: "REJECT", probability: Math.min(prob, 0.4), reason: `Meta-label reject: net edge after costs too thin (${netEdgeBps.toFixed(0)} bps).` };
+  if (netEdgeBps < minNetEdgeBps) {
+    return { decision: "REJECT", probability: Math.min(prob, 0.4), reason: `Meta-label reject: net edge after costs too thin (${netEdgeBps.toFixed(0)} bps < ${minNetEdgeBps} bps).` };
   }
-  if (driftPsi >= 0.35) {
-    return { decision: "REJECT", probability: Math.min(prob, 0.35), reason: `Meta-label reject: severe feature/return drift detected (PSI ${driftPsi.toFixed(2)}).` };
+  if (driftPsi >= hardPsiThreshold) {
+    return { decision: "REJECT", probability: Math.min(prob, 0.35), reason: `Meta-label reject: severe feature/return drift detected (PSI ${driftPsi.toFixed(2)} >= ${hardPsiThreshold.toFixed(2)}).` };
   }
-  const accept = prob >= 0.52;
+  const accept = prob >= acceptThreshold;
   return {
     decision: accept ? "ACCEPT" : "REJECT",
     probability: prob,
     reason: accept
       ? `Meta-label accept (P=${Math.round(prob * 100)}%, net edge +${netEdgeBps.toFixed(0)} bps).`
-      : `Meta-label reject (P=${Math.round(prob * 100)}% < 52% threshold).`,
+      : `Meta-label reject (P=${Math.round(prob * 100)}% < ${Math.round(acceptThreshold * 100)}% threshold).`,
   };
 }
 

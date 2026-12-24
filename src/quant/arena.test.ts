@@ -11,6 +11,7 @@ import {
   type PerTransition,
 } from "./arenaNeuralNet";
 import {
+  AAT_ARENA_AGENT_ID,
   DEFAULT_ARENA_GENOMES,
   TradingArenaEngine,
   classifyCorrelationGroup,
@@ -334,7 +335,7 @@ test("TradingArenaEngine runs live ticks, warm start, evolution, and persistence
     storageNotice: null,
     isTickRunning: false,
   });
-  assert.equal(beforePayload.agents.length, 4);
+  assert.equal(beforePayload.agents.length, 5);
   for (const ag of beforePayload.agents) {
     assert.ok(Number.isFinite(ag.equityUsd) && ag.equityUsd >= 0);
     assert.ok(Number.isFinite(ag.fitnessScore));
@@ -366,7 +367,7 @@ test("TradingArenaEngine runs live ticks, warm start, evolution, and persistence
     isTickRunning: false,
   });
   assert.equal(afterPayload.generation, 2);
-  assert.equal(afterPayload.agents.length, 4);
+  assert.equal(afterPayload.agents.length, 5);
   assert.equal(afterPayload.config.initialCapitalUsd, 10000);
   assert.ok(afterPayload.generationHistory.length >= 1);
   assert.ok(Array.isArray(afterPayload.recentEvents));
@@ -574,4 +575,93 @@ test("TradingArenaEngine persists correlation guard counters, carry fees, and co
   assert.equal(payload.config.correlationGuardEnabled, true);
   assert.equal(payload.config.carryFeesEnabled, true);
 });
+
+test("Calibrated AAT System competes as 5th Arena contender (1x spot-long, immune to RL mutation, migrates legacy 4-agent snapshots)", () => {
+  const engine = new TradingArenaEngine({
+    initialCapitalUsd: 10000,
+    maxLeverage: 4,
+    takerFeeBps: 5,
+    slippageBps: 3,
+    symbols: ["BTCUSDT"],
+  });
+
+  const payloadInit = engine.toApiPayload({
+    storageBackend: "local-fallback",
+    storageNotice: null,
+    isTickRunning: false,
+  });
+  assert.equal(payloadInit.agents.length, 5);
+  const aatAgentInit = payloadInit.agents.find((a) => a.id === AAT_ARENA_AGENT_ID);
+  assert.ok(aatAgentInit, "Calibrated AAT agent must be present in default arena agents");
+  assert.equal(aatAgentInit.genome.styleTag, "AAT_SYSTEM");
+
+  const btcBars = makeRealisticBars(120, 90000, 0.0007);
+
+  // Inject deterministic evaluator to force a 1x spot-long BUY on the first tick, then HOLD
+  let callCount = 0;
+  engine.processLiveTick({
+    feeds: [{ symbol: "BTCUSDT", executionSymbol: "BTCUSDT", venueUsed: "binance", bars: btcBars }],
+    skipped: [],
+    aatEvaluator: () => {
+      callCount++;
+      return {
+        proposedAction: "BUY",
+        finalAction: "BUY",
+        confidence: 0.78,
+        ensembleScore: 0.48,
+        expectedReturnFrac: 0.014,
+        metaLabelProbPct: 72,
+        driftPsi: 0.11,
+        croVetoed: false,
+        croVetoReason: null,
+        selectedStrategyId: "MOMENTUM",
+        suggestedStopPct: 0.025,
+        suggestedTakeProfitPct: 0.05,
+        learningControlMode: "MANUAL",
+        reason: "Unit-test calibrated BUY",
+      };
+    },
+  });
+
+  assert.equal(callCount, 1);
+  const afterBuyPayload = engine.toApiPayload({
+    storageBackend: "local-fallback",
+    storageNotice: null,
+    isTickRunning: false,
+  });
+  const aatAfterBuy = afterBuyPayload.agents.find((a) => a.id === AAT_ARENA_AGENT_ID)!;
+  assert.equal(aatAfterBuy.openPositions.length, 1);
+  assert.equal(aatAfterBuy.openPositions[0].side, "LONG");
+  assert.equal(aatAfterBuy.openPositions[0].leverage, 1.0, "AAT contender must strictly trade 1x spot");
+  assert.equal(aatAfterBuy.lastInspection?.aatTelemetry?.learningMode, "MANUAL");
+  assert.equal(aatAfterBuy.lastInspection?.aatTelemetry?.selectedStrategyId, "MOMENTUM");
+
+  // Evolving generation resets RL brains/capital cleanly but leaves AAT genome intact and stepsTotal 0
+  engine.evolveGeneration("MANUAL_EVOLVE");
+  const afterEvolve = engine.toApiPayload({
+    storageBackend: "local-fallback",
+    storageNotice: null,
+    isTickRunning: false,
+  });
+  const aatAfterEvolve = afterEvolve.agents.find((a) => a.id === AAT_ARENA_AGENT_ID)!;
+  assert.equal(aatAfterEvolve.genome.styleTag, "AAT_SYSTEM");
+  assert.equal(aatAfterEvolve.trainMetrics.stepsTotal, 0);
+
+  // Simulate hydrating from a legacy 4-agent snapshot (missing agent_aat_calibrated)
+  const exported = engine.exportForPersistence();
+  const legacySnapshot = {
+    ...exported,
+    agents: exported.agents.filter((a) => a.id !== AAT_ARENA_AGENT_ID),
+  };
+  const migratedEngine = new TradingArenaEngine();
+  migratedEngine.hydrateFromPersistence(legacySnapshot);
+  const migratedPayload = migratedEngine.toApiPayload({
+    storageBackend: "firestore",
+    storageNotice: null,
+    isTickRunning: false,
+  });
+  assert.equal(migratedPayload.agents.length, 5, "Legacy 4-agent snapshot must hydrate AAT contender seamlessly");
+  assert.ok(migratedPayload.agents.some((a) => a.id === AAT_ARENA_AGENT_ID));
+});
+
 

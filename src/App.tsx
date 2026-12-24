@@ -65,22 +65,31 @@ import {
   type ChartDrawing,
 } from "./quant/chartDrawings";
 import {
-  clearCloudTrainingRuns,
-  deleteCloudModelMemory,
-  deleteCloudPaperTradesByIds,
   loadCloudBootstrap,
   loadCloudChartDrawings,
   loadCloudModelMemory,
   loadCloudTrainingRuns,
-  saveCloudAudioPreferences,
-  saveCloudChartDrawings,
-  saveCloudJournalEntries,
-  saveCloudModelMemory,
-  saveCloudPaperTrades,
-  saveCloudTrainingRun,
-  saveCloudUserPreferences,
+  flushAllToCloud,
   type CloudUserPreferences,
 } from "./lib/syncClient";
+import {
+  loadLocalSyncBuffer,
+  buildConsolidatedFlushPayloads,
+  bufferPreferences,
+  bufferAudioPreferences,
+  bufferChartDrawings,
+  bufferJournalEntries,
+  bufferPaperTrades,
+  bufferDeletedPaperTrades,
+  bufferAiMemory,
+  bufferDeletedAiMemory,
+  bufferTrainingRun,
+  bufferClearedTrainingRuns,
+  markSyncCompleted,
+  hasPendingSyncChanges,
+  isServerDirty,
+} from "./lib/localSyncBuffer";
+import { SyncSaveButton } from "./components/SyncSaveButton";
 import {
   fetchAuthSession,
   logoutSession,
@@ -417,6 +426,7 @@ export const App: React.FC = () => {
   const [welcomeDismissed, setWelcomeDismissed] = useState<boolean>(() => loadWelcomeDismissed());
   const [cachedAatStatus, setCachedAatStatus] = useState<AatStatusPayload | null>(null);
   const [aatDeskRequestNonce, setAatDeskRequestNonce] = useState(0);
+  const [aatCalibrationRequestNonce, setAatCalibrationRequestNonce] = useState(0);
 
   useEffect(() => {
     if (!mobileNavOpen) return;
@@ -464,6 +474,10 @@ export const App: React.FC = () => {
   const isAdmin = Boolean(isAuthenticated && authSession?.role === "admin");
   const [cloudLoading, setCloudLoading] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
+  const [isSavingCloud, setIsSavingCloud] = useState<boolean>(false);
+  const [saveCloudError, setSaveCloudError] = useState<string | null>(null);
+  const [lastSyncedAtUtc, setLastSyncedAtUtc] = useState<string | null>(null);
   const [rlMemory, setRlMemory] = useState<PersistedRlMemory>(() =>
     loadRlMemory(selectedSymbol)
   );
@@ -964,6 +978,96 @@ export const App: React.FC = () => {
     ]
   );
 
+  // Listen for sync state changes (both local buffer and server-side background learning)
+  useEffect(() => {
+    const handleStateChange = (e: Event) => {
+      const custom = e as CustomEvent<{ hasUnsavedChanges: boolean; lastSyncedAtUtc: string | null }>;
+      if (custom.detail) {
+        setHasUnsavedChanges(custom.detail.hasUnsavedChanges);
+        if (custom.detail.lastSyncedAtUtc) {
+          setLastSyncedAtUtc(custom.detail.lastSyncedAtUtc);
+        }
+      }
+    };
+    window.addEventListener("mr:sync-state-change", handleStateChange);
+    return () => window.removeEventListener("mr:sync-state-change", handleStateChange);
+  }, []);
+
+  // Hydrate local buffer state when authenticated user changes
+  useEffect(() => {
+    if (!authUser) {
+      setHasUnsavedChanges(false);
+      setLastSyncedAtUtc(null);
+      return;
+    }
+    const buf = loadLocalSyncBuffer(authUser.userId);
+    setHasUnsavedChanges(buf.hasUnsavedChanges || isServerDirty());
+    setLastSyncedAtUtc(buf.lastSyncedAtUtc);
+  }, [authUser]);
+
+  // Consolidated Cloud Save handler for manual "Save Data" button & 30m auto-sync
+  const handleSaveAllToCloud = useCallback(
+    async (_opts?: { reason?: string }) => {
+      if (!authUser || isSavingCloud) return;
+      setIsSavingCloud(true);
+      setSaveCloudError(null);
+      try {
+        const buf = loadLocalSyncBuffer(authUser.userId);
+        const [payload] = buildConsolidatedFlushPayloads(buf, false);
+        const res = await flushAllToCloud(payload);
+        markSyncCompleted(authUser.userId, res.flushedAtUtc);
+        setHasUnsavedChanges(false);
+        setLastSyncedAtUtc(res.flushedAtUtc);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setSaveCloudError(msg);
+      } finally {
+        setIsSavingCloud(false);
+      }
+    },
+    [authUser, isSavingCloud]
+  );
+
+  // Single 30-minute auto-sync timer (flushes only if there are pending unsaved changes)
+  useEffect(() => {
+    if (!authReady || !authUser) return;
+    const AUTO_SYNC_MS = 30 * 60_000;
+    const interval = window.setInterval(() => {
+      if (hasPendingSyncChanges(authUser.userId)) {
+        void handleSaveAllToCloud({ reason: "auto_30m" });
+      }
+    }, AUTO_SYNC_MS);
+    return () => window.clearInterval(interval);
+  }, [authReady, authUser, handleSaveAllToCloud]);
+
+  // Exit Confirmation Warning + Save on Exit
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (authUser && hasPendingSyncChanges(authUser.userId)) {
+        e.preventDefault();
+        e.returnValue = "";
+        return "";
+      }
+    };
+
+    const onPageHide = () => {
+      if (authUser && hasPendingSyncChanges(authUser.userId)) {
+        const buf = loadLocalSyncBuffer(authUser.userId);
+        const chunks = buildConsolidatedFlushPayloads(buf, true, 52_000);
+        for (const chunk of chunks) {
+          void flushAllToCloud(chunk, { useBeacon: true, keepalive: true }).catch(() => {});
+        }
+      }
+    };
+
+    window.addEventListener("beforeunload", onBeforeUnload);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      window.removeEventListener("pagehide", onPageHide);
+    };
+  }, [authUser]);
+
   // Hydrate Cloud UserPreferences, Audio Chimes, Paper Trades & Alert Journal once authenticated
   useEffect(() => {
     if (!authReady || !authUser) return;
@@ -996,7 +1100,6 @@ export const App: React.FC = () => {
             setShowSettings(false);
           }
         } else {
-          await saveCloudUserPreferences(currentCloudPrefs);
           lastPrefsSavedSigRef.current = JSON.stringify(currentCloudPrefs);
         }
 
@@ -1005,7 +1108,6 @@ export const App: React.FC = () => {
           setAudioConfig(boot.audioPreferences);
           saveAudioAlertConfig(boot.audioPreferences);
         } else {
-          await saveCloudAudioPreferences(audioConfig);
           lastAudioSavedSigRef.current = JSON.stringify(audioConfig);
         }
 
@@ -1054,44 +1156,22 @@ export const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady, authUser?.userId]);
 
-  // Debounced cloud save for UserPreferences whenever settings/lang/tab change
+  // Buffer UserPreferences whenever settings/lang/tab change (zero eager Firestore network writes)
   useEffect(() => {
     if (!authReady || !authUser || !prefsHydratedRef.current) return;
     const sig = JSON.stringify(currentCloudPrefs);
     if (sig === lastPrefsSavedSigRef.current) return;
-
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          await saveCloudUserPreferences(currentCloudPrefs);
-          lastPrefsSavedSigRef.current = sig;
-        } catch {
-          // non-blocking background preferences sync
-        }
-      })();
-    }, 1500);
-
-    return () => window.clearTimeout(timer);
+    bufferPreferences(authUser.userId, currentCloudPrefs);
+    setHasUnsavedChanges(true);
   }, [authReady, authUser, currentCloudPrefs]);
 
-  // Debounced cloud save for Custom Audio Alert Chime Preferences
+  // Buffer Custom Audio Alert Chime Preferences (zero eager Firestore network writes)
   useEffect(() => {
     if (!authReady || !authUser || !prefsHydratedRef.current) return;
     const sig = JSON.stringify(audioConfig);
     if (sig === lastAudioSavedSigRef.current) return;
-
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          await saveCloudAudioPreferences(audioConfig);
-          lastAudioSavedSigRef.current = sig;
-        } catch {
-          // non-blocking background audio preferences sync
-        }
-      })();
-    }, 1500);
-
-    return () => window.clearTimeout(timer);
+    bufferAudioPreferences(authUser.userId, audioConfig);
+    setHasUnsavedChanges(true);
   }, [authReady, authUser, audioConfig]);
 
   // Hydrate Cloud Chart Drawings for active symbol + timeframe
@@ -1108,7 +1188,8 @@ export const App: React.FC = () => {
           saveDrawingsForScope(selectedSymbol, selectedTimeframe, cloudDrawings);
           setDrawingsSyncNonce((n) => n + 1);
         } else if (localDrawings.length > 0) {
-          await saveCloudChartDrawings(selectedSymbol, selectedTimeframe, localDrawings);
+          bufferChartDrawings(authUser.userId, selectedSymbol, selectedTimeframe, localDrawings);
+          setHasUnsavedChanges(true);
         }
       } catch {
         // non-blocking background drawings hydrate
@@ -1120,59 +1201,45 @@ export const App: React.FC = () => {
     };
   }, [authReady, authUser, selectedSymbol, selectedTimeframe]);
 
-  // Debounced save for committed manual chart drawings (never on drag)
+  // Buffer committed manual chart drawings (never on drag, zero eager Firestore network writes)
   const handleDrawingsCommitted = useCallback(
     (sym: string, tf: string, drawings: ChartDrawing[]) => {
       if (!authUser) return;
-      if (drawingsSaveTimerRef.current !== null) {
-        window.clearTimeout(drawingsSaveTimerRef.current);
-      }
-      drawingsSaveTimerRef.current = window.setTimeout(() => {
-        drawingsSaveTimerRef.current = null;
-        void (async () => {
-          try {
-            await saveCloudChartDrawings(sym, tf, drawings);
-          } catch {
-            // non-blocking background save
-          }
-        })();
-      }, 1200);
+      bufferChartDrawings(authUser.userId, sym, tf, drawings);
+      setHasUnsavedChanges(true);
     },
     [authUser]
   );
 
-  // Debounced cloud sync for newly added or resolved Alert Journal entries
+  // Buffer newly added or resolved Alert Journal entries (zero eager Firestore network writes)
   useEffect(() => {
     if (!authReady || !authUser || !prefsHydratedRef.current || journal.length === 0) return;
-
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          await saveCloudJournalEntries(journal, syncedJournalSigsRef.current);
-        } catch {
-          // non-blocking background journal sync
-        }
-      })();
-    }, 2200);
-
-    return () => window.clearTimeout(timer);
+    const unbuffered = journal.filter((e) => {
+      const safeId = e.id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 128);
+      const sig = `${e.outcomeStatus}:${e.netR ?? "n"}:${e.mfeR ?? "n"}:${e.maeR ?? "n"}`;
+      return syncedJournalSigsRef.current.get(safeId) !== sig;
+    });
+    if (unbuffered.length > 0) {
+      bufferJournalEntries(authUser.userId, unbuffered);
+      setHasUnsavedChanges(true);
+    }
   }, [authReady, authUser, journal]);
 
-  // Debounced cloud sync for auto-tracked paper trades
+  // Buffer auto-tracked paper trades (zero eager Firestore network writes)
   useEffect(() => {
     if (!authReady || !authUser || !prefsHydratedRef.current || paperTrades.length === 0) return;
-
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          await saveCloudPaperTrades(paperTrades, syncedPaperSigsRef.current);
-        } catch {
-          // non-blocking background paper trades sync
-        }
-      })();
-    }, 2000);
-
-    return () => window.clearTimeout(timer);
+    const unbuffered = paperTrades.filter((t) => {
+      const safeId = t.id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 128);
+      const sig =
+        t.status === "OPEN"
+          ? `OPEN:${Math.round(t.unrealizedR * 4) / 4}`
+          : `${t.status}:${t.realizedR ?? "n"}:${t.realizedUsd ?? "n"}:${t.closedAtUtc ?? "n"}`;
+      return syncedPaperSigsRef.current.get(safeId) !== sig;
+    });
+    if (unbuffered.length > 0) {
+      bufferPaperTrades(authUser.userId, unbuffered);
+      setHasUnsavedChanges(true);
+    }
   }, [authReady, authUser, paperTrades]);
 
   const syncCloudMemoryForSymbol = useCallback(
@@ -1196,7 +1263,10 @@ export const App: React.FC = () => {
           lastCloudSavedSigRef.current = `${sym}:${hydrated.episodesLearned}:${hydrated.scansCount}:${hydrated.totalBarsTrained}:${hydrated.multiYearMl?.trainedAtUtc ?? ""}`;
           void runScan();
         } else if (localMem.episodesLearned > 0 || localMem.multiYearMl) {
-          await saveCloudModelMemory(sym, localMem);
+          if (authUser) {
+            bufferAiMemory(authUser.userId, sym, localMem);
+            setHasUnsavedChanges(true);
+          }
           lastCloudSavedSigRef.current = `${sym}:${localMem.episodesLearned}:${localMem.scansCount}:${localMem.totalBarsTrained}:${localMem.multiYearMl?.trainedAtUtc ?? ""}`;
         }
 
@@ -1214,7 +1284,7 @@ export const App: React.FC = () => {
         setCloudLoading(false);
       }
     },
-    [lang, runScan]
+    [authUser, lang, runScan]
   );
 
   // Hydrate persisted cloud model memory & runs when authenticated
@@ -1223,25 +1293,15 @@ export const App: React.FC = () => {
     void syncCloudMemoryForSymbol(selectedSymbol);
   }, [authReady, authUser, selectedSymbol, syncCloudMemoryForSymbol]);
 
-  // Debounced incremental cloud save after live scans (prevents excessive writes)
+  // Buffer incremental model updates after live scans (zero eager Firestore network writes)
   useEffect(() => {
     if (!authReady || !authUser || trainingProgress.running || cloudLoading) return;
     if (rlMemory.episodesLearned <= 0 && !rlMemory.multiYearMl) return;
     const sig = `${selectedSymbol}:${rlMemory.episodesLearned}:${rlMemory.scansCount}:${rlMemory.totalBarsTrained}:${rlMemory.multiYearMl?.trainedAtUtc ?? ""}`;
     if (sig === lastCloudSavedSigRef.current) return;
-
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          await saveCloudModelMemory(selectedSymbol, rlMemory);
-          lastCloudSavedSigRef.current = sig;
-        } catch {
-          // Non-blocking background sync error; user can retry explicitly
-        }
-      })();
-    }, 1500);
-
-    return () => window.clearTimeout(timer);
+    bufferAiMemory(authUser.userId, selectedSymbol, rlMemory);
+    lastCloudSavedSigRef.current = sig;
+    setHasUnsavedChanges(true);
   }, [authReady, authUser, selectedSymbol, rlMemory, trainingProgress.running, cloudLoading]);
 
   const handleSignOut = useCallback(async () => {
@@ -1284,17 +1344,10 @@ export const App: React.FC = () => {
       };
 
       if (authUser) {
-        try {
-          await saveCloudModelMemory(selectedSymbol, hydrated);
-          lastCloudSavedSigRef.current = `${selectedSymbol}:${hydrated.episodesLearned}:${hydrated.scansCount}:${hydrated.totalBarsTrained}:${hydrated.multiYearMl?.trainedAtUtc ?? ""}`;
-          savedRun = await saveCloudTrainingRun(runDraft);
-        } catch {
-          setCloudError(
-            lang === "fa"
-              ? "آموزش کامل شد و در حافظه محلی ذخیره گردید، اما ارسال به سرور ناموفق بود."
-              : "Historical training completed and saved locally, but cloud sync failed."
-          );
-        }
+        bufferAiMemory(authUser.userId, selectedSymbol, hydrated);
+        bufferTrainingRun(authUser.userId, savedRun);
+        lastCloudSavedSigRef.current = `${selectedSymbol}:${hydrated.episodesLearned}:${hydrated.scansCount}:${hydrated.totalBarsTrained}:${hydrated.multiYearMl?.trainedAtUtc ?? ""}`;
+        setHasUnsavedChanges(true);
       }
 
       const targetSymbol = selectedSymbol;
@@ -1345,16 +1398,9 @@ export const App: React.FC = () => {
     lastCloudSavedSigRef.current = "";
 
     if (authUser) {
-      try {
-        await deleteCloudModelMemory(selectedSymbol);
-        await clearCloudTrainingRuns(selectedSymbol);
-      } catch {
-        setCloudError(
-          lang === "fa"
-            ? "حافظه محلی پاک شد اما حذف نسخه ابری با خطا مواجه شد."
-            : "Local memory cleared, but cloud cleanup encountered an error."
-        );
-      }
+      bufferDeletedAiMemory(authUser.userId, selectedSymbol);
+      bufferClearedTrainingRuns(authUser.userId, selectedSymbol);
+      setHasUnsavedChanges(true);
     }
     void runScan();
   }, [selectedSymbol, authUser, lang, runScan]);
@@ -1648,9 +1694,8 @@ export const App: React.FC = () => {
         for (const id of closedIds) {
           syncedPaperSigsRef.current.delete(id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 128));
         }
-        void deleteCloudPaperTradesByIds(closedIds).catch(() => {
-          // non-blocking background cleanup
-        });
+        bufferDeletedPaperTrades(authUser.userId, closedIds);
+        setHasUnsavedChanges(true);
       }
       return prev.filter((t) => t.status === "OPEN");
     });
@@ -1829,8 +1874,8 @@ export const App: React.FC = () => {
       active: activeTab === "arena",
       labelFa: "آرنا",
       labelEn: "Arena",
-      descFa: "رقابت ۴ مدل هوش مصنوعی",
-      descEn: "4-model AI competition",
+      descFa: "رقابت مدل‌های هوش مصنوعی و AAT",
+      descEn: "AI & AAT live competition",
       icon: <Trophy className="h-4 w-4 shrink-0" />,
       onClick: () => {
         setActiveTab("arena");
@@ -2166,6 +2211,17 @@ export const App: React.FC = () => {
                 </button>
               )}
 
+              {authUser && (
+                <SyncSaveButton
+                  lang={lang}
+                  hasUnsavedChanges={hasUnsavedChanges}
+                  isSaving={isSavingCloud}
+                  saveError={saveCloudError}
+                  lastSyncedAtUtc={lastSyncedAtUtc}
+                  onSave={() => void handleSaveAllToCloud({ reason: "manual_click" })}
+                />
+              )}
+
               {/* Single Primary Accent Action */}
               <button
                 type="button"
@@ -2444,6 +2500,8 @@ export const App: React.FC = () => {
                 onOpenTechDrawer={() => setIsTechDrawerOpen(true)}
                 onStatusLoaded={setCachedAatStatus}
                 openDeskRequestNonce={aatDeskRequestNonce}
+                openCalibrationRequestNonce={aatCalibrationRequestNonce}
+                onOpenArena={() => setActiveTab("arena")}
               />
             </div>
           )}
@@ -2457,6 +2515,10 @@ export const App: React.FC = () => {
               watchlistSymbols={config.symbols}
               onInspectTradeOnChart={handleInspectArenaTradeOnChart}
               onArenaStateSync={ingestArenaState}
+              onOpenAatCalibration={() => {
+                setActiveTab("aat");
+                setAatCalibrationRequestNonce((n) => n + 1);
+              }}
             />
           </div>
         )}

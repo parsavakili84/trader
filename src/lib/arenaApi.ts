@@ -9,6 +9,7 @@ import type {
   ArenaConfig,
   ArenaStatePayload,
 } from "../quant/arenaTypes";
+import { markServerDirty } from "./localSyncBuffer";
 
 export interface ArenaTickResponse {
   ok: boolean;
@@ -45,6 +46,7 @@ export async function triggerArenaTick(): Promise<ArenaTickResponse> {
   if (!res.ok && !data.busy) {
     throw new Error(data.error || "Live arena tick failed.");
   }
+  if (data.ok) markServerDirty();
   return data;
 }
 
@@ -69,6 +71,7 @@ export async function triggerArenaWarmStart(): Promise<{
   if (!res.ok || !data.ok || !data.state) {
     throw new Error(data.error || "Real-history warm-start failed.");
   }
+  markServerDirty();
   return {
     ok: true,
     barsProcessed: data.barsProcessed ?? 0,
@@ -91,6 +94,7 @@ export async function triggerArenaEvolve(): Promise<ArenaStatePayload> {
   if (!res.ok || !data.ok || !data.state) {
     throw new Error(data.error || "Generation evolution failed.");
   }
+  markServerDirty();
   return data.state;
 }
 
@@ -108,6 +112,7 @@ export async function updateArenaConfig(partial: Partial<ArenaConfig>): Promise<
   if (!res.ok || !data.ok || !data.state) {
     throw new Error(data.error || "Failed to update arena configuration.");
   }
+  markServerDirty();
   return data.state;
 }
 
@@ -125,6 +130,7 @@ export async function resetArena(keepBrains: boolean): Promise<ArenaStatePayload
   if (!res.ok || !data.ok || !data.state) {
     throw new Error(data.error || "Failed to reset arena.");
   }
+  markServerDirty();
   return data.state;
 }
 

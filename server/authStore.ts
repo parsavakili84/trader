@@ -206,13 +206,163 @@ export function parseServiceAccountJson(rawJson: string): Record<string, unknown
   return parsed;
 }
 
+export type WritePriority = "critical_auth" | "checkpoint";
+
+export interface FirestoreWriteGuardStats {
+  dayUtc: string;
+  dailyWrites: number;
+  dailyCheckpointWrites: number;
+  dailyHardLimit: number;
+  dailyCheckpointLimit: number;
+  minuteWrites: number;
+  minuteBurstLimit: number;
+  throttledCount: number;
+  cooldownUntilMs: number | null;
+  lastWriteAtUtc: string | null;
+}
+
+/**
+ * In-process Firestore write rate-limiter & daily quota guard.
+ * Prevents background loops or bursts from exhausting Firestore's 20,000 writes/day free-tier quota
+ * while never blocking critical authentication writes unless the absolute daily ceiling is hit.
+ */
+export class FirestoreWriteGuard {
+  private dayUtc = new Date().toISOString().slice(0, 10);
+  private dailyWrites = 0;
+  private dailyCheckpointWrites = 0;
+  private throttledCount = 0;
+  private cooldownUntilMs = 0;
+  private lastWriteAtUtc: string | null = null;
+  private readonly minuteWindowTimestamps: number[] = [];
+
+  constructor(
+    private readonly opts: {
+      dailyCheckpointLimit?: number;
+      dailyHardLimit?: number;
+      minuteBurstLimit?: number;
+    } = {}
+  ) {}
+
+  private get dailyCheckpointLimit(): number {
+    return this.opts.dailyCheckpointLimit ?? 12_000;
+  }
+
+  private get dailyHardLimit(): number {
+    return this.opts.dailyHardLimit ?? 18_500;
+  }
+
+  private get minuteBurstLimit(): number {
+    return this.opts.minuteBurstLimit ?? 120;
+  }
+
+  private rollDayIfNeeded(nowMs: number): void {
+    const today = new Date(nowMs).toISOString().slice(0, 10);
+    if (today !== this.dayUtc) {
+      this.dayUtc = today;
+      this.dailyWrites = 0;
+      this.dailyCheckpointWrites = 0;
+      this.throttledCount = 0;
+      this.cooldownUntilMs = 0;
+      this.minuteWindowTimestamps.length = 0;
+    }
+  }
+
+  private pruneMinuteWindow(nowMs: number): void {
+    const cutoff = nowMs - 60_000;
+    while (this.minuteWindowTimestamps.length > 0 && this.minuteWindowTimestamps[0] <= cutoff) {
+      this.minuteWindowTimestamps.shift();
+    }
+  }
+
+  tryConsume(
+    writeCount: number,
+    priority: WritePriority,
+    nowMs = Date.now()
+  ): { allowed: boolean; reason?: string } {
+    const count = Math.max(1, Math.floor(writeCount));
+    this.rollDayIfNeeded(nowMs);
+    this.pruneMinuteWindow(nowMs);
+
+    if (priority !== "critical_auth" && this.cooldownUntilMs > nowMs) {
+      this.throttledCount += count;
+      return {
+        allowed: false,
+        reason: `Firestore cooldown active until ${new Date(this.cooldownUntilMs).toISOString()}`,
+      };
+    }
+
+    if (this.dailyWrites + count > this.dailyHardLimit) {
+      this.throttledCount += count;
+      return {
+        allowed: false,
+        reason: `Daily Firestore hard write ceiling (${this.dailyHardLimit}) reached`,
+      };
+    }
+
+    if (priority === "checkpoint") {
+      if (this.dailyCheckpointWrites + count > this.dailyCheckpointLimit) {
+        this.throttledCount += count;
+        return {
+          allowed: false,
+          reason: `Daily checkpoint write budget (${this.dailyCheckpointLimit}) reached`,
+        };
+      }
+      if (this.minuteWindowTimestamps.length + count > this.minuteBurstLimit) {
+        this.throttledCount += count;
+        return {
+          allowed: false,
+          reason: `Per-minute checkpoint write burst limit (${this.minuteBurstLimit}/min) exceeded`,
+        };
+      }
+    }
+
+    this.dailyWrites += count;
+    if (priority === "checkpoint") {
+      this.dailyCheckpointWrites += count;
+    }
+    for (let i = 0; i < count; i++) {
+      this.minuteWindowTimestamps.push(nowMs);
+    }
+    this.lastWriteAtUtc = new Date(nowMs).toISOString();
+    return { allowed: true };
+  }
+
+  tripCooldown(durationMs: number, nowMs = Date.now()): void {
+    this.cooldownUntilMs = Math.max(this.cooldownUntilMs, nowMs + Math.max(1000, durationMs));
+  }
+
+  getStats(nowMs = Date.now()): FirestoreWriteGuardStats {
+    this.rollDayIfNeeded(nowMs);
+    this.pruneMinuteWindow(nowMs);
+    return {
+      dayUtc: this.dayUtc,
+      dailyWrites: this.dailyWrites,
+      dailyCheckpointWrites: this.dailyCheckpointWrites,
+      dailyHardLimit: this.dailyHardLimit,
+      dailyCheckpointLimit: this.dailyCheckpointLimit,
+      minuteWrites: this.minuteWindowTimestamps.length,
+      minuteBurstLimit: this.minuteBurstLimit,
+      throttledCount: this.throttledCount,
+      cooldownUntilMs: this.cooldownUntilMs > nowMs ? this.cooldownUntilMs : null,
+      lastWriteAtUtc: this.lastWriteAtUtc,
+    };
+  }
+}
+
+interface FirestoreBatchLike {
+  set(ref: unknown, data: Record<string, unknown>, opts?: { merge?: boolean }): unknown;
+  commit(): Promise<unknown>;
+}
+
 export class AuthAndSyncStore {
-  private db: FirestoreLike | null = null;
+  private db: (FirestoreLike & { batch?: () => FirestoreBatchLike }) | null = null;
   private initPromise: Promise<void> | null = null;
   private backendMode: StorageBackendMode = "firestore";
   private storageNotice: string | null = null;
   private localFilePath: string;
   private localState: LocalStoreSchema;
+  private readonly writeGuard = new FirestoreWriteGuard();
+  private readonly touchedRootUserDocs = new Set<string>();
 
   constructor(localFilePath?: string) {
     this.localFilePath =
@@ -361,17 +511,34 @@ export class AuthAndSyncStore {
     };
   }
 
+  getWriteGuardStats(): FirestoreWriteGuardStats {
+    return this.writeGuard.getStats();
+  }
+
   private async runWithFallback<T>(
-    firestoreOp: (db: FirestoreLike) => Promise<T>,
-    localOp: () => T | Promise<T>
+    firestoreOp: (db: FirestoreLike & { batch?: () => FirestoreBatchLike }) => Promise<T>,
+    localOp: () => T | Promise<T>,
+    writeBudget?: { count: number; priority: WritePriority }
   ): Promise<T> {
     await this.ensureInitialized();
     if (this.db && this.backendMode === "firestore") {
+      if (writeBudget && writeBudget.count > 0) {
+        const guardRes = this.writeGuard.tryConsume(writeBudget.count, writeBudget.priority);
+        if (!guardRes.allowed) {
+          console.warn("[authStore] Firestore write guard throttled write:", guardRes.reason);
+          return await localOp();
+        }
+      }
       try {
         return await firestoreOp(this.db);
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : String(err);
         if (errMsg.includes("No document to update")) {
+          return await localOp();
+        }
+        if (errMsg.includes("RESOURCE_EXHAUSTED") || errMsg.includes("Quota exceeded")) {
+          console.error("[authStore] Firestore quota limit hit — activating 15m write cooldown:", errMsg);
+          this.writeGuard.tripCooldown(15 * 60_000);
           return await localOp();
         }
         this.markFallback(err);
@@ -1030,14 +1197,20 @@ export class AuthAndSyncStore {
     data: Record<string, unknown>
   ): Promise<void> {
     if (!isSafeDocId(userId) || !isSafeDocId(subCollection) || !isSafeDocId(docId)) return;
+    const needsRootTouch = !this.touchedRootUserDocs.has(userId);
+    const writeCount = needsRootTouch ? 2 : 1;
     await this.runWithFallback(
       async (db) => {
+        const nowIso = new Date().toISOString();
         const userRef = db.collection("users").doc(userId);
-        await userRef.set({ uid: userId, updatedAt: new Date().toISOString() }, { merge: true });
+        if (needsRootTouch) {
+          await userRef.set({ uid: userId, updatedAt: nowIso }, { merge: true });
+          this.touchedRootUserDocs.add(userId);
+        }
         await userRef
           .collection(subCollection)
           .doc(docId)
-          .set({ ...data, ownerId: userId, updatedAt: new Date().toISOString() }, { merge: true });
+          .set({ ...data, ownerId: userId, updatedAt: nowIso }, { merge: true });
       },
       () => {
         const key = `${subCollection}/${docId}`;
@@ -1047,7 +1220,8 @@ export class AuthAndSyncStore {
           updatedAt: new Date().toISOString(),
         };
         this.persistLocalFile();
-      }
+      },
+      { count: writeCount, priority: "checkpoint" }
     );
   }
 
@@ -1061,7 +1235,8 @@ export class AuthAndSyncStore {
         const key = `${subCollection}/${docId}`;
         delete this.getLocalUserSyncBucket(userId)[key];
         this.persistLocalFile();
-      }
+      },
+      { count: 1, priority: "checkpoint" }
     );
   }
 
@@ -1070,15 +1245,40 @@ export class AuthAndSyncStore {
     subCollection: string,
     docs: Array<{ docId: string; data: Record<string, unknown> }>
   ): Promise<void> {
-    if (!isSafeDocId(userId) || !isSafeDocId(subCollection)) return;
+    if (!isSafeDocId(userId) || !isSafeDocId(subCollection) || docs.length === 0) return;
     for (const item of docs) {
       if (!isSafeDocId(item.docId)) return;
     }
     const nowIso = new Date().toISOString();
+    const needsRootTouch = !this.touchedRootUserDocs.has(userId);
+    const totalWrites = docs.length + (needsRootTouch ? 1 : 0);
+
     await this.runWithFallback(
       async (db) => {
         const userRef = db.collection("users").doc(userId);
-        await userRef.set({ uid: userId, updatedAt: nowIso }, { merge: true });
+        if (typeof db.batch === "function") {
+          // Firestore WriteBatch allows up to 500 ops per commit; chunk cleanly at 400.
+          const CHUNK_SIZE = 400;
+          for (let offset = 0; offset < docs.length; offset += CHUNK_SIZE) {
+            const batch = db.batch();
+            if (offset === 0 && needsRootTouch) {
+              batch.set(userRef, { uid: userId, updatedAt: nowIso }, { merge: true });
+            }
+            const chunk = docs.slice(offset, offset + CHUNK_SIZE);
+            for (const item of chunk) {
+              const subRef = userRef.collection(subCollection).doc(item.docId);
+              batch.set(subRef, { ...item.data, ownerId: userId, updatedAt: nowIso }, { merge: true });
+            }
+            await batch.commit();
+          }
+          if (needsRootTouch) this.touchedRootUserDocs.add(userId);
+          return;
+        }
+
+        if (needsRootTouch) {
+          await userRef.set({ uid: userId, updatedAt: nowIso }, { merge: true });
+          this.touchedRootUserDocs.add(userId);
+        }
         for (const item of docs) {
           await userRef
             .collection(subCollection)
@@ -1096,7 +1296,8 @@ export class AuthAndSyncStore {
           };
         }
         this.persistLocalFile();
-      }
+      },
+      { count: totalWrites, priority: "checkpoint" }
     );
   }
 

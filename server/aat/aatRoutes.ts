@@ -62,6 +62,7 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   "maxStaleMinutes",
   "minDecisionConfidence",
   "newsEnabled",
+  "learningCalibration",
 ]);
 
 interface RateBucket {
@@ -244,6 +245,108 @@ function validateSettingsBody(body: unknown): { ok: true; value: Partial<AatConf
     return { ok: false, error: "'newsEnabled' must be a boolean." };
   }
 
+  if ("learningCalibration" in rec) {
+    const rawCal = rec.learningCalibration;
+    if (!rawCal || typeof rawCal !== "object" || Array.isArray(rawCal)) {
+      return { ok: false, error: "'learningCalibration' must be a plain object." };
+    }
+    const cal = rawCal as Record<string, unknown>;
+    const calNumericBounds: Record<string, [number, number]> = {
+      psiPauseThreshold: [0.05, 5.0],
+      psiResumeThreshold: [0.01, 5.0],
+      psiRefWindowBars: [40, 400],
+      psiCurWindowBars: [8, 120],
+      psiBins: [4, 24],
+      mlpChampionLr: [0.0001, 0.05],
+      mlpChallengerLr: [0.0001, 0.05],
+      mlpL2Reg: [0, 0.05],
+      mlpMaxIterations: [1, 8],
+      mlpBatchSize: [4, 64],
+      sgdLr: [0.0005, 0.1],
+      sgdL2Reg: [0, 0.05],
+      banditAlpha: [0.02, 2.5],
+      directionNeutralBand: [0.0002, 0.02],
+      metaLabelAcceptThreshold: [0.2, 0.9],
+      metaLabelMinNetEdgeBps: [-50, 100],
+      metaLabelSoftPsiThreshold: [0.05, 3.0],
+      metaLabelHardPsiThreshold: [0.05, 5.0],
+      metaLabelMaxEceThreshold: [0.03, 0.5],
+      croDriftVetoThreshold: [0.05, 5.0],
+      criticDriftWarningThreshold: [0.05, 5.0],
+      croMaxFomoAtr: [0.5, 10.0],
+      croMaxCriticObjections: [1, 10],
+      portfolioHeatLimitPct: [0.2, 10.0],
+      buyScoreThreshold: [0.01, 0.95],
+      sellScoreThreshold: [-0.95, -0.01],
+      reduceScoreThreshold: [-0.95, 0.05],
+      rewardCorrectDirBonus: [0.05, 2.0],
+      rewardWrongDirPenalty: [-2.0, 0],
+      rewardAbsErrorMultiplier: [0, 50],
+      challengerPromotionMinResolved: [5, 200],
+      challengerPromotionMinBrierGain: [0, 0.25],
+      challengerPromotionMaxEce: [0.02, 0.5],
+    };
+    const allowedCalKeys = new Set([
+      ...Object.keys(calNumericBounds),
+      "learningControlMode",
+      "manualLearningEnabled",
+      "autoPauseOnDriftEnabled",
+      "croDriftVetoEnabled",
+      "ensembleWeightMode",
+      "manualEnsembleWeights",
+    ]);
+    for (const ck of Object.keys(cal)) {
+      if (!allowedCalKeys.has(ck)) {
+        return { ok: false, error: `Unknown learningCalibration field '${ck}'.` };
+      }
+    }
+    if (
+      "learningControlMode" in cal &&
+      cal.learningControlMode !== "AUTO_DEFAULT" &&
+      cal.learningControlMode !== "AUTO_CALIBRATED" &&
+      cal.learningControlMode !== "MANUAL"
+    ) {
+      return { ok: false, error: "'learningControlMode' must be AUTO_DEFAULT, AUTO_CALIBRATED, or MANUAL." };
+    }
+    if (
+      "ensembleWeightMode" in cal &&
+      cal.ensembleWeightMode !== "AUTO_ADAPTIVE" &&
+      cal.ensembleWeightMode !== "MANUAL"
+    ) {
+      return { ok: false, error: "'ensembleWeightMode' must be AUTO_ADAPTIVE or MANUAL." };
+    }
+    for (const bk of ["manualLearningEnabled", "autoPauseOnDriftEnabled", "croDriftVetoEnabled"]) {
+      if (bk in cal && typeof cal[bk] !== "boolean") {
+        return { ok: false, error: `'learningCalibration.${bk}' must be a boolean.` };
+      }
+    }
+    for (const [ck, [lo, hi]] of Object.entries(calNumericBounds)) {
+      if (ck in cal) {
+        const v = cal[ck];
+        if (typeof v !== "number" || !Number.isFinite(v) || v < lo || v > hi) {
+          return { ok: false, error: `'learningCalibration.${ck}' must be a finite number between ${lo} and ${hi}.` };
+        }
+      }
+    }
+    if ("manualEnsembleWeights" in cal) {
+      const mw = cal.manualEnsembleWeights as Record<string, unknown> | null;
+      if (!mw || typeof mw !== "object" || Array.isArray(mw)) {
+        return { ok: false, error: "'manualEnsembleWeights' must be an object." };
+      }
+      const m = Number(mw.mlp);
+      const s = Number(mw.sgd);
+      const st = Number(mw.strategy);
+      if (
+        !Number.isFinite(m) || m < 0 || m > 1 ||
+        !Number.isFinite(s) || s < 0 || s > 1 ||
+        !Number.isFinite(st) || st < 0 || st > 1 ||
+        m + s + st <= 0.01
+      ) {
+        return { ok: false, error: "'manualEnsembleWeights' must provide non-negative weights summing > 0." };
+      }
+    }
+  }
+
   return { ok: true, value: rec as Partial<AatConfig> };
 }
 
@@ -264,6 +367,7 @@ export function registerAatRoutes(
 ): AatService {
   const store = new AatStore(sharedStore);
   const service = new AatService(store);
+  service.startBackgroundSchedulerLoop();
   const limiter = new SlidingWindowRateLimiter();
 
   const checkRateLimit = (req: Request, res: Response, scope: string, maxReq: number, windowMs: number): boolean => {
@@ -463,6 +567,17 @@ export function registerAatRoutes(
       res.json(await service.rollbackChampion(accountId));
     } catch (err) {
       handleAatError(res, err, "Rollback failed.");
+    }
+  });
+
+  app.post("/api/v1/models/promote", authGate.requireCsrfOrigin, authGate.requireFullAuth, async (req: Request, res: Response) => {
+    const accountId = resolveAccountOrReject(req, res);
+    if (!accountId || !checkRateLimit(req, res, "aat-control", 10, 60_000)) return;
+    const forceManual = req.body?.forceManual === undefined ? true : Boolean(req.body.forceManual);
+    try {
+      res.json(await service.promoteChallenger(accountId, { forceManual }));
+    } catch (err) {
+      handleAatError(res, err, "Challenger promotion failed.");
     }
   });
 

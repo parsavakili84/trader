@@ -42,6 +42,7 @@ interface TradingArenaViewProps {
   watchlistSymbols: string[];
   onInspectTradeOnChart?: (trade: ArenaPosition) => void;
   onArenaStateSync?: (state: ArenaStatePayload) => void;
+  onOpenAatCalibration?: () => void;
 }
 
 const AGENT_COLORS: Record<string, string> = {
@@ -49,6 +50,7 @@ const AGENT_COLORS: Record<string, string> = {
   agent_trend: "var(--accent-jade)",
   agent_meanrev: "var(--accent-amber)",
   agent_guardian: "var(--text-muted)",
+  agent_aat_calibrated: "var(--text-primary)",
 };
 
 const SESSION_LABELS: Record<ArenaSessionName, { en: string; fa: string }> = {
@@ -86,6 +88,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
   watchlistSymbols,
   onInspectTradeOnChart,
   onArenaStateSync,
+  onOpenAatCalibration,
 }) => {
   const isFa = lang === "fa";
   const isAdvanced = uiMode === "advanced";
@@ -502,49 +505,58 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 border-t border-rm-border/80 pt-3">
             <div>
               <p className="text-xs text-rm-muted">{isFa ? "سرمایه قهرمان" : "Champion Equity"}</p>
-              <p dir="ltr" className="text-lg font-mono font-semibold tabular-nums text-rm-ink mt-0.5">
-                {fmtUsd(champion.equityUsd)}
+              <p className="text-lg font-mono font-semibold tabular-nums text-rm-ink mt-0.5">
+                <span dir="ltr" className="inline-block">{fmtUsd(champion.equityUsd)}</span>
               </p>
               <p className="text-[11px] text-rm-subtle font-mono tabular-nums">
-                {isFa ? "کف ورشکستگی" : "Bankrupt floor"} {fmtUsd(floorUsd)}
+                {isFa ? "کف ورشکستگی" : "Bankrupt floor"}{" "}
+                <span dir="ltr" className="inline-block">{fmtUsd(floorUsd)}</span>
               </p>
             </div>
             <div>
               <p className="text-xs text-rm-muted">{isFa ? "بازده خالص قهرمان" : "Net Return"}</p>
               <p
-                dir="ltr"
                 className={`text-lg font-mono font-semibold tabular-nums mt-0.5 ${
                   champion.returnPct >= 0 ? "text-rm-jade" : "text-rm-crimson"
                 }`}
               >
-                {champion.returnPct >= 0 ? "+" : ""}
-                {champion.returnPct.toFixed(2)}%
+                <span dir="ltr" className="inline-block">
+                  {champion.returnPct >= 0 ? "+" : ""}
+                  {champion.returnPct.toFixed(2)}%
+                </span>
               </p>
-              <p dir="ltr" className="text-[11px] text-rm-subtle font-mono tabular-nums">
-                {fmtUsd(champion.equityUsd - arena.config.initialCapitalUsd)}
+              <p className="text-[11px] text-rm-subtle font-mono tabular-nums">
+                <span dir="ltr" className="inline-block">
+                  {fmtUsd(champion.equityUsd - arena.config.initialCapitalUsd)}
+                </span>
               </p>
             </div>
             <div>
               <p className="text-xs text-rm-muted">{isFa ? "حداکثر افت سرمایه" : "Max Drawdown"}</p>
               <p
-                dir="ltr"
                 className={`text-lg font-mono font-semibold tabular-nums mt-0.5 ${
                   champion.maxDrawdownPct >= 20 ? "text-rm-crimson" : champion.maxDrawdownPct >= 10 ? "text-rm-amber-ink" : "text-rm-ink"
                 }`}
               >
-                -{champion.maxDrawdownPct.toFixed(2)}%
+                <span dir="ltr" className="inline-block">-{champion.maxDrawdownPct.toFixed(2)}%</span>
               </p>
               <p className="text-[11px] text-rm-subtle font-mono tabular-nums">
-                Sortino {champion.sortinoProxy.toFixed(2)} · PF {champion.profitFactor.toFixed(2)}
+                <span dir="ltr" className="inline-block">
+                  Sortino {champion.sortinoProxy.toFixed(2)} · PF {champion.profitFactor.toFixed(2)}
+                </span>
               </p>
             </div>
             <div>
               <p className="text-xs text-rm-muted">{isFa ? "بازارهای واقعی فعال" : "Active Real Markets"}</p>
-              <p dir="ltr" className="text-lg font-mono font-semibold tabular-nums text-rm-ink mt-0.5">
-                {arena.activeMarkets.length} / {arena.config.symbols.length}
+              <p className="text-lg font-mono font-semibold tabular-nums text-rm-ink mt-0.5">
+                <span dir="ltr" className="inline-block">
+                  {arena.activeMarkets.length} / {arena.config.symbols.length}
+                </span>
               </p>
               <p className="text-[11px] text-rm-subtle font-mono tabular-nums">
-                {arena.config.timeframe.toUpperCase()} · Max {arena.config.maxLeverage}x · Fee {arena.config.takerFeeBps} bps
+                <span dir="ltr" className="inline-block">
+                  {arena.config.timeframe.toUpperCase()} · Max {arena.config.maxLeverage}x · Fee {arena.config.takerFeeBps} bps
+                </span>
               </p>
             </div>
           </div>
@@ -576,15 +588,17 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
 
       {/* 2. Leaderboard + Multi-Agent Equity Curve */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
-        {/* 4-Agent Evolutionary Leaderboard */}
+        {/* Evolutionary & AAT Leaderboard */}
         <section className="xl:col-span-6 rounded-lg border border-rm-border bg-rm-surface p-4 flex flex-col">
           <div className="flex items-center justify-between gap-2 mb-3">
             <h3 className="text-sm font-semibold text-rm-ink flex items-center gap-2">
               <Trophy className="h-4 w-4 text-rm-accent" />
-              {isFa ? "جدول رقابت ۴ ایجنت عصبی" : "4-Agent Evolutionary Leaderboard"}
+              {isFa
+                ? `جدول رقابت ${arena.agents.length} مدل هوش مصنوعی و سیستم AAT`
+                : `${arena.agents.length}-Contender AI & Calibrated AAT Leaderboard`}
             </h3>
             <span className="text-xs text-rm-muted">
-              {isFa ? "برای بازرسی کلیک کنید" : "Click row to inspect brain"}
+              {isFa ? "برای بازرسی کلیک کنید" : "Click row to inspect"}
             </span>
           </div>
 
@@ -767,8 +781,9 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                     d={p.d}
                     fill="none"
                     stroke={p.color}
-                    strokeWidth={p.isChamp ? 2.4 : 1.5}
-                    opacity={p.isChamp ? 1 : 0.78}
+                    strokeWidth={p.isChamp ? 2.4 : p.id === "agent_aat_calibrated" ? 2.0 : 1.5}
+                    strokeDasharray={p.id === "agent_aat_calibrated" && !p.isChamp ? "5 3" : undefined}
+                    opacity={p.isChamp || p.id === "agent_aat_calibrated" ? 1 : 0.78}
                   />
                 ))}
                 {/* Crosshair */}
@@ -851,21 +866,97 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rm-border/80 pb-3">
             <div>
               <h3 className="text-sm font-semibold text-rm-ink">
-                {isFa ? "بازرس مغز شبکه عصبی" : "Neural Brain Inspector"} ·{" "}
+                {selectedAgent.genome.styleTag === "AAT_SYSTEM"
+                  ? isFa
+                    ? "بازرس سیستم کالیبره‌شده ربات (AAT)"
+                    : "Calibrated AAT System Inspector"
+                  : isFa
+                    ? "بازرس مغز شبکه عصبی"
+                    : "Neural Brain Inspector"}{" "}
+                ·{" "}
                 <span style={{ color: AGENT_COLORS[selectedAgent.id] }}>
                   {isFa ? selectedAgent.genome.nameFa : selectedAgent.genome.name}
                 </span>
               </h3>
-              <p className="text-xs text-rm-muted mt-0.5 font-mono tabular-nums">
-                Steps {selectedAgent.trainMetrics.stepsTotal} · PolicyLoss {selectedAgent.trainMetrics.policyLoss.toFixed(4)} · CriticLoss {selectedAgent.trainMetrics.criticLoss.toFixed(4)} · RuinLoss {selectedAgent.trainMetrics.ruinLoss.toFixed(4)} · Entropy {selectedAgent.trainMetrics.entropy.toFixed(3)} · CumReward {selectedAgent.cumulativeReward.toFixed(2)}
-              </p>
+              {selectedAgent.genome.styleTag === "AAT_SYSTEM" ? (
+                <p className="text-xs text-rm-muted mt-0.5 font-mono tabular-nums">
+                  {isFa ? "اسپات 1x کالیبره‌شده · محافظه‌کاری غیرجهشی" : "1x Spot Calibrated Pipeline · Immune to RL Mutation"}
+                </p>
+              ) : (
+                <p className="text-xs text-rm-muted mt-0.5 font-mono tabular-nums">
+                  Steps {selectedAgent.trainMetrics.stepsTotal} · PolicyLoss {selectedAgent.trainMetrics.policyLoss.toFixed(4)} · CriticLoss {selectedAgent.trainMetrics.criticLoss.toFixed(4)} · RuinLoss {selectedAgent.trainMetrics.ruinLoss.toFixed(4)} · Entropy {selectedAgent.trainMetrics.entropy.toFixed(3)} · CumReward {selectedAgent.cumulativeReward.toFixed(2)}
+                </p>
+              )}
             </div>
-            {selectedAgent.lastInspection && (
-              <div dir="ltr" className="text-xs text-rm-body font-mono tabular-nums">
-                Last: {selectedAgent.lastInspection.lastSymbol} ({selectedAgent.lastInspection.lastVenue}) · {selectedAgent.lastInspection.lastAction}
-              </div>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedAgent.genome.styleTag === "AAT_SYSTEM" && onOpenAatCalibration && (
+                <button
+                  type="button"
+                  onClick={onOpenAatCalibration}
+                  data-testid="arena-configure-aat-btn"
+                  className="rounded border border-rm-accent/50 bg-rm-accent/15 px-2.5 py-1 text-xs font-medium text-rm-accent hover:bg-rm-accent/25 whitespace-nowrap"
+                >
+                  {isFa ? "ویرایش کالیبراسیون AAT" : "Configure AAT Calibration"}
+                </button>
+              )}
+              {selectedAgent.lastInspection && (
+                <div dir="ltr" className="text-xs text-rm-body font-mono tabular-nums">
+                  Last: {selectedAgent.lastInspection.lastSymbol} ({selectedAgent.lastInspection.lastVenue}) · {selectedAgent.lastInspection.lastAction}
+                </div>
+              )}
+            </div>
           </div>
+
+          {selectedAgent.lastInspection?.aatTelemetry && (
+            <div
+              data-testid="arena-aat-telemetry"
+              className="rounded-md border border-rm-border bg-rm-canvas p-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs"
+            >
+              <div>
+                <div className="text-[11px] text-rm-muted">{isFa ? "حالت یادگیری" : "Learning Mode"}</div>
+                <div className="font-mono text-rm-ink font-medium">
+                  <span dir="ltr" className="inline-block">{selectedAgent.lastInspection.aatTelemetry.learningMode}</span>
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-rm-muted">{isFa ? "استراتژی منتخب" : "Strategy"}</div>
+                <div className="font-mono text-rm-accent font-medium">
+                  <span dir="ltr" className="inline-block">{selectedAgent.lastInspection.aatTelemetry.selectedStrategyId}</span>
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-rm-muted">{isFa ? "امتیاز Ensemble" : "Ensemble Score"}</div>
+                <div className="font-mono tabular-nums text-rm-ink font-medium">
+                  <span dir="ltr" className="inline-block">{selectedAgent.lastInspection.aatTelemetry.ensembleScore.toFixed(3)}</span>
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-rm-muted">{isFa ? "احتمال Meta-Label" : "Meta-Label Prob"}</div>
+                <div className="font-mono tabular-nums text-rm-ink font-medium">
+                  <span dir="ltr" className="inline-block">{selectedAgent.lastInspection.aatTelemetry.metaLabelProbPct.toFixed(1)}%</span>
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-rm-muted">{isFa ? "انحراف بازار (PSI)" : "Drift PSI"}</div>
+                <div className="font-mono tabular-nums text-rm-ink font-medium">
+                  <span dir="ltr" className="inline-block">{selectedAgent.lastInspection.aatTelemetry.driftPsi.toFixed(3)}</span>
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-rm-muted">{isFa ? "وضعیت کمیته CRO" : "CRO Status"}</div>
+                <div className={selectedAgent.lastInspection.aatTelemetry.croVetoed ? "font-mono text-rm-amber-ink font-medium" : "font-mono text-rm-jade-ink font-medium"}>
+                  {selectedAgent.lastInspection.aatTelemetry.croVetoed
+                    ? isFa ? "وتو شده" : "VETOED"
+                    : isFa ? "تایید شده" : "APPROVED"}
+                </div>
+              </div>
+              {selectedAgent.lastInspection.aatTelemetry.croVetoReason && (
+                <div className="col-span-full text-[11px] text-rm-amber-ink border-t border-rm-border/60 pt-1.5">
+                  {selectedAgent.lastInspection.aatTelemetry.croVetoReason}
+                </div>
+              )}
+            </div>
+          )}
 
           {!selectedAgent.lastInspection ? (
             <p className="text-xs text-rm-muted py-4 text-center">

@@ -17,6 +17,7 @@ import { registerAuthAndSyncRoutes } from "./server/authRoutes";
 import { registerMlRoutes } from "./server/ml/mlRoutes";
 import { registerArenaRoutes } from "./server/arena/arenaRoutes";
 import { registerAatRoutes } from "./server/aat/aatRoutes";
+import { ServerCheckpointCoordinator, registerCheckpointRoutes } from "./server/checkpointCoordinator";
 import { isAllowedRequestOrigin } from "./server/authSecurity";
 
 declare const __dirname: string | undefined;
@@ -542,8 +543,8 @@ async function createServer() {
     }
     next();
   });
-  app.use(express.json({ limit: "128kb" }));
-  app.use(express.urlencoded({ extended: false, limit: "128kb" }));
+  app.use(express.json({ limit: "256kb" }));
+  app.use(express.urlencoded({ extended: false, limit: "256kb" }));
 
   // Allow credentials only for exact APP_URL / matching host / packaged Electron loopback callers
   app.use((req: Request, res: Response, next: NextFunction) => {
@@ -575,11 +576,20 @@ async function createServer() {
   const authGate = registerAuthAndSyncRoutes(app, { isElectronRuntime });
   // Durable ML/NN persistence (Firestore + local fallback), sharing the SAME
   // store (single firebase-admin app) as the auth/sync routes.
-  registerMlRoutes(app, authGate, authGate.store);
-  // Autonomous Real-Market Multi-Generation Deep RL Trading Arena
-  registerArenaRoutes(app, authGate, authGate.store);
+  const mlStore = registerMlRoutes(app, authGate, authGate.store);
   // Autonomous AI Trader (AAT) v1.0.0 — Spot Paper-Only Research Platform (/api/v1/*)
-  registerAatRoutes(app, authGate, authGate.store);
+  const aatService = registerAatRoutes(app, authGate, authGate.store);
+  // Autonomous Real-Market Multi-Generation Deep RL Trading Arena (4 RL bots + Calibrated AAT System)
+  const arenaService = registerArenaRoutes(app, authGate, authGate.store, () => aatService.getArenaAatEvaluator());
+
+  const checkpointCoordinator = new ServerCheckpointCoordinator({
+    authStore: authGate.store,
+    mlStore,
+    aatService,
+    arenaService,
+  });
+  checkpointCoordinator.startPeriodicLoop();
+  registerCheckpointRoutes(app, authGate, checkpointCoordinator, authGate.store);
 
   const handleLivenessCheck = (_req: Request, res: Response) => {
     // Strictly side-effect-free liveness check: no background cycles, no storage writes, no user data.
@@ -598,6 +608,13 @@ async function createServer() {
       liveTrading: false,
       forexWeekend: isForexWeekendUtc(),
     });
+  };
+
+  const handleWakeAndLivenessCheck = (req: Request, res: Response) => {
+    // Non-blocking wake hook for continuous 24/7 background learning in RAM (<0.1ms, zero DB I/O on the HTTP ping thread)
+    arenaService.wakeFromHealthPing(true);
+    aatService.wakeFromHealthPing(true);
+    handleLivenessCheck(req, res);
   };
 
   const handleReadinessCheck = async (_req: Request, res: Response) => {
@@ -624,11 +641,12 @@ async function createServer() {
     });
   };
 
-  // Support all methods (GET, HEAD, POST) and common path aliases for uptime monitors
+  // Strictly side-effect-free pure liveness probes (zero DB I/O, zero trading side-effects)
+  app.all(["/api/health/live", "/api/health/live/"], handleLivenessCheck);
+
+  // Uptime pings and Render cronjob wake hooks (wakes in-memory loops in RAM, zero Firestore writes)
   app.all(
     [
-      "/api/health/live",
-      "/api/health/live/",
       "/api/health",
       "/api/health/",
       "/health",
@@ -638,7 +656,7 @@ async function createServer() {
       "/api/ping",
       "/api/ping/",
     ],
-    handleLivenessCheck
+    handleWakeAndLivenessCheck
   );
   app.all(["/api/health/ready", "/api/health/ready/"], handleReadinessCheck);
 
@@ -1533,12 +1551,29 @@ export class ErrorOverlay {}
     }
   });
 
-  const shutdown = () => {
+  let isShuttingDown = false;
+  const gracefulShutdown = async (signal: string) => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
+    console.log(`[server] Received ${signal} — flushing dirty state to storage before exit...`);
+    try {
+      const shutdownTimer = setTimeout(() => {
+        console.warn("[server] Shutdown flush timed out after 8s — forcing exit.");
+        process.exit(0);
+      }, 8000);
+      if (typeof shutdownTimer.unref === "function") shutdownTimer.unref();
+
+      await checkpointCoordinator.flushAll({ force: true, reason: `shutdown_${signal}` });
+      checkpointCoordinator.stopPeriodicLoop();
+      aatService.stopBackgroundSchedulerLoop();
+    } catch (err) {
+      console.error("[server] Shutdown flush error:", err);
+    }
     httpServer.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 2000).unref();
+    setTimeout(() => process.exit(0), 1000).unref();
   };
-  process.on("SIGTERM", shutdown);
-  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", () => void gracefulShutdown("SIGTERM"));
+  process.on("SIGINT", () => void gracefulShutdown("SIGINT"));
 }
 
 createServer().catch((err) => {

@@ -8,7 +8,7 @@
  * - Single-flight mutex + cooldown gate + throttled Firestore flush (<200 writes/day).
  */
 
-import { TradingArenaEngine, type RealMarketFeedInput } from "../../src/quant/arenaEngine";
+import { TradingArenaEngine, type ArenaAatEvaluator, type RealMarketFeedInput } from "../../src/quant/arenaEngine";
 import type {
   ArenaConfig,
   ArenaMicroContext,
@@ -46,7 +46,7 @@ const YAHOO_MAP: Record<string, { ticker: string; label: string; isForex: boolea
   GBPJPY: { ticker: "GBPJPY=X", label: "Forex Spot (GBP/JPY)", isForex: true },
 };
 
-const MIN_FLUSH_INTERVAL_MS = 10 * 60_000; // max 1 routine flush / 10m
+export const ARENA_CHECKPOINT_INTERVAL_MS = 30 * 60_000; // strict max 1 routine flush / 30m
 const MIN_MANUAL_TICK_GAP_MS = 20_000; // prevent spamming live exchange APIs
 
 function isForexWeekendUtc(nowMs = Date.now()): boolean {
@@ -305,7 +305,10 @@ export class ArenaService {
   private lastFlushMs = 0;
   private internalTimer: ReturnType<typeof setInterval> | null = null;
 
-  constructor(private readonly store: ArenaStore) {}
+  constructor(
+    private readonly store: ArenaStore,
+    private readonly getAatEvaluator?: () => ArenaAatEvaluator
+  ) {}
 
   public async ensureHydrated(): Promise<void> {
     if (this.hydrated) return;
@@ -489,16 +492,37 @@ export class ArenaService {
     return { feeds, skipped };
   }
 
-  private async maybeFlush(force: boolean): Promise<void> {
-    if (!force && !this.engine.isDirty()) return;
-    if (!force && Date.now() - this.lastFlushMs < MIN_FLUSH_INTERVAL_MS) return;
+  public isDirty(): boolean {
+    return this.hydrated && this.engine.isDirty();
+  }
+
+  public getLastFlushAtMs(): number {
+    return this.lastFlushMs;
+  }
+
+  public async flushToStorage(force = false): Promise<{
+    flushed: boolean;
+    skippedClean?: boolean;
+    throttled?: boolean;
+    error?: string;
+  }> {
+    if (!this.hydrated || !this.engine.isDirty()) {
+      return { flushed: false, skippedClean: true };
+    }
+    const nowMs = Date.now();
+    if (!force && this.lastFlushMs > 0 && nowMs - this.lastFlushMs < ARENA_CHECKPOINT_INTERVAL_MS) {
+      return { flushed: false, throttled: true };
+    }
     try {
       const snap = this.engine.exportForPersistence();
       await this.store.save(snap, true);
       this.engine.markClean();
-      this.lastFlushMs = Date.now();
+      this.lastFlushMs = nowMs;
+      return { flushed: true };
     } catch (err) {
-      console.warn("[arenaService] save error:", err instanceof Error ? err.message : err);
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn("[arenaService] save error:", msg);
+      return { flushed: false, error: msg };
     }
   }
 
@@ -564,12 +588,12 @@ export class ArenaService {
         feeds,
         skipped,
         stochastic: true,
+        aatEvaluator: this.getAatEvaluator?.(),
       });
       this.lastTickFinishedMs = Date.now();
 
-      // Flush immediately when a trade closes/opens or a generation evolves; otherwise throttle 10m
-      const importantEvent = tickRes.tradesOpened > 0 || tickRes.tradesClosed > 0 || tickRes.evolved;
-      await this.maybeFlush(importantEvent);
+      // Keep tick state strictly in server RAM (`dirty = true`); periodic 30m checkpoint,
+      // explicit Save Data click, or graceful shutdown will flush to Firestore.
 
       // Fire-and-forget Email/Telegram alerts (never blocks API or /api/health cron)
       const pendingEvents = this.engine.drainPendingEvents();
@@ -614,7 +638,6 @@ export class ArenaService {
         true
       );
       const res = this.engine.warmStartFromRealHistory(feeds, 85);
-      await this.maybeFlush(true);
       return {
         ok: true,
         ...res,
@@ -628,7 +651,6 @@ export class ArenaService {
   public async evolveNow(): Promise<{ state: ArenaStatePayload }> {
     await this.ensureHydrated();
     this.engine.evolveGeneration("MANUAL_EVOLVE");
-    await this.maybeFlush(true);
     const pendingEvents = this.engine.drainPendingEvents();
     if (pendingEvents.length > 0) {
       void dispatchArenaEvents(pendingEvents, this.engine.config.alerts);
@@ -640,7 +662,6 @@ export class ArenaService {
   public async updateConfig(nextRaw: Partial<ArenaConfig>): Promise<{ state: ArenaStatePayload }> {
     await this.ensureHydrated();
     this.engine.updateConfig(nextRaw);
-    await this.maybeFlush(true);
     const status = await this.store.getStatus();
     return { state: this.engine.toApiPayload({ ...status, isTickRunning: this.tickRunning }) };
   }
@@ -648,7 +669,6 @@ export class ArenaService {
   public async resetArena(keepBrains: boolean): Promise<{ state: ArenaStatePayload }> {
     await this.ensureHydrated();
     this.engine.resetArena(keepBrains);
-    await this.maybeFlush(true);
     const status = await this.store.getStatus();
     return { state: this.engine.toApiPayload({ ...status, isTickRunning: this.tickRunning }) };
   }

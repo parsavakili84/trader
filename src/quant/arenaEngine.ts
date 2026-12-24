@@ -21,9 +21,11 @@ import {
   BRAIN_LAYOUT,
   PrioritizedReplayBuffer,
   type ArenaActionIndex,
+  type ArenaActionName,
   type CompactPerTransition,
   type PerTransition,
 } from "./arenaNeuralNet";
+import { AutonomousTraderEngine } from "../aat/engine";
 import {
   buildArenaSequenceTensor,
   classifyMarketSession,
@@ -55,6 +57,33 @@ import {
   type ArenaTradeStatus,
 } from "./arenaTypes";
 import type { MarketRegime, OhlcBar, Timeframe } from "./types";
+
+export const AAT_ARENA_AGENT_ID = "agent_aat_calibrated";
+
+export type ArenaAatEvaluator = (params: {
+  symbol: string;
+  bars: OhlcBar[];
+  spreadBps?: number;
+  equityUsd: number;
+  hasOpenPosition: boolean;
+  openUnrealizedPct?: number;
+  nowMs?: number;
+}) => {
+  proposedAction: "BUY" | "SELL" | "HOLD" | "REDUCE_POSITION" | "NO_TRADE";
+  finalAction: "BUY" | "SELL" | "HOLD" | "REDUCE_POSITION" | "NO_TRADE";
+  confidence: number;
+  ensembleScore: number;
+  expectedReturnFrac: number;
+  metaLabelProbPct: number;
+  driftPsi: number;
+  croVetoed: boolean;
+  croVetoReason: string | null;
+  selectedStrategyId: string;
+  suggestedStopPct: number;
+  suggestedTakeProfitPct: number;
+  learningControlMode: string;
+  reason: string;
+};
 
 const MAX_EQUITY_POINTS = 120;
 const MAX_CLOSED_TRADES = 140;
@@ -122,6 +151,20 @@ export const DEFAULT_ARENA_GENOMES: ArenaGenome[] = [
     minActionConfidence: 0.34,
     mutationRate: 0.06,
     mutationStd: 0.035,
+  },
+  {
+    id: AAT_ARENA_AGENT_ID,
+    name: "Calibrated AAT System",
+    nameFa: "سیستم کالیبره‌شده ربات",
+    styleTag: "AAT_SYSTEM",
+    riskMultiplier: 0.85,
+    leverageCapRatio: 0.0,
+    ruinVetoThreshold: 0.45,
+    entropyCoef: 0,
+    lossAversion: 2.0,
+    minActionConfidence: 0.52,
+    mutationRate: 0,
+    mutationStd: 0,
   },
 ];
 
@@ -577,6 +620,7 @@ export class TradingArenaEngine {
   public activeMarkets: ArenaMarketSnapshot[];
   public skippedMarkets: ArenaSkippedMarketInfo[];
   private pendingEvents: ArenaAlertEvent[] = [];
+  private fallbackAatEngine: AutonomousTraderEngine | null = null;
   private dirty = false;
 
   constructor(initialConfig?: Partial<ArenaConfig>) {
@@ -592,7 +636,9 @@ export class TradingArenaEngine {
     this.championId = DEFAULT_ARENA_GENOMES[0].id;
     this.brains = new Map();
     this.agents = DEFAULT_ARENA_GENOMES.map((g, idx) => {
-      this.brains.set(g.id, new ArenaNeuralBrain(20260101 + idx * 7919));
+      if (g.id !== AAT_ARENA_AGENT_ID) {
+        this.brains.set(g.id, new ArenaNeuralBrain(20260101 + idx * 7919));
+      }
       return createFreshAgentState(g, this.config.initialCapitalUsd, 1, idx === 0);
     });
     this.hallOfFameChampion = null;
@@ -795,21 +841,23 @@ export class TradingArenaEngine {
       }
     }
 
-    const tr: PerTransition = {
-      seq: expandEntrySeq,
-      hidden: pos.entryHidden,
-      action: clamp(pos.entryActionIndex, 0, ARENA_NUM_ACTIONS - 1) as ArenaActionIndex,
-      oldLogProb: pos.entryLogProb,
-      execParams: pos.entryExecParams,
-      reward,
-      nextSeq: Array.from(currentSeq),
-      nextHidden: Array.from(currentHidden),
-      done: true,
-      ruinLabel: status === "LIQUIDATED" || isBankrupt ? 1.0 : totalR <= -0.9 ? 0.75 : 0.0,
-      priority: Math.min(8.0, 0.5 + Math.abs(reward) * 0.9),
-      tsMs: Date.now(),
-    };
-    this.replay.push(tr);
+    if (agent.id !== AAT_ARENA_AGENT_ID) {
+      const tr: PerTransition = {
+        seq: expandEntrySeq,
+        hidden: pos.entryHidden,
+        action: clamp(pos.entryActionIndex, 0, ARENA_NUM_ACTIONS - 1) as ArenaActionIndex,
+        oldLogProb: pos.entryLogProb,
+        execParams: pos.entryExecParams,
+        reward,
+        nextSeq: Array.from(currentSeq),
+        nextHidden: Array.from(currentHidden),
+        done: true,
+        ruinLabel: status === "LIQUIDATED" || isBankrupt ? 1.0 : totalR <= -0.9 ? 0.75 : 0.0,
+        priority: Math.min(8.0, 0.5 + Math.abs(reward) * 0.9),
+        tsMs: Date.now(),
+      };
+      this.replay.push(tr);
+    }
 
     this.recentClosedTrades.unshift({ ...pos, entrySeqLastBar: [], entryHidden: [] });
     if (this.recentClosedTrades.length > MAX_CLOSED_TRADES) {
@@ -850,13 +898,14 @@ export class TradingArenaEngine {
    */
   public processLiveTick(params: {
     feeds: RealMarketFeedInput[];
-    skipped: ArenaSkippedMarketInfo[];
+    skipped?: ArenaSkippedMarketInfo[];
     nowIso?: string;
     stochastic?: boolean;
+    aatEvaluator?: ArenaAatEvaluator;
   }): { tradesOpened: number; tradesClosed: number; evolved: boolean; durationMs: number } {
     const startMs = Date.now();
     const nowIso = params.nowIso ?? new Date().toISOString();
-    this.skippedMarkets = params.skipped.slice(0, 12);
+    this.skippedMarkets = (params.skipped ?? []).slice(0, 12);
 
     let tradesOpened = 0;
     let tradesClosed = 0;
@@ -910,8 +959,9 @@ export class TradingArenaEngine {
       const atr = Math.max(lastBar.close * 0.0008, prep.indicators.atr14[lastIdx] ?? lastBar.close * 0.005);
 
       for (const agent of this.agents) {
+        const isAat = agent.id === AAT_ARENA_AGENT_ID;
         const brain = this.brains.get(agent.id);
-        if (!brain) continue;
+        if (!brain && !isAat) continue;
 
         for (let pIdx = agent.openPositions.length - 1; pIdx >= 0; pIdx--) {
           const pos = agent.openPositions[pIdx];
@@ -998,7 +1048,7 @@ export class TradingArenaEngine {
                 exitReason: reason,
                 nowIso,
                 currentSeq: seqNow,
-                currentHidden: brain.hiddenState,
+                currentHidden: brain ? brain.hiddenState : new Float32Array(32),
               })
             ) {
               tradesClosed += 1;
@@ -1029,11 +1079,21 @@ export class TradingArenaEngine {
       }
     }
 
-    // Step 2: Neural Decision-Making on every active real market
+    const evaluateAat: ArenaAatEvaluator =
+      params.aatEvaluator ??
+      ((p) => {
+        if (!this.fallbackAatEngine) {
+          this.fallbackAatEngine = new AutonomousTraderEngine();
+        }
+        return this.fallbackAatEngine.evaluateSignalForArena(p);
+      });
+
+    // Step 2: Decision-Making on every active real market (4 RL Agents + Calibrated AAT System)
     for (const agent of this.agents) {
       if (agent.status === "BANKRUPT") continue;
+      const isAat = agent.id === AAT_ARENA_AGENT_ID;
       const brain = this.brains.get(agent.id);
-      if (!brain) continue;
+      if (!brain && !isAat) continue;
 
       for (const { feed, prep } of preparedList) {
         const lastIdx = prep.bars.length - 1;
@@ -1044,6 +1104,247 @@ export class TradingArenaEngine {
         const hasOpen = existingIdx >= 0;
         const canOpenMore = !hasOpen && agent.openPositions.length < this.config.maxOpenPositionsPerAgent;
 
+        if (isAat) {
+          const openPos = hasOpen ? agent.openPositions[existingIdx] : null;
+          const openUnrealPct =
+            openPos && openPos.marginUsd > 0 ? (openPos.unrealizedPnlUsd / openPos.marginUsd) * 100 : 0;
+          const aatEval = evaluateAat({
+            symbol: feed.symbol,
+            bars: feed.bars,
+            spreadBps: this.config.slippageBps * 2,
+            equityUsd: agent.equityUsd,
+            hasOpenPosition: hasOpen,
+            openUnrealizedPct: openUnrealPct,
+            nowMs,
+          });
+
+          let aatActionName: ArenaActionName = "HOLD";
+          let aatDecisionNote = aatEval.reason;
+          const cbMult =
+            agent.circuitBreaker === "DEFENSIVE" ? 0.35 : agent.circuitBreaker === "HALF_SIZE" ? 0.6 : 1.0;
+
+          if (!hasOpen && canOpenMore && aatEval.finalAction === "BUY") {
+            aatActionName = "OPEN_LONG_STD";
+            const side: ArenaTradeSide = "LONG";
+            const corrGroup = classifyCorrelationGroup(feed.symbol);
+            const effSign = effectiveExposureSign(feed.symbol, side);
+            let corrSizeMult = 1.0;
+            let corrBlockedReason: string | null = null;
+            if (this.config.correlationGuardEnabled) {
+              let sameFactorCount = 0;
+              let maxAbsCorrSame = 0;
+              for (const openP of agent.openPositions) {
+                const openGroup = openP.correlationGroup ?? classifyCorrelationGroup(openP.symbol);
+                const openEffSign = effectiveExposureSign(openP.symbol, openP.side);
+                if (openGroup === corrGroup && openEffSign === effSign && corrGroup !== "OTHER") {
+                  sameFactorCount += 1;
+                }
+                const otherFeed = preparedList.find((x) => x.feed.symbol === openP.symbol);
+                if (otherFeed) {
+                  const rCorr = computeRollingPearsonCorr(prep.bars, otherFeed.prep.bars, 30);
+                  const directionalCorr = rCorr * (openP.side === side ? 1 : -1);
+                  if (directionalCorr > maxAbsCorrSame) maxAbsCorrSame = directionalCorr;
+                }
+              }
+              if (sameFactorCount >= 2 || (corrGroup === "GOLD_SAFE_HAVEN" && sameFactorCount >= 1)) {
+                corrBlockedReason = `Correlation guard blocked LONG ${feed.symbol} (${corrGroup} exposure cap).`;
+              } else if (sameFactorCount === 1 || maxAbsCorrSame >= 0.72) {
+                corrSizeMult = 0.5;
+              }
+            }
+
+            if (corrBlockedReason) {
+              agent.correlationBlockedCount = (agent.correlationBlockedCount ?? 0) + 1;
+              agent.skippedLowQualityCount += 1;
+              aatDecisionNote = corrBlockedReason;
+              aatActionName = "HOLD";
+            } else {
+              const slipFactor = this.config.slippageBps / 10_000;
+              const entryPx = lastBar.close * (1 + slipFactor);
+              const slDist = Math.max(entryPx * aatEval.suggestedStopPct, atr * 1.35, entryPx * 0.003);
+              const tpDist = Math.max(entryPx * aatEval.suggestedTakeProfitPct, slDist * 2.0);
+              const riskUsdTarget = agent.equityUsd * ((0.85 * cbMult * corrSizeMult) / 100);
+              const rawQty = riskUsdTarget / slDist;
+              const maxMarginAvailable = agent.cashUsd * 0.85;
+              const cappedNotional = Math.min(rawQty * entryPx, maxMarginAvailable);
+
+              if (cappedNotional >= Math.max(25, this.config.initialCapitalUsd * 0.015)) {
+                const qty = cappedNotional / entryPx;
+                const marginUsd = cappedNotional;
+                const entryFee = cappedNotional * (this.config.takerFeeBps / 10_000);
+                const stopPrice = entryPx - slDist;
+                const tpPrice = entryPx + tpDist;
+
+                agent.cashUsd = round2(Math.max(0, agent.cashUsd - marginUsd - entryFee));
+                agent.totalFeesUsd = round2(agent.totalFeesUsd + entryFee);
+
+                const entryPos: ArenaPosition = {
+                  id: `ap_${agent.id}_${feed.symbol}_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+                  agentId: agent.id,
+                  symbol: feed.symbol,
+                  executionSymbol: feed.executionSymbol,
+                  venueUsed: feed.venueUsed,
+                  side: "LONG",
+                  status: "OPEN",
+                  openedAtUtc: nowIso,
+                  openedBarTime: lastBar.time,
+                  closedAtUtc: null,
+                  entryPrice: roundPrice(entryPx),
+                  currentPrice: roundPrice(lastBar.close),
+                  exitPrice: null,
+                  quantity: Math.round(qty * 100000) / 100000,
+                  notionalUsd: round2(cappedNotional),
+                  marginUsd: round2(marginUsd),
+                  leverage: 1.0,
+                  initialStopPrice: roundPrice(stopPrice),
+                  stopPrice: roundPrice(stopPrice),
+                  takeProfitPrice: roundPrice(tpPrice),
+                  liquidationPrice: 0,
+                  riskUsd: round2(qty * slDist),
+                  feesPaidUsd: round2(entryFee),
+                  carryFeesUsd: 0,
+                  lastCarryChargedMs: nowMs,
+                  lastFundingRate8hPct: feed.micro?.fundingRate8hPct ?? null,
+                  correlationGroup: corrGroup,
+                  partialTaken: false,
+                  trailingActive: false,
+                  unrealizedPnlUsd: 0,
+                  unrealizedR: 0,
+                  realizedPnlUsd: round2(-entryFee),
+                  realizedR: 0,
+                  maxFavorableR: 0,
+                  maxAdverseR: 0,
+                  regimeAtEntry: prep.currentRegime,
+                  sessionAtEntry: session,
+                  entryConfidencePct: Math.round(aatEval.confidence * 100),
+                  entryRuinProbPct: Math.max(0, 100 - aatEval.metaLabelProbPct),
+                  entryReason: `AAT ${aatEval.selectedStrategyId} · Score ${aatEval.ensembleScore.toFixed(2)} · Meta ${aatEval.metaLabelProbPct}% · 1x Spot`,
+                  exitReason: null,
+                  entrySeqLastBar: [],
+                  entryHidden: [],
+                  entryActionIndex: 2,
+                  entryLogProb: 0,
+                  entryExecParams: [0, 0.5, 0.5, 0.5],
+                  barsHeld: 0,
+                  lastUpdateBarTime: lastBar.time,
+                };
+                agent.openPositions.push(entryPos);
+                this.refreshAgentEquity(agent);
+                tradesOpened += 1;
+                this.dirty = true;
+                aatDecisionNote = `AAT Opened LONG ${feed.symbol} (1x Spot · ${aatEval.selectedStrategyId} · Meta ${aatEval.metaLabelProbPct}%).`;
+                this.emitEvent({
+                  tsUtc: nowIso,
+                  kind: "TRADE_OPEN",
+                  severity: "BULLISH",
+                  agentId: agent.id,
+                  agentName: agent.genome.name,
+                  isChampion: agent.isChampion,
+                  symbol: feed.symbol,
+                  side: "LONG",
+                  titleEn: `${agent.isChampion ? "Champion " : ""}${agent.genome.name} opened LONG ${feed.symbol}`,
+                  titleFa: `${agent.isChampion ? "قهرمان " : ""}${agent.genome.nameFa}: خرید اسپات ${feed.symbol}`,
+                  bodyEn: `1x Spot Entry ${roundPrice(entryPx)} · SL ${roundPrice(stopPrice)} · TP ${roundPrice(tpPrice)} (${aatEval.selectedStrategyId}).`,
+                  bodyFa: `ورود اسپات 1x در ${roundPrice(entryPx)} · حد ضرر ${roundPrice(stopPrice)} · تارگت ${roundPrice(tpPrice)}.`,
+                });
+              } else {
+                aatActionName = "HOLD";
+                aatDecisionNote = "Insufficient free capital for calibrated spot allocation.";
+              }
+            }
+          } else if (hasOpen && aatEval.finalAction === "SELL") {
+            const seqZero = buildArenaSequenceTensor(prep, lastIdx, this.buildAccountContext(agent, feed.symbol));
+            const closed = this.closePositionInternal({
+              agent,
+              posIndex: existingIdx,
+              exitPriceRaw: lastBar.close,
+              status: "CLOSED_MANUAL_AI",
+              exitReason: aatEval.reason,
+              nowIso,
+              currentSeq: seqZero,
+              currentHidden: new Float32Array(32),
+            });
+            if (closed) {
+              tradesClosed += 1;
+              aatActionName = "CLOSE_POSITION";
+              aatDecisionNote = `AAT exited ${feed.symbol} (${aatEval.reason}).`;
+            }
+          } else if (hasOpen && aatEval.finalAction === "REDUCE_POSITION" && openPos && !openPos.partialTaken) {
+            aatActionName = "TRAIL_PARTIAL_TP";
+            const closeQty = openPos.quantity * 0.5;
+            const releaseMargin = openPos.marginUsd * 0.5;
+            const exitFee = closeQty * lastBar.close * (this.config.takerFeeBps / 10_000);
+            const partPnl = (lastBar.close - openPos.entryPrice) * closeQty - exitFee;
+            openPos.quantity = Math.round((openPos.quantity - closeQty) * 100000) / 100000;
+            openPos.marginUsd = round2(openPos.marginUsd - releaseMargin);
+            openPos.notionalUsd = round2(openPos.quantity * lastBar.close);
+            openPos.realizedPnlUsd = round2(openPos.realizedPnlUsd + partPnl);
+            openPos.feesPaidUsd = round2(openPos.feesPaidUsd + exitFee);
+            openPos.partialTaken = true;
+            openPos.trailingActive = true;
+            openPos.stopPrice = roundPrice(openPos.entryPrice);
+            agent.cashUsd = round2(agent.cashUsd + releaseMargin + partPnl);
+            agent.realizedPnlUsd = round2(agent.realizedPnlUsd + partPnl);
+            agent.totalFeesUsd = round2(agent.totalFeesUsd + exitFee);
+            this.dirty = true;
+            this.refreshAgentEquity(agent);
+            aatDecisionNote = `AAT trimmed 50% on ${feed.symbol} & moved stop to breakeven.`;
+          } else if (!hasOpen && (aatEval.croVetoed || (aatEval.proposedAction === "BUY" && aatEval.finalAction === "NO_TRADE"))) {
+            agent.skippedLowQualityCount += 1;
+          }
+
+          agent.lastInspection = {
+            lastSymbol: feed.symbol,
+            lastVenue: feed.venueUsed,
+            lastBarTime: lastBar.time,
+            lastAction: aatActionName,
+            actionProbs: ARENA_ACTION_NAMES.map((name) => ({
+              action: name,
+              probPct: name === aatActionName ? Math.round(aatEval.confidence * 1000) / 10 : 0,
+              qMin: name === aatActionName ? aatEval.ensembleScore : 0,
+            })),
+            learnedLeverage: 1.0,
+            learnedRiskPct: Math.round(0.85 * cbMult * 100) / 100,
+            learnedSlAtr: 1.5,
+            learnedTpR: 2.0,
+            stateValue: aatEval.ensembleScore,
+            ruinRiskPct: Math.max(0, 100 - aatEval.metaLabelProbPct),
+            entropy: 0,
+            temporalAttention: new Array(8).fill(0.125),
+            topFeatures: [
+              {
+                index: 0,
+                label: `Ensemble ${aatEval.ensembleScore >= 0 ? "+" : ""}${aatEval.ensembleScore.toFixed(2)}`,
+                score: aatEval.ensembleScore,
+              },
+              {
+                index: 1,
+                label: `Meta-Label ${aatEval.metaLabelProbPct}%`,
+                score: aatEval.metaLabelProbPct / 100,
+              },
+              {
+                index: 2,
+                label: `Drift PSI ${aatEval.driftPsi.toFixed(2)}`,
+                score: aatEval.driftPsi,
+              },
+            ],
+            lastDecisionNote: aatDecisionNote,
+            updatedAtUtc: nowIso,
+            aatTelemetry: {
+              learningMode: aatEval.learningControlMode,
+              driftPsi: aatEval.driftPsi,
+              ensembleScore: aatEval.ensembleScore,
+              metaLabelProbPct: aatEval.metaLabelProbPct,
+              croVetoed: aatEval.croVetoed,
+              croVetoReason: aatEval.croVetoReason,
+              selectedStrategyId: aatEval.selectedStrategyId,
+              proposedAction: aatEval.proposedAction,
+            },
+          };
+          continue;
+        }
+
+        if (!brain) continue;
         // Action Masking enforces valid real-world transitions
         const validMask: boolean[] = [
           true, // 0: HOLD
@@ -1313,16 +1614,17 @@ export class TradingArenaEngine {
       }
     }
 
-    // Step 3: Online Micro-Batch PPO-AdamW Training (Render Free Tier safe: batch=16)
+    // Step 3: Online Micro-Batch PPO-AdamW Training (4 RL agents only; AAT uses its own online MLP/SGD)
     if (this.replay.size >= 12) {
       let sumPL = 0;
       let sumCL = 0;
       let sumRL = 0;
       let sumEnt = 0;
       let sumRew = 0;
+      let trainedRlCount = 0;
       for (let i = 0; i < this.agents.length; i++) {
         const agent = this.agents[i];
-        if (agent.status === "BANKRUPT") continue;
+        if (agent.status === "BANKRUPT" || agent.id === AAT_ARENA_AGENT_ID) continue;
         const brain = this.brains.get(agent.id);
         if (!brain) continue;
         const { indices, samples } = this.replay.sample(
@@ -1341,8 +1643,9 @@ export class TradingArenaEngine {
         sumRL += res.metrics.ruinLoss;
         sumEnt += res.metrics.entropy;
         sumRew += agent.lastReward;
+        trainedRlCount += 1;
       }
-      const activeCount = Math.max(1, this.agents.filter((a) => a.status !== "BANKRUPT").length);
+      const activeCount = Math.max(1, trainedRlCount);
       this.lossHistory.push({
         step: this.totalTicks,
         policyLoss: Math.round((sumPL / activeCount) * 10000) / 10000,
@@ -1405,12 +1708,14 @@ export class TradingArenaEngine {
       const stride = Math.max(1, Math.floor((n - 70) / maxStepsPerFeed));
       const startIdx = Math.max(60, n - 1 - maxStepsPerFeed * stride - 12);
 
+      const rlAgents = this.agents.filter((a) => a.id !== AAT_ARENA_AGENT_ID && this.brains.has(a.id));
       for (let idx = startIdx; idx < n - 10; idx += stride) {
         const entryBar = prep.bars[idx];
         const atr = Math.max(entryBar.close * 0.0008, prep.indicators.atr14[idx] ?? entryBar.close * 0.005);
         barsProcessed += 1;
 
-        const agent = this.agents[barsProcessed % this.agents.length];
+        if (rlAgents.length === 0) continue;
+        const agent = rlAgents[barsProcessed % rlAgents.length];
         const brain = this.brains.get(agent.id);
         if (!brain) continue;
 
@@ -1574,16 +1879,19 @@ export class TradingArenaEngine {
       this.generationHistory.length = MAX_GEN_HISTORY;
     }
 
-    const champBrain = this.brains.get(champion.id)!;
-    const runnerBrain = this.brains.get(runnerUp.id)!;
-    if (!this.hallOfFameMeta || champion.fitnessScore >= this.hallOfFameMeta.fitnessScore) {
+    const rankedRl = ranked.filter((a) => a.id !== AAT_ARENA_AGENT_ID && this.brains.has(a.id));
+    const rlBest = rankedRl[0] ?? champion;
+    const rlRunner = rankedRl[1] ?? rlBest;
+    const champBrain = this.brains.get(rlBest.id)!;
+    const runnerBrain = this.brains.get(rlRunner.id) ?? champBrain;
+    if (!this.hallOfFameMeta || rlBest.fitnessScore >= this.hallOfFameMeta.fitnessScore) {
       this.hallOfFameChampion = new ArenaNeuralBrain(999, new Float32Array(champBrain.params));
       this.hallOfFameChampion.stepCount = champBrain.stepCount;
       this.hallOfFameMeta = {
         generation: this.generation,
-        fitnessScore: champion.fitnessScore,
-        returnPct: champion.returnPct,
-        genomeName: champion.genome.name,
+        fitnessScore: rlBest.fitnessScore,
+        returnPct: rlBest.returnPct,
+        genomeName: rlBest.genome.name,
       };
     }
 
@@ -1594,12 +1902,18 @@ export class TradingArenaEngine {
     this.agents = DEFAULT_ARENA_GENOMES.map((g, idx) => {
       const oldAgent = this.agents.find((a) => a.id === g.id);
       const isChamp = g.id === champion.id;
-      if (isChamp) {
-        // Elitism: keep Champion brain intact (slightly reset hidden state)
-        champBrain.resetHidden();
-        const fresh = createFreshAgentState(g, this.config.initialCapitalUsd, nextGen, true);
+      if (g.id === AAT_ARENA_AGENT_ID) {
+        const fresh = createFreshAgentState(g, this.config.initialCapitalUsd, nextGen, isChamp);
         fresh.bankruptciesCount = oldAgent?.bankruptciesCount ?? 0;
-        fresh.trainMetrics = { ...champBrain.stepCount ? oldAgent!.trainMetrics : fresh.trainMetrics };
+        return fresh;
+      }
+      if (isChamp || g.id === rlBest.id) {
+        // Elitism: keep top RL brain intact (resetting hidden state)
+        const srcBrain = this.brains.get(g.id) ?? champBrain;
+        srcBrain.resetHidden();
+        const fresh = createFreshAgentState(g, this.config.initialCapitalUsd, nextGen, isChamp);
+        fresh.bankruptciesCount = oldAgent?.bankruptciesCount ?? 0;
+        fresh.trainMetrics = { ...(oldAgent?.trainMetrics ?? fresh.trainMetrics) };
         return fresh;
       }
       // Crossover + adaptive mutation
@@ -1657,10 +1971,12 @@ export class TradingArenaEngine {
       this.replay = new PrioritizedReplayBuffer(512);
     }
     this.agents = DEFAULT_ARENA_GENOMES.map((g, idx) => {
-      if (!keepBrains) {
-        this.brains.set(g.id, new ArenaNeuralBrain(20260101 + idx * 7919));
-      } else {
-        this.brains.get(g.id)?.resetHidden();
+      if (g.id !== AAT_ARENA_AGENT_ID) {
+        if (!keepBrains) {
+          this.brains.set(g.id, new ArenaNeuralBrain(20260101 + idx * 7919));
+        } else {
+          this.brains.get(g.id)?.resetHidden();
+        }
       }
       return createFreshAgentState(g, this.config.initialCapitalUsd, this.generation, idx === 0);
     });
@@ -1722,29 +2038,35 @@ export class TradingArenaEngine {
     if (typeof snap.warmStartBarsCount === "number") this.warmStartBarsCount = snap.warmStartBarsCount;
     if (typeof snap.championId === "string") this.championId = snap.championId;
 
-    if (Array.isArray(snap.agents) && snap.agents.length === DEFAULT_ARENA_GENOMES.length) {
-      this.agents = snap.agents.map((a, idx) => ({
-        ...createFreshAgentState(DEFAULT_ARENA_GENOMES[idx], this.config.initialCapitalUsd, this.generation, idx === 0),
-        ...a,
-        totalCarryUsd: typeof a.totalCarryUsd === "number" ? a.totalCarryUsd : 0,
-        correlationBlockedCount: typeof a.correlationBlockedCount === "number" ? a.correlationBlockedCount : 0,
-        genome: DEFAULT_ARENA_GENOMES[idx],
-        sessionStats: a.sessionStats ?? createEmptySessionStats(),
-        regimeStats: a.regimeStats ?? createEmptyRegimeStats(),
-        openPositions: Array.isArray(a.openPositions)
-          ? a.openPositions.map((p) => ({
-              ...p,
-              carryFeesUsd: typeof p.carryFeesUsd === "number" ? p.carryFeesUsd : 0,
-              lastCarryChargedMs:
-                typeof p.lastCarryChargedMs === "number"
-                  ? p.lastCarryChargedMs
-                  : Date.parse(p.openedAtUtc) || Date.now(),
-              lastFundingRate8hPct: p.lastFundingRate8hPct ?? null,
-              correlationGroup: p.correlationGroup ?? classifyCorrelationGroup(p.symbol),
-            }))
-          : [],
-        recentReturns: Array.isArray(a.recentReturns) ? a.recentReturns : [],
-      }));
+    if (Array.isArray(snap.agents) && snap.agents.length >= 1) {
+      const savedById = new Map(snap.agents.map((a) => [a.id, a]));
+      this.agents = DEFAULT_ARENA_GENOMES.map((g, idx) => {
+        const a = savedById.get(g.id);
+        const fresh = createFreshAgentState(g, this.config.initialCapitalUsd, this.generation, idx === 0);
+        if (!a) return fresh;
+        return {
+          ...fresh,
+          ...a,
+          totalCarryUsd: typeof a.totalCarryUsd === "number" ? a.totalCarryUsd : 0,
+          correlationBlockedCount: typeof a.correlationBlockedCount === "number" ? a.correlationBlockedCount : 0,
+          genome: g,
+          sessionStats: a.sessionStats ?? createEmptySessionStats(),
+          regimeStats: a.regimeStats ?? createEmptyRegimeStats(),
+          openPositions: Array.isArray(a.openPositions)
+            ? a.openPositions.map((p) => ({
+                ...p,
+                carryFeesUsd: typeof p.carryFeesUsd === "number" ? p.carryFeesUsd : 0,
+                lastCarryChargedMs:
+                  typeof p.lastCarryChargedMs === "number"
+                    ? p.lastCarryChargedMs
+                    : Date.parse(p.openedAtUtc) || Date.now(),
+                lastFundingRate8hPct: p.lastFundingRate8hPct ?? null,
+                correlationGroup: p.correlationGroup ?? classifyCorrelationGroup(p.symbol),
+              }))
+            : [],
+          recentReturns: Array.isArray(a.recentReturns) ? a.recentReturns : [],
+        };
+      });
     }
 
     if (Array.isArray(snap.equityCurve)) this.equityCurve = snap.equityCurve.slice(-MAX_EQUITY_POINTS);
@@ -1770,6 +2092,7 @@ export class TradingArenaEngine {
     if (snap.weightsDoc && snap.weightsDoc.brains) {
       for (let i = 0; i < DEFAULT_ARENA_GENOMES.length; i++) {
         const g = DEFAULT_ARENA_GENOMES[i];
+        if (g.id === AAT_ARENA_AGENT_ID) continue;
         const cp = snap.weightsDoc.brains[g.id];
         this.brains.set(g.id, ArenaNeuralBrain.deserialize(cp, 20260101 + i * 7919));
       }

@@ -97,6 +97,104 @@ export interface AatInstrumentIdentity {
   sourceId: string;
 }
 
+export type AatLearningControlMode = "AUTO_DEFAULT" | "AUTO_CALIBRATED" | "MANUAL";
+
+export type AatEnsembleWeightMode = "AUTO_ADAPTIVE" | "MANUAL";
+
+export interface AatLearningCalibrationConfig {
+  // Group 1 — Drift & Learning Gate
+  learningControlMode: AatLearningControlMode;
+  manualLearningEnabled: boolean;
+  autoPauseOnDriftEnabled: boolean;
+  psiPauseThreshold: number;
+  psiResumeThreshold: number;
+  psiRefWindowBars: number;
+  psiCurWindowBars: number;
+  psiBins: number;
+
+  // Group 2 — Neural Net (MLP), Online SGD & Bandit
+  mlpChampionLr: number;
+  mlpChallengerLr: number;
+  mlpL2Reg: number;
+  mlpMaxIterations: number;
+  mlpBatchSize: number;
+  sgdLr: number;
+  sgdL2Reg: number;
+  banditAlpha: number;
+  directionNeutralBand: number;
+
+  // Group 3 — Risk Council, CRO Veto & Meta-Labeling Gates
+  metaLabelAcceptThreshold: number;
+  metaLabelMinNetEdgeBps: number;
+  metaLabelSoftPsiThreshold: number;
+  metaLabelHardPsiThreshold: number;
+  metaLabelMaxEceThreshold: number;
+  croDriftVetoEnabled: boolean;
+  croDriftVetoThreshold: number;
+  criticDriftWarningThreshold: number;
+  croMaxFomoAtr: number;
+  croMaxCriticObjections: number;
+  portfolioHeatLimitPct: number;
+
+  // Group 4 — Ensemble, Conviction, Reward Shaping & Challenger Promotion
+  ensembleWeightMode: AatEnsembleWeightMode;
+  manualEnsembleWeights: { mlp: number; sgd: number; strategy: number };
+  buyScoreThreshold: number;
+  sellScoreThreshold: number;
+  reduceScoreThreshold: number;
+  rewardCorrectDirBonus: number;
+  rewardWrongDirPenalty: number;
+  rewardAbsErrorMultiplier: number;
+  challengerPromotionMinResolved: number;
+  challengerPromotionMinBrierGain: number;
+  challengerPromotionMaxEce: number;
+}
+
+export const DEFAULT_AAT_LEARNING_CALIBRATION: AatLearningCalibrationConfig = {
+  learningControlMode: "AUTO_DEFAULT",
+  manualLearningEnabled: true,
+  autoPauseOnDriftEnabled: true,
+  psiPauseThreshold: 0.45,
+  psiResumeThreshold: 0.35,
+  psiRefWindowBars: 120,
+  psiCurWindowBars: 20,
+  psiBins: 8,
+
+  mlpChampionLr: 0.0035,
+  mlpChallengerLr: 0.0045,
+  mlpL2Reg: 0.0001,
+  mlpMaxIterations: 3,
+  mlpBatchSize: 16,
+  sgdLr: 0.012,
+  sgdL2Reg: 0.001,
+  banditAlpha: 0.35,
+  directionNeutralBand: 0.0025,
+
+  metaLabelAcceptThreshold: 0.52,
+  metaLabelMinNetEdgeBps: 10,
+  metaLabelSoftPsiThreshold: 0.25,
+  metaLabelHardPsiThreshold: 0.35,
+  metaLabelMaxEceThreshold: 0.15,
+  croDriftVetoEnabled: true,
+  croDriftVetoThreshold: 0.35,
+  criticDriftWarningThreshold: 0.25,
+  croMaxFomoAtr: 2.6,
+  croMaxCriticObjections: 3,
+  portfolioHeatLimitPct: 1.5,
+
+  ensembleWeightMode: "AUTO_ADAPTIVE",
+  manualEnsembleWeights: { mlp: 0.4, sgd: 0.25, strategy: 0.35 },
+  buyScoreThreshold: 0.22,
+  sellScoreThreshold: -0.25,
+  reduceScoreThreshold: -0.14,
+  rewardCorrectDirBonus: 0.5,
+  rewardWrongDirPenalty: -0.4,
+  rewardAbsErrorMultiplier: 10,
+  challengerPromotionMinResolved: 20,
+  challengerPromotionMinBrierGain: 0.015,
+  challengerPromotionMaxEce: 0.14,
+};
+
 export interface AatConfig {
   mode: "PAPER_TRADING";
   executionMode: "PAPER_SPOT_LONG_ONLY";
@@ -132,6 +230,7 @@ export interface AatConfig {
   minEvaluationDaysForMaturity: number; // default 60
   minDistinctRegimesForMaturity: number; // default 3
   newsEnabled: boolean;
+  learningCalibration?: AatLearningCalibrationConfig;
 }
 
 export const DEFAULT_AAT_CONFIG: AatConfig = {
@@ -169,6 +268,7 @@ export const DEFAULT_AAT_CONFIG: AatConfig = {
   minEvaluationDaysForMaturity: 60,
   minDistinctRegimesForMaturity: 3,
   newsEnabled: true,
+  learningCalibration: { ...DEFAULT_AAT_LEARNING_CALIBRATION, manualEnsembleWeights: { ...DEFAULT_AAT_LEARNING_CALIBRATION.manualEnsembleWeights } },
 };
 
 /**

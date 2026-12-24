@@ -22,8 +22,16 @@ const DOC_WEIGHTS = "arena_weights";
 const DOC_LEDGER = "arena_ledger";
 const DOC_REPLAY = "arena_replay_meta";
 
+type BatchCapableMlAdapter = MlPersistenceAdapter & {
+  setUserSubDocsBatch?: (
+    userId: string,
+    subCollection: string,
+    docs: Array<{ docId: string; data: Record<string, unknown> }>
+  ) => Promise<void>;
+};
+
 export class ArenaStore {
-  constructor(private readonly store: MlPersistenceAdapter) {}
+  constructor(private readonly store: BatchCapableMlAdapter) {}
 
   async getStatus() {
     return this.store.getStatus();
@@ -54,42 +62,59 @@ export class ArenaStore {
   }
 
   async save(snap: ArenaPersistenceSnapshot, includeWeights = true): Promise<void> {
-    const tasks: Promise<void>[] = [
-      this.store.setUserSubDoc(ARENA_OWNER_ID, ARENA_SUB, DOC_STATE, {
-        config: snap.config,
-        generation: snap.generation,
-        totalTicks: snap.totalTicks,
-        lastTickAtUtc: snap.lastTickAtUtc,
-        lastTickDurationMs: snap.lastTickDurationMs,
-        lastHealthWakeAtUtc: snap.lastHealthWakeAtUtc,
-        lastTickError: snap.lastTickError,
-        warmStartCompleted: snap.warmStartCompleted,
-        warmStartBarsCount: snap.warmStartBarsCount,
-        championId: snap.championId,
-        agents: snap.agents,
-        activeMarkets: snap.activeMarkets,
-        skippedMarkets: snap.skippedMarkets,
-      }),
-      this.store.setUserSubDoc(ARENA_OWNER_ID, ARENA_SUB, DOC_LEDGER, {
-        equityCurve: snap.equityCurve,
-        lossHistory: snap.lossHistory,
-        recentClosedTrades: snap.recentClosedTrades,
-        recentEvents: snap.recentEvents ?? [],
-      }),
-      this.store.setUserSubDoc(ARENA_OWNER_ID, ARENA_SUB, DOC_REPLAY, {
-        compactReplay: snap.compactReplay.slice(0, 120),
-        generationHistory: snap.generationHistory.slice(0, 30),
-      }),
+    const docs: Array<{ docId: string; data: Record<string, unknown> }> = [
+      {
+        docId: DOC_STATE,
+        data: {
+          config: snap.config,
+          generation: snap.generation,
+          totalTicks: snap.totalTicks,
+          lastTickAtUtc: snap.lastTickAtUtc,
+          lastTickDurationMs: snap.lastTickDurationMs,
+          lastHealthWakeAtUtc: snap.lastHealthWakeAtUtc,
+          lastTickError: snap.lastTickError,
+          warmStartCompleted: snap.warmStartCompleted,
+          warmStartBarsCount: snap.warmStartBarsCount,
+          championId: snap.championId,
+          agents: snap.agents,
+          activeMarkets: snap.activeMarkets,
+          skippedMarkets: snap.skippedMarkets,
+        },
+      },
+      {
+        docId: DOC_LEDGER,
+        data: {
+          equityCurve: snap.equityCurve,
+          lossHistory: snap.lossHistory,
+          recentClosedTrades: snap.recentClosedTrades,
+          recentEvents: snap.recentEvents ?? [],
+        },
+      },
+      {
+        docId: DOC_REPLAY,
+        data: {
+          compactReplay: snap.compactReplay.slice(0, 120),
+          generationHistory: snap.generationHistory.slice(0, 30),
+        },
+      },
     ];
 
     if (includeWeights) {
-      tasks.push(
-        this.store.setUserSubDoc(ARENA_OWNER_ID, ARENA_SUB, DOC_WEIGHTS, {
+      docs.push({
+        docId: DOC_WEIGHTS,
+        data: {
           weightsDoc: snap.weightsDoc,
-        })
-      );
+        },
+      });
     }
 
-    await Promise.all(tasks);
+    if (typeof this.store.setUserSubDocsBatch === "function") {
+      await this.store.setUserSubDocsBatch(ARENA_OWNER_ID, ARENA_SUB, docs);
+      return;
+    }
+
+    await Promise.all(
+      docs.map((item) => this.store.setUserSubDoc(ARENA_OWNER_ID, ARENA_SUB, item.docId, item.data))
+    );
   }
 }

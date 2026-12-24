@@ -158,6 +158,7 @@ test("Fail-Closed Recovery: storage outage -> STORAGE_UNAVAILABLE, corrupt check
 
   // 2. Corrupt checksum on stored snapshot -> RECOVERY_REQUIRED & mutations blocked
   await service1.updateSettings("user-corrupt", { maxOpenPositions: 2 });
+  await service1.flushDirtyAccountsToStorage(true);
   for (const [k, v] of adapter.docs.entries()) {
     if (k.endsWith("::aat::state_core") && v.accountId === "user-corrupt") {
       (v.account as { cashUsd: number }).cashUsd = 999_999;
@@ -173,7 +174,7 @@ test("Fail-Closed Recovery: storage outage -> STORAGE_UNAVAILABLE, corrupt check
 
   // 3. Mid-cycle commit failure must roll back RAM to exact pre-cycle state
   const service3 = new AatService(store);
-  await service3.updateSettings("user-rollback", { assets: ["BTCUSDT"] });
+  await service3.updateSettings("user-rollback", { assets: ["BTCUSDT"] }, { flushImmediately: true });
   const before = await service3.getStatusPayload("user-rollback");
   const startSec = Math.floor(Date.UTC(2026, 3, 1, 0, 0, 0) / 1000);
   const bars = makeBars(180, startSec);
@@ -198,6 +199,7 @@ test("Fail-Closed Recovery: storage outage -> STORAGE_UNAVAILABLE, corrupt check
       idempotencyKey: "rollback-test-1",
       seriesOverride: [series],
       nowMs,
+      flushImmediately: true,
     })
   );
   adapter.setUserSubDocsBatch = origBatch;
@@ -476,5 +478,68 @@ test("AuthAndSyncStore Firestore Resilience: missing master-env doc and 'No docu
     assert.equal((await store.getStatus()).storageBackend, "firestore", "'No document to update' must not trigger local-fallback");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Continuous 24/7 Background Scheduler on Render: defaults to master-env and executes in RAM with zero storage writes until flushed", async () => {
+  const originalEnvScheduler = process.env.AAT_SCHEDULER_ACCOUNT_IDS;
+  const originalEnvSingle = process.env.AAT_SINGLE_OWNER_ACCOUNT_ID;
+  delete process.env.AAT_SCHEDULER_ACCOUNT_IDS;
+  delete process.env.AAT_SINGLE_OWNER_ACCOUNT_ID;
+
+  try {
+    const adapter = new InMemoryPersistenceAdapter();
+    const store = new AatStore(adapter);
+    const service = new AatService(store);
+
+    // 1. Verify default scheduler account is ["master-env"] for Render continuous learning
+    const schedulerAccounts = service.getConfiguredSchedulerAccountIds();
+    assert.deepEqual(schedulerAccounts, ["master-env"], "Default scheduler account on Render must be ['master-env']");
+
+    // 2. Health wake ping must complete without any storage writes
+    const writesBeforeWake = adapter.writeCount;
+    service.wakeFromHealthPing(true);
+    assert.equal(adapter.writeCount, writesBeforeWake, "Health wake ping must perform 0 storage writes");
+
+    // 3. Autonomous cycle runs in server RAM (dirty = true) without immediate storage writes
+    const startSec = Math.floor(Date.UTC(2026, 3, 1, 0, 0, 0) / 1000);
+    const bars = makeBars(180, startSec);
+    const nowMs = bars[bars.length - 1].closeTime + 1000;
+    const series = validateMarketSeries({
+      symbol: "BTCUSDT",
+      timeframe: "1h",
+      provider: "Binance Public Spot",
+      rawBars: bars,
+      maxStaleMinutes: 90,
+      nowMs,
+      sourceClassification: "LIVE",
+    });
+
+    const writesBeforeCycle = adapter.writeCount;
+    const cycleRes = await service.runAutonomousCycle("master-env", {
+      trigger: "SCHEDULER",
+      seriesOverride: [series],
+      nowMs,
+      flushImmediately: false,
+    });
+
+    assert.equal(cycleRes.ok, true, "Cycle must succeed");
+    assert.equal(service.isDirty("master-env"), true, "Account must be marked dirty in RAM");
+    assert.equal(adapter.writeCount, writesBeforeCycle, "RAM-first cycle must not write to storage immediately");
+
+    // 4. Flushing dirty state writes to storage and resets dirty flag
+    const flushedRes = await service.flushDirtyAccountsToStorage(true);
+    assert.equal(flushedRes.flushedAccounts, 1, "Must flush the dirty account");
+    assert.equal(service.isDirty("master-env"), false, "Account dirty flag must reset after flush");
+    assert.ok(adapter.writeCount > writesBeforeCycle, "Flush must persist state to storage");
+
+    // 5. Subsequent clean flush skips storage writes completely
+    const writesAfterFlush = adapter.writeCount;
+    const skippedRes = await service.flushDirtyAccountsToStorage(false);
+    assert.equal(skippedRes.flushedAccounts, 0, "Clean flush must skip");
+    assert.equal(adapter.writeCount, writesAfterFlush, "Skipped flush must not perform storage writes");
+  } finally {
+    if (originalEnvScheduler !== undefined) process.env.AAT_SCHEDULER_ACCOUNT_IDS = originalEnvScheduler;
+    if (originalEnvSingle !== undefined) process.env.AAT_SINGLE_OWNER_ACCOUNT_ID = originalEnvSingle;
   }
 });

@@ -35,16 +35,18 @@ import {
   Zap,
 } from "lucide-react";
 import { AatDeskPanels, type AatDeskSubTab } from "./AatDeskPanels";
-import type {
-  AatClosedTradeRecord,
-  AatConfig,
-  AatLedgerEntry,
-  AatModelVersionMeta,
-  AatOrderRecord,
-  AatPredictionRecord,
-  AatPromotionAuditRecord,
-  AatStatusPayload,
-  AatTrainingRunRecord,
+import { AatCalibrationPanel } from "./AatCalibrationPanel";
+import {
+  DEFAULT_AAT_LEARNING_CALIBRATION,
+  type AatClosedTradeRecord,
+  type AatConfig,
+  type AatLedgerEntry,
+  type AatModelVersionMeta,
+  type AatOrderRecord,
+  type AatPredictionRecord,
+  type AatPromotionAuditRecord,
+  type AatStatusPayload,
+  type AatTrainingRunRecord,
 } from "../aat/types";
 import {
   fetchAatLearning,
@@ -78,6 +80,7 @@ type AatSubPage =
   | "strategies"
   | "analytics"
   | "reports"
+  | "calibration"
   | "settings"
   | AatDeskSubTab;
 
@@ -166,6 +169,8 @@ export interface AatDashboardViewProps {
   onOpenTechDrawer?: () => void;
   onStatusLoaded?: (status: AatStatusPayload | null) => void;
   openDeskRequestNonce?: number;
+  openCalibrationRequestNonce?: number;
+  onOpenArena?: () => void;
 }
 
 export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
@@ -174,6 +179,8 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
   onOpenTechDrawer,
   onStatusLoaded,
   openDeskRequestNonce = 0,
+  openCalibrationRequestNonce = 0,
+  onOpenArena,
 }) => {
   const isFa = lang === "fa";
   const isAdvanced = uiMode === "advanced";
@@ -191,6 +198,12 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
       setPage("agent_desk");
     }
   }, [openDeskRequestNonce]);
+
+  useEffect(() => {
+    if (openCalibrationRequestNonce > 0) {
+      setPage("calibration");
+    }
+  }, [openCalibrationRequestNonce]);
 
   // Lazy tab details
   const [trades, setTrades] = useState<{ orders: AatOrderRecord[]; closedTrades: AatClosedTradeRecord[]; ledger: AatLedgerEntry[] } | null>(null);
@@ -376,11 +389,40 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
     }
   };
 
+  const handleManualResumeLearning = async () => {
+    if (!status) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const currentCal = status.config.learningCalibration ?? DEFAULT_AAT_LEARNING_CALIBRATION;
+      const next = await updateAatSettings({
+        learningCalibration: {
+          ...currentCal,
+          learningControlMode: "MANUAL",
+          manualLearningEnabled: true,
+        },
+      });
+      setStatus(next);
+      onStatusLoaded?.(next);
+      setNotice(
+        isFa
+          ? "حالت کنترل دستی فعال شد و یادگیری آنلاین بدون توقف خودکار ادامه می‌یابد."
+          : "Manual learning control enabled; online learning will continue without auto-pauses."
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to resume learning manually.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const primaryPages = useMemo<Array<{ id: AatSubPage; labelEn: string; labelFa: string }>>(
     () => [
       { id: "overview", labelEn: "Summary", labelFa: "خلاصه" },
       { id: "trading", labelEn: "Trades", labelFa: "معاملات" },
       { id: "learning", labelEn: "Performance & Learning", labelFa: "عملکرد و یادگیری" },
+      { id: "calibration", labelEn: "Calibration & Control", labelFa: "کالیبراسیون و کنترل یادگیری" },
       { id: "settings", labelEn: "Settings", labelFa: "تنظیمات" },
     ],
     []
@@ -534,21 +576,47 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
           </div>
         )}
         {status.learningDegraded && (
-          <div className="rounded-md border border-rm-amber/35 bg-rm-amber/15 px-3 py-2 text-xs text-rm-amber-ink flex items-center justify-between gap-2">
+          <div
+            data-testid="aat-drift-paused-banner"
+            className="rounded-md border border-rm-amber/35 bg-rm-amber/15 px-3 py-2 text-xs text-rm-amber-ink flex flex-wrap items-center justify-between gap-2"
+          >
             <span>
-              {isFa
-                ? "یادگیری خودکار موقتاً متوقف شده تا مدل در شرایط جدید بازار بررسی شود."
-                : "Auto-learning is temporarily paused to protect against market shift."}
+              {status.config.learningCalibration?.learningControlMode === "MANUAL"
+                ? isFa
+                  ? "یادگیری آنلاین به صورت دستی توسط شما متوقف شده است."
+                  : "Online learning is paused by your manual control setting."
+                : isFa
+                  ? "یادگیری خودکار موقتاً متوقف شده تا مدل در شرایط جدید بازار بررسی شود."
+                  : "Auto-learning is temporarily paused to protect against market shift."}
             </span>
-            {onOpenTechDrawer && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={onOpenTechDrawer}
-                className="text-[11px] font-medium text-rm-ink underline whitespace-nowrap shrink-0"
+                disabled={busy}
+                onClick={() => void handleManualResumeLearning()}
+                data-testid="aat-manual-resume-learning-btn"
+                className="rounded border border-rm-amber/50 bg-rm-surface px-2.5 py-1 text-[11px] font-semibold text-rm-ink hover:border-rm-accent hover:text-rm-accent disabled:opacity-50 whitespace-nowrap"
               >
-                {isFa ? "جزئیات فنی" : "Details"}
+                {isFa ? "ادامه دستی یادگیری" : "Resume Learning Manually"}
               </button>
-            )}
+              <button
+                type="button"
+                onClick={() => setPage("calibration")}
+                data-testid="aat-open-calibration-banner-btn"
+                className="rounded border border-rm-border bg-rm-header px-2.5 py-1 text-[11px] font-medium text-rm-ink hover:border-rm-accent whitespace-nowrap"
+              >
+                {isFa ? "تنظیم و کالیبراسیون" : "Calibrate Controls"}
+              </button>
+              {onOpenTechDrawer && (
+                <button
+                  type="button"
+                  onClick={onOpenTechDrawer}
+                  className="text-[11px] font-medium text-rm-ink underline whitespace-nowrap shrink-0"
+                >
+                  {isFa ? "جزئیات فنی" : "Details"}
+                </button>
+              )}
+            </div>
           </div>
         )}
         {isAdvanced && status.storageNotice && (
@@ -1218,16 +1286,38 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
         </div>
       )}
 
+      {/* TAB: CALIBRATION & LEARNING CONTROL STUDIO */}
+      {page === "calibration" && (
+        <AatCalibrationPanel
+          status={status}
+          lang={lang}
+          onStatusChange={(next) => {
+            setStatus(next);
+            onStatusLoaded?.(next);
+          }}
+          onOpenArena={onOpenArena}
+        />
+      )}
+
       {/* TAB 4: SETTINGS (Plain Persian Controls) */}
       {page === "settings" && (
         <div className="rounded-lg border border-rm-border bg-rm-surface p-4 space-y-4 text-xs">
-          <div className="flex items-center gap-2 text-rm-jade-ink">
-            <ShieldCheck className="h-4 w-4 shrink-0" />
-            <span>
-              {isFa
-                ? "محدودیت ایمنی فعال است: فقط معامله مجازی اسپات، بدون اهرم و بدون سفارش واقعی."
-                : "Safety lock active: Paper spot only, zero leverage, zero real orders."}
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-rm-jade-ink">
+              <ShieldCheck className="h-4 w-4 shrink-0" />
+              <span>
+                {isFa
+                  ? "محدودیت ایمنی فعال است: فقط معامله مجازی اسپات، بدون اهرم و بدون سفارش واقعی."
+                  : "Safety lock active: Paper spot only, zero leverage, zero real orders."}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPage("calibration")}
+              className="rounded border border-rm-border bg-rm-header px-2.5 py-1 text-[11px] font-medium text-rm-ink hover:border-rm-accent"
+            >
+              {isFa ? "رفتن به کالیبراسیون پارامترهای یادگیری" : "Open Learning Calibration Studio"}
+            </button>
           </div>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <label className="space-y-1">

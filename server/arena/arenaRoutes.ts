@@ -11,16 +11,18 @@ import type { Express, Request, Response } from "express";
 import type { AuthMiddlewareBundle } from "../authRoutes";
 import type { MlPersistenceAdapter } from "../ml/mlStore";
 import type { ArenaConfig } from "../../src/quant/arenaTypes";
+import type { ArenaAatEvaluator } from "../../src/quant/arenaEngine";
 import { ArenaStore } from "./arenaStore";
 import { ArenaService } from "./arenaService";
 
 export function registerArenaRoutes(
   app: Express,
   authGate: AuthMiddlewareBundle,
-  sharedStore: MlPersistenceAdapter
+  sharedStore: MlPersistenceAdapter,
+  getAatEvaluator?: () => ArenaAatEvaluator
 ): ArenaService {
   const store = new ArenaStore(sharedStore);
-  const service = new ArenaService(store);
+  const service = new ArenaService(store, getAatEvaluator);
   service.startBackgroundBackupLoop();
 
   app.get("/api/sim-arena/state", authGate.requireFullAuth, async (_req: Request, res: Response) => {

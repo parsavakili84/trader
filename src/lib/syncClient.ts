@@ -319,3 +319,90 @@ export async function clearCloudTrainingRuns(symbol: string): Promise<void> {
   });
   if (!res.ok) throw new Error("Failed to clear training runs.");
 }
+
+export interface CheckpointStatusResponse {
+  ok: boolean;
+  status: {
+    intervalMs: number;
+    lastFlushAtUtc: string | null;
+    isDirty: {
+      ml: boolean;
+      arena: boolean;
+      aat: boolean;
+    };
+    dirtyCounts: {
+      ml: number;
+      aat: number;
+    };
+    writeGuard: {
+      dayUtc: string;
+      dailyWrites: number;
+      dailyCheckpointWrites: number;
+      dailyHardLimit: number;
+      dailyCheckpointLimit: number;
+      minuteWrites: number;
+      minuteBurstLimit: number;
+      throttledCount: number;
+      cooldownUntilMs: number | null;
+      lastWriteAtUtc: string | null;
+    };
+  };
+  storageBackend: "firestore" | "local-fallback";
+}
+
+export async function fetchCheckpointStatus(): Promise<CheckpointStatusResponse> {
+  const res = await apiFetch("/api/sync/checkpoint-status", { method: "GET" });
+  const data = (await res.json().catch(() => null)) as CheckpointStatusResponse | null;
+  if (!res.ok || !data?.ok) {
+    throw new Error("Failed to fetch checkpoint status.");
+  }
+  return data;
+}
+
+export interface FlushAllResponse {
+  ok: boolean;
+  flushedAtUtc: string;
+  userDocsWritten: number;
+  serverFlush: {
+    flushedAtUtc: string;
+    reason: string;
+    ml: { flushedDocs: number; skippedClean?: boolean; throttled?: boolean };
+    arena: { flushed: boolean; skippedClean?: boolean; throttled?: boolean; error?: string };
+    aat: { flushedAccounts: number; skippedClean?: boolean; throttled?: boolean; errors?: Record<string, string> };
+  } | null;
+  storageBackend: "firestore" | "local-fallback";
+}
+
+export async function flushAllToCloud(
+  payload: import("./localSyncBuffer").ConsolidatedSyncPayload,
+  opts?: { keepalive?: boolean; useBeacon?: boolean }
+): Promise<FlushAllResponse> {
+  const json = JSON.stringify(payload);
+
+  if (opts?.useBeacon && typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+    const blob = new Blob([json], { type: "application/json" });
+    const queued = navigator.sendBeacon("/api/sync/flush-all", blob);
+    if (queued) {
+      return {
+        ok: true,
+        flushedAtUtc: new Date().toISOString(),
+        userDocsWritten: 0,
+        serverFlush: null,
+        storageBackend: "firestore",
+      };
+    }
+  }
+
+  const res = await apiFetch("/api/sync/flush-all", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: json,
+    keepalive: opts?.keepalive ?? false,
+  });
+
+  const data = (await res.json().catch(() => null)) as FlushAllResponse | null;
+  if (!res.ok || !data?.ok) {
+    throw new Error("Failed to flush data to cloud.");
+  }
+  return data;
+}
