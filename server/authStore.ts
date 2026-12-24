@@ -318,6 +318,10 @@ export class AuthAndSyncStore {
         this.backendMode = "firestore";
         this.storageNotice = null;
       } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        if (errMsg.includes("No document to update")) {
+          return await localOp();
+        }
         this.markFallback(err);
       }
     })();
@@ -570,7 +574,11 @@ export class AuthAndSyncStore {
     const now = new Date().toISOString();
     await this.runWithFallback(
       async (db) => {
-        await db.collection("appUsers").doc(userId).update({ lastLoginAt: now });
+        const ref = db.collection("appUsers").doc(userId);
+        const snap = await ref.get();
+        if (snap.exists) {
+          await ref.update({ lastLoginAt: now });
+        }
       },
       () => {
         if (this.localState.users[userId]) {
