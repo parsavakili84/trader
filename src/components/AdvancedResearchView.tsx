@@ -2,12 +2,14 @@ import React, { useState } from "react";
 import { CheckCircle2, XCircle, AlertTriangle, Shield } from "lucide-react";
 import type { AnalysisSnapshot, MarketRegime } from "../quant/types";
 import { GlossaryTerm } from "./GlossaryTerm";
+import { AdvancedBacktestAnalyticsPanel } from "./AdvancedBacktestAnalyticsPanel";
+import { loadPaperTrades } from "../quant/paperAndRisk";
 
 interface AdvancedResearchViewProps {
   snapshot: AnalysisSnapshot;
 }
 
-type ResearchSubTab = "outcomes" | "regime" | "governance";
+type ResearchSubTab = "outcomes" | "regime" | "governance" | "analytics";
 
 const REGIMES: MarketRegime[] = [
   "TRENDING_BULL",
@@ -43,6 +45,7 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
             { id: "outcomes" as const, label: "Outcomes & Calibration" },
             { id: "regime" as const, label: "Regime Matrix & Drift (PSI)" },
             { id: "governance" as const, label: "Champion vs. Shadow & Hygiene Log" },
+            { id: "analytics" as const, label: "Equity Curve & Drawdowns" },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -708,6 +711,15 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
             </div>
           </section>
         </div>
+      )}
+
+      {/* TAB 4: EQUITY CURVE & DRAWDOWNS */}
+      {subTab === "analytics" && (
+        <AdvancedBacktestAnalyticsPanel
+          trades={loadPaperTrades()}
+          initialBalance={10000}
+          lang="en"
+        />
       )}
     </div>
   );
