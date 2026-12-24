@@ -36,7 +36,7 @@ export interface MlPersistenceAdapter {
   ) => Promise<void>;
   deleteUserSubDoc(userId: string, sub: string, docId: string): Promise<void>;
   listUserSubCollection(userId: string, sub: string): Promise<Array<{ id: string; data: Record<string, unknown> }>>;
-  getStatus(): Promise<{ storageBackend: "firestore" | "local-fallback"; storageNotice: string | null }>;
+  getStatus(): Promise<{ storageBackend: "turso" | "firestore" | "local-fallback"; storageNotice: string | null }>;
 }
 
 const MODELS_SUB = "ml_models";

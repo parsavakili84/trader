@@ -104,10 +104,10 @@ export class AatStore {
   async checkProductionDurability(): Promise<{
     ok: boolean;
     reason: string | null;
-    storageBackend: "firestore" | "local-fallback";
+    storageBackend: "turso" | "firestore" | "local-fallback";
     storageNotice: string | null;
   }> {
-    let st: { storageBackend: "firestore" | "local-fallback"; storageNotice: string | null };
+    let st: { storageBackend: "turso" | "firestore" | "local-fallback"; storageNotice: string | null };
     try {
       st = await this.store.getStatus();
     } catch (err) {
@@ -122,11 +122,11 @@ export class AatStore {
     const isProdServer =
       process.env.NODE_ENV === "production" && process.env.MARKET_RADAR_ELECTRON !== "1";
     const allowEphemeral = process.env.AAT_ALLOW_EPHEMERAL_FALLBACK === "1";
-    if (isProdServer && !allowEphemeral && st.storageBackend !== "firestore") {
+    if (isProdServer && !allowEphemeral && st.storageBackend !== "firestore" && st.storageBackend !== "turso") {
       return {
         ok: false,
         reason:
-          "Production AAT requires durable Firestore persistence. Configure GOOGLE_APPLICATION_CREDENTIALS or set AAT_ALLOW_EPHEMERAL_FALLBACK=1 for non-durable testing.",
+          "Production AAT requires durable Turso or Firestore persistence. Configure TURSO_DATABASE_URL and TURSO_AUTH_TOKEN (or GOOGLE_APPLICATION_CREDENTIALS) or set AAT_ALLOW_EPHEMERAL_FALLBACK=1 for non-durable testing.",
         storageBackend: st.storageBackend,
         storageNotice: st.storageNotice,
       };

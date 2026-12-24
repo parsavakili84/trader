@@ -298,7 +298,7 @@ export interface ArenaLossPoint {
 
 export interface ArenaStatePayload {
   schemaVersion: number;
-  storageBackend: "firestore" | "local-fallback";
+  storageBackend: "turso" | "firestore" | "local-fallback";
   storageNotice: string | null;
   realDataOnly: true;
   config: ArenaConfig;

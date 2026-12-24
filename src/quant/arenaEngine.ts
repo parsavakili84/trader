@@ -2109,7 +2109,7 @@ export class TradingArenaEngine {
   }
 
   public toApiPayload(opts: {
-    storageBackend: "firestore" | "local-fallback";
+    storageBackend: "turso" | "firestore" | "local-fallback";
     storageNotice: string | null;
     isTickRunning: boolean;
   }): ArenaStatePayload {

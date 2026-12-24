@@ -2653,7 +2653,7 @@ export class AutonomousTraderEngine {
   public toStatusPayload(opts: {
     accountId?: string;
     recoveryState?: AatRecoveryState;
-    storageBackend: "firestore" | "local-fallback";
+    storageBackend: "turso" | "firestore" | "local-fallback";
     storageNotice: string | null;
     isCycleRunning: boolean;
     schedulerHealth?: AatStatusPayload["schedulerHealth"];

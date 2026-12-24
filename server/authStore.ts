@@ -17,7 +17,7 @@ import {
   type LockoutRecord,
 } from "./authSecurity";
 
-export type StorageBackendMode = "firestore" | "local-fallback";
+export type StorageBackendMode = "turso" | "firestore" | "local-fallback";
 export type UserRole = "admin" | "member";
 
 export interface StoredUserRecord {
@@ -349,6 +349,177 @@ export class FirestoreWriteGuard {
   }
 }
 
+export function stripUndefined<T>(value: T): T {
+  if (value === undefined) return null as unknown as T;
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    return value.map((v) => stripUndefined(v)) as unknown as T;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (v !== undefined) {
+      out[k] = stripUndefined(v);
+    }
+  }
+  return out as T;
+}
+
+export class TursoKvFirestoreAdapter implements FirestoreLike {
+  constructor(public readonly client: import("@libsql/client").Client) {}
+
+  async getDoc(
+    collection: string,
+    docId: string
+  ): Promise<{ exists: boolean; data: () => Record<string, unknown> | undefined }> {
+    const res = await this.client.execute({
+      sql: "SELECT data FROM kv_store WHERE collection = ? AND doc_id = ?",
+      args: [collection, docId],
+    });
+    if (res.rows.length === 0) {
+      return { exists: false, data: () => undefined };
+    }
+    const raw = res.rows[0].data;
+    if (typeof raw !== "string") {
+      return { exists: false, data: () => undefined };
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      return { exists: true, data: () => parsed };
+    } catch {
+      return { exists: false, data: () => undefined };
+    }
+  }
+
+  async setDoc(
+    collection: string,
+    docId: string,
+    data: Record<string, unknown>,
+    opts?: { merge?: boolean }
+  ): Promise<void> {
+    const cleanData = stripUndefined(data);
+    let finalData = cleanData;
+    if (opts?.merge) {
+      const prev = await this.getDoc(collection, docId);
+      if (prev.exists) {
+        finalData = { ...(prev.data() ?? {}), ...cleanData };
+      }
+    }
+    const nowIso = new Date().toISOString();
+    await this.client.execute({
+      sql: "INSERT OR REPLACE INTO kv_store (collection, doc_id, data, updated_at) VALUES (?, ?, ?, ?)",
+      args: [collection, docId, JSON.stringify(finalData), nowIso],
+    });
+  }
+
+  async updateDoc(
+    collection: string,
+    docId: string,
+    data: Record<string, unknown>
+  ): Promise<void> {
+    const prev = await this.getDoc(collection, docId);
+    if (!prev.exists) {
+      throw new Error("5 NOT_FOUND: No document to update");
+    }
+    const cleanData = stripUndefined(data);
+    const finalData = { ...(prev.data() ?? {}), ...cleanData };
+    const nowIso = new Date().toISOString();
+    await this.client.execute({
+      sql: "INSERT OR REPLACE INTO kv_store (collection, doc_id, data, updated_at) VALUES (?, ?, ?, ?)",
+      args: [collection, docId, JSON.stringify(finalData), nowIso],
+    });
+  }
+
+  async deleteDoc(collection: string, docId: string): Promise<void> {
+    await this.client.execute({
+      sql: "DELETE FROM kv_store WHERE collection = ? AND doc_id = ?",
+      args: [collection, docId],
+    });
+  }
+
+  async listCollection(
+    collection: string
+  ): Promise<{ docs: Array<{ id: string; data: () => Record<string, unknown> }> }> {
+    const res = await this.client.execute({
+      sql: "SELECT doc_id, data FROM kv_store WHERE collection = ? ORDER BY doc_id ASC",
+      args: [collection],
+    });
+    return {
+      docs: res.rows.map((r) => {
+        let parsed: Record<string, unknown> = {};
+        try {
+          parsed = typeof r.data === "string" ? JSON.parse(r.data) : {};
+        } catch {}
+        return {
+          id: String(r.doc_id),
+          data: () => parsed,
+        };
+      }),
+    };
+  }
+
+  collection(name: string) {
+    const self = this;
+    return {
+      doc(docId: string) {
+        const docRef = {
+          _collection: name,
+          _docId: docId,
+          get: () => self.getDoc(name, docId),
+          set: (data: Record<string, unknown>, opts?: { merge?: boolean }) => self.setDoc(name, docId, data, opts),
+          update: (data: Record<string, unknown>) => self.updateDoc(name, docId, data),
+          delete: () => self.deleteDoc(name, docId),
+          collection(subName: string) {
+            const subCol = `${name}::${docId}::${subName}`;
+            return {
+              _collection: subCol,
+              doc(subDocId: string) {
+                return {
+                  _collection: subCol,
+                  _docId: subDocId,
+                  get: () => self.getDoc(subCol, subDocId),
+                  set: (data: Record<string, unknown>, opts?: { merge?: boolean }) => self.setDoc(subCol, subDocId, data, opts),
+                  delete: () => self.deleteDoc(subCol, subDocId),
+                };
+              },
+              get: () => self.listCollection(subCol),
+            };
+          },
+        };
+        return docRef;
+      },
+      get: () => self.listCollection(name),
+    };
+  }
+
+  batch(): FirestoreBatchLike {
+    const self = this;
+    const ops: Array<{ docRef: { _collection?: string; _docId?: string }; data: Record<string, unknown>; opts?: { merge?: boolean } }> = [];
+    return {
+      set(docRef: unknown, data: Record<string, unknown>, opts?: { merge?: boolean }) {
+        ops.push({ docRef: docRef as { _collection?: string; _docId?: string }, data, opts });
+      },
+      async commit() {
+        if (ops.length === 0) return;
+        const nowIso = new Date().toISOString();
+        const stmts: import("@libsql/client").InStatement[] = [];
+        for (const op of ops) {
+          const col = op.docRef._collection;
+          const id = op.docRef._docId;
+          if (!col || !id) continue;
+          const safeData = stripUndefined(op.data);
+          stmts.push({
+            sql: "INSERT OR REPLACE INTO kv_store (collection, doc_id, data, updated_at) VALUES (?, ?, ?, ?)",
+            args: [col, id, JSON.stringify(safeData), nowIso],
+          });
+        }
+        if (stmts.length > 0) {
+          await self.client.batch(stmts, "write");
+        }
+      },
+    };
+  }
+}
+
 interface FirestoreBatchLike {
   set(ref: unknown, data: Record<string, unknown>, opts?: { merge?: boolean }): unknown;
   commit(): Promise<unknown>;
@@ -356,6 +527,7 @@ interface FirestoreBatchLike {
 
 export class AuthAndSyncStore {
   private db: (FirestoreLike & { batch?: () => FirestoreBatchLike }) | null = null;
+  private tursoClient: import("@libsql/client").Client | null = null;
   private initPromise: Promise<void> | null = null;
   private backendMode: StorageBackendMode = "firestore";
   private storageNotice: string | null = null;
@@ -447,14 +619,58 @@ export class AuthAndSyncStore {
     return resolveProjectConfigFromEnv(process.env, firebaseConfig);
   }
 
+  setTursoClientForTesting(client: import("@libsql/client").Client | null): void {
+    if (client) {
+      this.tursoClient = client;
+      this.db = new TursoKvFirestoreAdapter(client);
+      this.backendMode = "turso";
+      this.storageNotice = null;
+    } else {
+      this.tursoClient = null;
+      this.db = null;
+      this.backendMode = "local-fallback";
+    }
+  }
+
   async ensureInitialized(): Promise<void> {
     if (this.db || this.backendMode === "local-fallback") return;
     if (this.initPromise) return this.initPromise;
 
     this.initPromise = (async () => {
+      // 1. Primary Backend: Turso (libSQL) cloud database
+      const tursoUrl = process.env.TURSO_DATABASE_URL?.trim();
+      const tursoAuthToken = process.env.TURSO_AUTH_TOKEN?.trim();
+
+      if (tursoUrl && tursoAuthToken) {
+        try {
+          const { createClient } = await import("@libsql/client");
+          const client = createClient({
+            url: tursoUrl,
+            authToken: tursoAuthToken,
+          });
+          await client.execute(`CREATE TABLE IF NOT EXISTS kv_store (
+            collection TEXT NOT NULL,
+            doc_id TEXT NOT NULL,
+            data TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (collection, doc_id)
+          )`);
+          this.tursoClient = client;
+          this.db = new TursoKvFirestoreAdapter(client);
+          this.backendMode = "turso";
+          this.storageNotice = null;
+          console.log("[authStore] Connected to Turso (libSQL) database as primary cloud persistence");
+          return;
+        } catch (tursoErr) {
+          const msg = tursoErr instanceof Error ? tursoErr.message : String(tursoErr);
+          console.error("[authStore] Turso initialization failed, attempting Firestore fallback:", msg);
+        }
+      }
+
+      // 2. Secondary Fallback: Firestore via firebase-admin
       const { projectId, databaseId } = this.resolveProjectConfig();
       if (!projectId || projectId === "remixed-project-id") {
-        this.markFallback("Firebase projectId not configured");
+        this.markFallback("Neither Turso nor Firebase configured");
         return;
       }
 
@@ -521,6 +737,21 @@ export class AuthAndSyncStore {
     writeBudget?: { count: number; priority: WritePriority }
   ): Promise<T> {
     await this.ensureInitialized();
+    // 1. Primary Turso Backend: Direct execution without Firestore quota limits
+    if (this.db && this.backendMode === "turso") {
+      try {
+        return await firestoreOp(this.db);
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        if (errMsg.includes("No document to update")) {
+          return await localOp();
+        }
+        console.error("[authStore] Turso database operation error:", errMsg);
+        return await localOp();
+      }
+    }
+
+    // 2. Secondary Firestore Backend: Enforces rate guard & 15m cooldown
     if (this.db && this.backendMode === "firestore") {
       if (writeBudget && writeBudget.count > 0) {
         const guardRes = this.writeGuard.tryConsume(writeBudget.count, writeBudget.priority);
@@ -544,6 +775,8 @@ export class AuthAndSyncStore {
         this.markFallback(err);
       }
     }
+
+    // 3. Fallback Local File Backend
     return await localOp();
   }
 

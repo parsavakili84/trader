@@ -863,7 +863,7 @@ export interface AatStatusPayload {
   accountId?: string;
   recoveryState?: AatRecoveryState;
   stateVersion?: number;
-  storageBackend: "firestore" | "local-fallback";
+  storageBackend: "turso" | "firestore" | "local-fallback";
   storageNotice: string | null;
   isCycleRunning: boolean;
   config: AatConfig;

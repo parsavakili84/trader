@@ -255,16 +255,16 @@ export class AatService {
     ctx.engine.stateVersion = saved.stateVersion;
   }
 
-  private async storageMeta(): Promise<{ backend: "firestore" | "local-fallback"; notice: string | null }> {
+  private async storageMeta(): Promise<{ backend: "turso" | "firestore" | "local-fallback"; notice: string | null }> {
     const st = await this.store.getStatus();
-    if (st.storageBackend === "firestore") {
-      return { backend: "firestore", notice: st.storageNotice };
+    if (st.storageBackend === "turso" || st.storageBackend === "firestore") {
+      return { backend: st.storageBackend, notice: st.storageNotice };
     }
     return {
       backend: "local-fallback",
       notice:
         st.storageNotice ||
-        "Running on local fallback file storage (configure Firestore for durable cloud persistence).",
+        "Running on local fallback file storage (configure Turso or Firestore for durable cloud persistence).",
     };
   }
 
@@ -1003,7 +1003,7 @@ export class AatService {
           accountId,
           this.workerId,
           leaseRes.lease.fencingToken,
-          Date.now()
+          nowMs
         );
         if (!leaseStillValid) {
           // Roll back in-memory state to pre-cycle snapshot so RAM matches durable storage
