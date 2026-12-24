@@ -28,6 +28,19 @@ import {
   type RiskCalcSettings,
 } from "../quant/paperAndRisk";
 import { ExecutiveToolsDrawer } from "./ExecutiveToolsDrawer";
+import type { ArenaPosition } from "../quant/arenaTypes";
+
+export interface ArenaChampionAdvisoryInfo {
+  agentName: string;
+  agentNameFa: string;
+  generation: number;
+  returnPct: number;
+  symbol: string;
+  activePosition: ArenaPosition | null;
+  lastAction: string | null;
+  ruinRiskPct: number | null;
+  agreesWithVerdict: boolean | null;
+}
 
 interface ExecutiveDecisionBannerProps {
   snapshot: AnalysisSnapshot;
@@ -41,6 +54,9 @@ interface ExecutiveDecisionBannerProps {
   onClosePaperTrade?: (tradeId: string) => void;
   onClearClosedTrades?: () => void;
   crossRisk?: CrossAssetRiskMetrics | null;
+  arenaChampion?: ArenaChampionAdvisoryInfo | null;
+  onOpenArena?: () => void;
+  onInspectChampionPosition?: (pos: ArenaPosition) => void;
 }
 
 export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = ({
@@ -55,6 +71,9 @@ export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = (
   onClosePaperTrade,
   onClearClosedTrades,
   crossRisk,
+  arenaChampion,
+  onOpenArena,
+  onInspectChampionPosition,
 }) => {
   const isFa = lang === "fa";
   const verdict: ExecutiveVerdict = synthesizeExecutiveVerdict({
@@ -399,6 +418,89 @@ export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = (
           </span>
         </div>
       </div>
+
+      {/* 4.5. Advisory-Only Arena Champion Cross-Check Strip (does not alter deterministic verdict) */}
+      {arenaChampion && (
+        <div
+          data-testid="arena-champion-advisory-badge"
+          className="mt-2 rounded-lg border border-sky-500/25 bg-sky-950/15 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2"
+        >
+          <div className="flex flex-wrap items-center gap-2 text-slate-200 min-w-0">
+            <Sparkles className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+            <span className="font-semibold text-sky-200">
+              {isFa
+                ? `قهرمان آرنا (نسل #${arenaChampion.generation} · ${arenaChampion.agentNameFa}):`
+                : `Arena Champion (Gen #${arenaChampion.generation} · ${arenaChampion.agentName}):`}
+            </span>
+            {arenaChampion.activePosition ? (
+              <span dir="ltr" className="font-mono tabular-nums text-[11px] flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`font-semibold ${
+                    arenaChampion.activePosition.side === "LONG" ? "text-emerald-300" : "text-rose-300"
+                  }`}
+                >
+                  {arenaChampion.activePosition.side} {arenaChampion.activePosition.symbol}
+                </span>
+                <span className="text-slate-400">
+                  @ {arenaChampion.activePosition.entryPrice.toLocaleString("en-US", { maximumFractionDigits: 5 })}
+                </span>
+                <span
+                  className={
+                    arenaChampion.activePosition.unrealizedR >= 0 ? "text-emerald-400" : "text-rose-400"
+                  }
+                >
+                  {arenaChampion.activePosition.unrealizedR >= 0 ? "+" : ""}
+                  {arenaChampion.activePosition.unrealizedR.toFixed(2)}R
+                </span>
+                <span className="text-slate-500">· {arenaChampion.activePosition.leverage}x</span>
+              </span>
+            ) : (
+              <span dir="ltr" className="font-mono text-[11px] text-slate-300">
+                {arenaChampion.lastAction ?? "FLAT"}
+                {arenaChampion.ruinRiskPct !== null ? ` · Ruin ${arenaChampion.ruinRiskPct.toFixed(0)}%` : ""}
+              </span>
+            )}
+            {arenaChampion.agreesWithVerdict !== null && (
+              <span
+                className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                  arenaChampion.agreesWithVerdict
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                    : "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                }`}
+              >
+                {arenaChampion.agreesWithVerdict
+                  ? isFa
+                    ? "هم‌جهت (مشورتی)"
+                    : "Agrees · Advisory"
+                  : isFa
+                    ? "خلاف جهت (مشورتی)"
+                    : "Diverges · Advisory"}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {arenaChampion.activePosition && onInspectChampionPosition && (
+              <button
+                type="button"
+                onClick={() => onInspectChampionPosition(arenaChampion.activePosition!)}
+                className="rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-200 hover:bg-sky-500/20 transition-colors whitespace-nowrap"
+              >
+                {isFa ? "نمایش روی چارت" : "Plot on Chart"}
+              </button>
+            )}
+            {onOpenArena && (
+              <button
+                type="button"
+                onClick={onOpenArena}
+                className="rounded border border-slate-700 bg-[#0D131D] px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:border-slate-500 hover:text-white transition-colors whitespace-nowrap"
+              >
+                {isFa ? "ورود به آرنا" : "Open Arena"}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* 5. Collapsible Risk/Lot Calculator & Auto Paper Positions Drawer */}
       {riskSettings && onUpdateRiskSettings && paperTrades && paperSummary && onClosePaperTrade && onClearClosedTrades && (

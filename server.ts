@@ -15,6 +15,7 @@ import { GoogleGenAI } from "@google/genai";
 import type { OhlcBar, Timeframe, Venue } from "./src/quant/types";
 import { registerAuthAndSyncRoutes } from "./server/authRoutes";
 import { registerMlRoutes } from "./server/ml/mlRoutes";
+import { registerArenaRoutes } from "./server/arena/arenaRoutes";
 import { isAllowedRequestOrigin } from "./server/authSecurity";
 
 declare const __dirname: string | undefined;
@@ -574,8 +575,12 @@ async function createServer() {
   // Durable ML/NN persistence (Firestore + local fallback), sharing the SAME
   // store (single firebase-admin app) as the auth/sync routes.
   registerMlRoutes(app, authGate, authGate.store);
+  // Autonomous Real-Market Multi-Generation Deep RL Trading Arena
+  const arenaService = registerArenaRoutes(app, authGate, authGate.store);
 
   const handleHealthCheck = (_req: Request, res: Response) => {
+    // Non-blocking heartbeat wakeup: returns in <5ms, NEVER exposes user/arena data.
+    arenaService.wakeFromHealthPing(true);
     res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate, max-age=0");
     res.setHeader("Pragma", "no-cache");
     res.setHeader("Expires", "0");

@@ -360,6 +360,44 @@ export async function testSmtpConnection(
   }
 }
 
+export async function sendArenaAlertEmail(params: {
+  subject: string;
+  title: string;
+  bodyLines: string[];
+  accent?: "emerald" | "rose" | "amber" | "sky";
+}): Promise<{ ok: boolean; messageId?: string; error?: string }> {
+  if (!isSmtpConfigured()) {
+    return { ok: false, error: "Email server is not configured in environment secrets." };
+  }
+  const toAdmin = resolveAdminEmail();
+  if (!toAdmin) {
+    return { ok: false, error: "Admin email (NOTIFY_EMAIL or APP_ADMIN_EMAIL) is not configured." };
+  }
+  const colorMap: Record<NonNullable<typeof params.accent>, string> = {
+    emerald: "#10B981",
+    rose: "#F43F5E",
+    amber: "#F59E0B",
+    sky: "#38BDF8",
+  };
+  const accentHex = colorMap[params.accent ?? "sky"];
+  const safeLines = params.bodyLines.map((l) => `<p style="margin:6px 0;color:#CBD5E1;font-size:13px;line-height:1.5;">${escapeHtml(l)}</p>`).join("");
+  const html = `
+<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:24px;background:#0B0F17;font-family:sans-serif;color:#E2E8F0;">
+  <div style="max-width:540px;margin:0 auto;background:#131A26;border:1px solid #1E293B;border-top:3px solid ${accentHex};border-radius:10px;padding:24px;">
+    <h2 style="margin:0 0 12px;color:${accentHex};font-size:18px;">${escapeHtml(params.title)}</h2>
+    ${safeLines}
+    <p style="font-size:11px;color:#64748B;margin:18px 0 0;border-top:1px solid #1E293B;padding-top:10px;">
+      Market Radar AI Trading Arena (simulation on real market prices — not financial advice).
+    </p>
+  </div>
+</body>
+</html>`;
+  const text = `${params.title}\n\n${params.bodyLines.join("\n")}\n\nMarket Radar AI Trading Arena (simulation on real market prices — not financial advice).`;
+  return dispatchEmail({ to: toAdmin, subject: params.subject, text, html });
+}
+
 function escapeHtml(val: string): string {
   return String(val)
     .replace(/&/g, "&amp;")

@@ -29,6 +29,7 @@ import type {
   AuditedSignalRow,
   ConfluenceVerdict,
 } from "../quant/types";
+import type { ArenaPosition } from "../quant/arenaTypes";
 
 type LayerPreset = "clean" | "mirza" | "ifvg" | "liquidity" | "all";
 
@@ -50,6 +51,9 @@ interface CandlestickChartProps {
   onClearAlertHighlight?: () => void;
   highlightedAuditSignal?: AuditedSignalRow | null;
   onClearAuditHighlight?: () => void;
+  arenaChampionPosition?: ArenaPosition | null;
+  highlightedArenaTrade?: ArenaPosition | null;
+  onClearArenaHighlight?: () => void;
   lang?: "en" | "fa";
   drawingsSyncNonce?: number;
   onDrawingsCommitted?: (symbol: string, timeframe: string, drawings: ChartDrawing[]) => void;
@@ -78,6 +82,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   onClearAlertHighlight,
   highlightedAuditSignal = null,
   onClearAuditHighlight,
+  arenaChampionPosition = null,
+  highlightedArenaTrade = null,
+  onClearArenaHighlight,
   lang = "en",
   drawingsSyncNonce = 0,
   onDrawingsCommitted,
@@ -100,6 +107,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const [showMirzaOb, setShowMirzaOb] = useState(false);
   const [showRsiPane, setShowRsiPane] = useState(false);
   const [showPredictCone, setShowPredictCone] = useState(true);
+  const [showArenaOverlay, setShowArenaOverlay] = useState(true);
 
   const [visibleCount, setVisibleCount] = useState(95);
   const [panOffset, setPanOffset] = useState(0);
@@ -268,6 +276,25 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     setPanOffset(nextOffset);
   }, [highlightedAuditSignal, snapshot.bars.length]);
 
+  // Auto-pan chart if user clicks an Arena trade to inspect entry/SL/TP
+  useEffect(() => {
+    if (!highlightedArenaTrade || snapshot.bars.length === 0) return;
+    if (highlightedArenaTrade.symbol !== snapshot.symbol) return;
+    const bars = snapshot.bars;
+    let bestIdx = bars.length - 1;
+    let bestDiff = Infinity;
+    for (let i = 0; i < bars.length; i++) {
+      const diff = Math.abs(bars[i].time - highlightedArenaTrade.openedBarTime);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    const total = bars.length;
+    const targetEnd = Math.min(total, bestIdx + 36);
+    setPanOffset(Math.max(0, total - targetEnd));
+  }, [highlightedArenaTrade, snapshot.bars, snapshot.symbol]);
+
   // Responsive ResizeObserver
   useEffect(() => {
     const el = containerRef.current;
@@ -366,6 +393,18 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         highlightedAuditSignal.target2R
       );
     }
+    const activeArenaPlot =
+      highlightedArenaTrade && highlightedArenaTrade.symbol === snapshot.symbol
+        ? highlightedArenaTrade
+        : showArenaOverlay && arenaChampionPosition && arenaChampionPosition.symbol === snapshot.symbol
+          ? arenaChampionPosition
+          : null;
+    if (activeArenaPlot) {
+      expandBound(activeArenaPlot.entryPrice);
+      expandBound(activeArenaPlot.stopPrice);
+      expandBound(activeArenaPlot.takeProfitPrice);
+      if (activeArenaPlot.exitPrice) expandBound(activeArenaPlot.exitPrice);
+    }
     if (showVolumeProfile && snapshot.volumeProfile.bins.length > 0) {
       minP = Math.min(minP, snapshot.volumeProfile.val);
       maxP = Math.max(maxP, snapshot.volumeProfile.vah);
@@ -415,6 +454,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     unifiedVerdict,
     highlightedAlert,
     highlightedAuditSignal,
+    arenaChampionPosition,
+    highlightedArenaTrade,
+    showArenaOverlay,
+    snapshot.symbol,
     showVolumeProfile,
     snapshot.volumeProfile,
   ]);
@@ -1201,6 +1244,85 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       }
     }
 
+    // 14.5. Arena Trade Inspection / Advisory Champion Overlay
+    const arenaTradeToDraw =
+      highlightedArenaTrade && highlightedArenaTrade.symbol === snapshot.symbol
+        ? { trade: highlightedArenaTrade, focused: true }
+        : !highlightedAuditSignal &&
+            showArenaOverlay &&
+            arenaChampionPosition &&
+            arenaChampionPosition.symbol === snapshot.symbol
+          ? { trade: arenaChampionPosition, focused: false }
+          : null;
+
+    if (arenaTradeToDraw) {
+      const { trade: at, focused } = arenaTradeToDraw;
+      let entryIdx = totalBars - 1;
+      let bestDiff = Infinity;
+      for (let i = 0; i < totalBars; i++) {
+        const d = Math.abs(bars[i].time - at.openedBarTime);
+        if (d < bestDiff) {
+          bestDiff = d;
+          entryIdx = i;
+        }
+      }
+      const xStart =
+        entryIdx >= startIdx && entryIdx < endIdx
+          ? Math.round(idxToX(entryIdx)) + 0.5
+          : padLeft + 4;
+      const xEnd = padLeft + plotW;
+
+      if (focused && entryIdx >= startIdx && entryIdx < endIdx) {
+        ctx.save();
+        ctx.strokeStyle = at.side === "LONG" ? "rgba(16,185,129,0.55)" : "rgba(244,63,94,0.55)";
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(xStart, padTop);
+        ctx.lineTo(xStart, padTop + priceHeight);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      const drawArenaSeg = (price: number, color: string, label: string, dash: number[], lw: number) => {
+        if (!Number.isFinite(price) || price <= 0) return;
+        const y = Math.round(priceToY(price)) + 0.5;
+        if (y < padTop + 4 || y > padTop + priceHeight - 4) return;
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = lw;
+        ctx.setLineDash(dash);
+        ctx.beginPath();
+        ctx.moveTo(xStart, y);
+        ctx.lineTo(xEnd, y);
+        ctx.stroke();
+        ctx.restore();
+
+        const tag = `${label} ${fmtPrice(price)}`;
+        ctx.font = focused
+          ? "bold 10px ui-monospace, SFMono-Regular, Menlo, monospace"
+          : "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+        const tw = ctx.measureText(tag).width + 8;
+        const lx = Math.max(padLeft + 4, xStart + 4);
+        ctx.fillStyle = "rgba(11, 15, 20, 0.88)";
+        ctx.fillRect(lx, y - 13, tw, 13);
+        ctx.fillStyle = color;
+        ctx.textAlign = "left";
+        ctx.fillText(tag, lx + 4, y - 3.5);
+      };
+
+      const prefix = focused ? "AI" : "CHAMP";
+      drawArenaSeg(at.entryPrice, "#38BDF8", `${prefix} ${at.side} ENTRY`, focused ? [] : [5, 4], focused ? 1.8 : 1.15);
+      drawArenaSeg(at.stopPrice, "#F43F5E", `${prefix} SL${at.trailingActive ? " (TRAIL)" : ""}`, [6, 3], focused ? 1.6 : 1.1);
+      drawArenaSeg(at.takeProfitPrice, "#10B981", `${prefix} TP`, [5, 3], focused ? 1.6 : 1.1);
+      if (focused && at.liquidationPrice > 0 && at.liquidationPrice < at.entryPrice * 5) {
+        drawArenaSeg(at.liquidationPrice, "#F59E0B", "AI LIQ", [2, 3], 1.2);
+      }
+      if (focused && at.exitPrice && at.exitPrice > 0) {
+        drawArenaSeg(at.exitPrice, "#E2E8F0", `EXIT (${at.status})`, [3, 2], 1.4);
+      }
+    }
+
     // 15. Dashed Current-Price Line + Highlighted Right-Axis Price Pill
     const lastClosed = bars[totalBars - 1];
     if (lastClosed) {
@@ -1553,6 +1675,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     unifiedVerdict,
     highlightedAlert,
     highlightedAuditSignal,
+    arenaChampionPosition,
+    highlightedArenaTrade,
+    showArenaOverlay,
     hoverIdx,
     hoverCoords,
     snapshot,
@@ -1775,7 +1900,18 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-          {highlightedAuditSignal && onClearAuditHighlight ? (
+          {highlightedArenaTrade && onClearArenaHighlight ? (
+            <button
+              type="button"
+              data-testid="clear-arena-focus-btn"
+              onClick={onClearArenaHighlight}
+              className="rounded border border-sky-500/60 bg-sky-500/20 px-2 py-0.5 text-[11px] text-sky-200 hover:bg-sky-500/30 mr-1 whitespace-nowrap"
+            >
+              {isFa
+                ? `لغو تمرکز معامله AI (${highlightedArenaTrade.side} ${highlightedArenaTrade.symbol})`
+                : `Clear AI Trade (${highlightedArenaTrade.side} ${highlightedArenaTrade.symbol})`}
+            </button>
+          ) : highlightedAuditSignal && onClearAuditHighlight ? (
             <button
               type="button"
               onClick={onClearAuditHighlight}
@@ -1810,6 +1946,20 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                   : "Trade Levels Hidden"}
             </span>
           ) : null}
+          {arenaChampionPosition && arenaChampionPosition.symbol === snapshot.symbol && !highlightedArenaTrade && (
+            <button
+              type="button"
+              onClick={() => setShowArenaOverlay((v) => !v)}
+              data-testid="toggle-arena-overlay-btn"
+              className={`rounded border px-2 py-0.5 text-[10.5px] mr-1 whitespace-nowrap transition-colors ${
+                showArenaOverlay
+                  ? "border-sky-500/50 bg-sky-500/15 text-sky-200"
+                  : "border-slate-800 bg-[#0D131D] text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              {isFa ? "لایه قهرمان AI" : "AI Champ"}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setVisibleCount((c) => Math.max(35, c - 20))}

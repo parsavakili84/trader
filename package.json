@@ -14,7 +14,7 @@
     "build": "vite build && npm run build:server && tsc --noEmit",
     "start": "tsx server.ts",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/quant/quant.test.ts src/quant/mlPipeline.test.ts server/authSecurity.test.ts",
+    "test": "tsx --test src/quant/quant.test.ts src/quant/mlPipeline.test.ts src/quant/arena.test.ts server/authSecurity.test.ts",
     "electron:dev": "vite --host 127.0.0.1 --port 5173",
     "dist:win": "npm run build && electron-builder --win nsis portable"
   },

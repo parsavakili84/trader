@@ -148,13 +148,17 @@ import { HistoricalTrainingPanel } from "./components/HistoricalTrainingPanel";
 import { MtfAlignmentStrip } from "./components/MtfAlignmentStrip";
 import { WatchlistRadarStrip } from "./components/WatchlistRadarStrip";
 import { MultiAssetQuantPanel } from "./components/MultiAssetQuantPanel";
+import { TradingArenaView } from "./components/TradingArenaView";
+import { fetchArenaState } from "./lib/arenaApi";
+import type { ArenaChampionAdvisoryInfo } from "./components/ExecutiveDecisionBanner";
+import type { ArenaPosition, ArenaStatePayload } from "./quant/arenaTypes";
 
 const STORAGE_KEY = "market_radar_config_v2";
 const NOTIF_SETTINGS_KEY = "market_radar_notif_settings_v1";
 const LANG_STORAGE_KEY = "market_radar_lang_v1";
 const WORKSPACE_TAB_KEY = "market_radar_tab_v1";
 
-const VALID_WORKSPACE_TABS: WorkspaceTab[] = ["overview", "ai_history", "smc_macro", "research"];
+const VALID_WORKSPACE_TABS: WorkspaceTab[] = ["overview", "arena", "ai_history", "smc_macro", "research"];
 
 const DEFAULT_NOTIF_SETTINGS: NotificationSettings = {
   minTier: "TIER_1_AND_2",
@@ -285,6 +289,10 @@ export const App: React.FC = () => {
   const [snapshot, setSnapshot] = useState<AnalysisSnapshot | null>(null);
   const [highlightedAlertId, setHighlightedAlertId] = useState<string | null>(null);
   const [highlightedAuditRow, setHighlightedAuditRow] = useState<AuditedSignalRow | null>(null);
+  const [highlightedArenaTrade, setHighlightedArenaTrade] = useState<ArenaPosition | null>(null);
+  const [arenaState, setArenaState] = useState<ArenaStatePayload | null>(null);
+  const seenArenaEventIdsRef = useRef<Set<string>>(new Set());
+  const arenaEventsInitializedRef = useRef(false);
 
   // Gold Macro & USD Blackout state
   const [macro, setMacro] = useState<GoldMacroSnapshot | null>(null);
@@ -565,6 +573,72 @@ export const App: React.FC = () => {
     },
     [notificationsEnabled, soundEnabled, audioConfig, notifSettings.cooldownMinutes]
   );
+
+  // Sync Arena events into the Notification Center (skips historical events on first load)
+  const ingestArenaState = useCallback(
+    (nextState: ArenaStatePayload) => {
+      setArenaState(nextState);
+      const events = nextState.recentEvents ?? [];
+      if (!arenaEventsInitializedRef.current) {
+        arenaEventsInitializedRef.current = true;
+        for (const ev of events) seenArenaEventIdsRef.current.add(ev.id);
+        return;
+      }
+      const unseen = events.filter((ev) => !seenArenaEventIdsRef.current.has(ev.id));
+      for (const ev of unseen.slice(0, 4).reverse()) {
+        seenArenaEventIdsRef.current.add(ev.id);
+        const kind: RadarNotificationItem["kind"] =
+          ev.severity === "BEARISH"
+            ? "BEARISH_WARNING"
+            : ev.severity === "BULLISH"
+              ? "BULLISH_WATCH"
+              : "MACRO_ALERT";
+        dispatchNotification({
+          kind,
+          title: lang === "fa" ? ev.titleFa : ev.titleEn,
+          body: lang === "fa" ? ev.bodyFa : ev.bodyEn,
+        });
+      }
+    },
+    [dispatchNotification, lang]
+  );
+
+  // Gentle 60s background poll for Arena Champion advisory badge + Notification Center events
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    const poll = () => {
+      fetchArenaState()
+        .then((st) => {
+          if (active) ingestArenaState(st);
+        })
+        .catch(() => {
+          // ignore silent background poll failure
+        });
+    };
+    poll();
+    const timer = window.setInterval(poll, 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [isAuthenticated, ingestArenaState]);
+
+  const handleInspectArenaTradeOnChart = useCallback((trade: ArenaPosition) => {
+    setHighlightedAlertId(null);
+    setHighlightedAuditRow(null);
+    setHighlightedArenaTrade(trade);
+    setSelectedSymbol(trade.symbol);
+    setActiveTab("overview");
+  }, []);
+
+  const arenaChampionPosition = useMemo<ArenaPosition | null>(() => {
+    if (!arenaState) return null;
+    const champ =
+      arenaState.agents.find((a) => a.id === arenaState.championId) ?? arenaState.agents[0];
+    if (!champ) return null;
+    return champ.openPositions.find((p) => p.symbol === selectedSymbol) ?? null;
+  }, [arenaState, selectedSymbol]);
 
   // Persist config, language, active tab & notification settings locally
   useEffect(() => {
@@ -1348,6 +1422,35 @@ export const App: React.FC = () => {
     return synthesizeExecutiveVerdict({ snapshot, confluence, macro });
   }, [snapshot, confluence, macro]);
 
+  const arenaChampionAdvisory = useMemo<ArenaChampionAdvisoryInfo | null>(() => {
+    if (!arenaState) return null;
+    const champ =
+      arenaState.agents.find((a) => a.id === arenaState.championId) ?? arenaState.agents[0];
+    if (!champ) return null;
+    const posOnSym = champ.openPositions.find((p) => p.symbol === selectedSymbol) ?? null;
+    const verdictAction = executiveVerdict?.action ?? null;
+    let agreesWithVerdict: boolean | null = null;
+    if (posOnSym && (verdictAction === "BUY" || verdictAction === "SELL")) {
+      agreesWithVerdict =
+        (posOnSym.side === "LONG" && verdictAction === "BUY") ||
+        (posOnSym.side === "SHORT" && verdictAction === "SELL");
+    }
+    return {
+      agentName: champ.genome.name,
+      agentNameFa: champ.genome.nameFa,
+      generation: arenaState.generation,
+      returnPct: champ.returnPct,
+      symbol: selectedSymbol,
+      activePosition: posOnSym,
+      lastAction:
+        champ.lastInspection?.lastSymbol === selectedSymbol
+          ? champ.lastInspection.lastAction
+          : null,
+      ruinRiskPct: champ.lastInspection?.ruinRiskPct ?? null,
+      agreesWithVerdict,
+    };
+  }, [arenaState, selectedSymbol, executiveVerdict]);
+
   const resolvedMultiAssetQuant = useMemo(() => {
     if (!snapshot?.multiAssetQuant) return null;
     if (
@@ -1577,6 +1680,14 @@ export const App: React.FC = () => {
       fullEn: "Overview & Chart",
       shortFa: "چارت",
       fullFa: "نمای کلی و چارت",
+    },
+    {
+      id: "arena",
+      testId: "tab-arena",
+      shortEn: "Arena",
+      fullEn: "AI Arena",
+      shortFa: "آرنا",
+      fullFa: "آرنای هوش مصنوعی",
     },
     {
       id: "ai_history",
@@ -1961,11 +2072,23 @@ export const App: React.FC = () => {
         )}
 
         {/* Loading skeleton */}
-        {!snapshot && (
+        {!snapshot && activeTab !== "arena" && (
           <div className="rounded-lg border border-slate-800 bg-[#111722] p-10 text-center text-sm text-slate-400">
             {isFa
               ? "در حال اجرای اسکن تکنیکال، مدل ML و داده‌های فاندامنتال طلا..."
               : "Running deterministic Gold structure, ML, and fundamental scan..."}
+          </div>
+        )}
+
+        {/* TAB: AUTONOMOUS AI TRADING ARENA (24/7 Self-Learning Multi-Agent Simulation) */}
+        {activeTab === "arena" && (
+          <div data-testid="workspace-arena">
+            <TradingArenaView
+              lang={lang}
+              watchlistSymbols={config.symbols}
+              onInspectTradeOnChart={handleInspectArenaTradeOnChart}
+              onArenaStateSync={ingestArenaState}
+            />
           </div>
         )}
 
@@ -1999,6 +2122,9 @@ export const App: React.FC = () => {
                 onClosePaperTrade={handleClosePaperTrade}
                 onClearClosedTrades={handleClearClosedTrades}
                 crossRisk={resolvedMultiAssetQuant?.risk ?? null}
+                arenaChampion={arenaChampionAdvisory}
+                onOpenArena={() => setActiveTab("arena")}
+                onInspectChampionPosition={handleInspectArenaTradeOnChart}
               />
 
               <MtfAlignmentStrip
@@ -2019,6 +2145,7 @@ export const App: React.FC = () => {
                   setSelectedSymbol(sym);
                   setHighlightedAlertId(null);
                   setHighlightedAuditRow(null);
+                  setHighlightedArenaTrade(null);
                 }}
                 onRefresh={() => void runWatchlistScan()}
               />
@@ -2039,6 +2166,9 @@ export const App: React.FC = () => {
                   onClearAlertHighlight={() => setHighlightedAlertId(null)}
                   highlightedAuditSignal={highlightedAuditRow}
                   onClearAuditHighlight={() => setHighlightedAuditRow(null)}
+                  arenaChampionPosition={arenaChampionPosition}
+                  highlightedArenaTrade={highlightedArenaTrade}
+                  onClearArenaHighlight={() => setHighlightedArenaTrade(null)}
                   lang={lang}
                   drawingsSyncNonce={drawingsSyncNonce}
                   onDrawingsCommitted={handleDrawingsCommitted}
