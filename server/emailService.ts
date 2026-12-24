@@ -50,8 +50,33 @@ export function getSmtpConfig(): SmtpConfig | null {
   return { host, port, secure, user, pass, from, adminEmail };
 }
 
+interface EmailWebhookConfig {
+  url: string;
+  secret: string;
+  fromName: string;
+  adminEmail: string;
+}
+
+function resolveAdminEmail(): string {
+  return (
+    process.env.NOTIFY_EMAIL?.trim() ||
+    process.env.APP_ADMIN_EMAIL?.trim() ||
+    process.env.SMTP_USER?.trim() ||
+    process.env.SMTP_FROM_EMAIL?.trim() ||
+    ""
+  );
+}
+
+function getWebhookConfig(): EmailWebhookConfig | null {
+  const url = process.env.EMAIL_WEBHOOK_URL?.trim() || "";
+  if (!url) return null;
+  const secret = process.env.EMAIL_WEBHOOK_SECRET?.trim() || "";
+  const fromName = process.env.SMTP_FROM_NAME?.trim() || "Market Radar";
+  return { url, secret, fromName, adminEmail: resolveAdminEmail() };
+}
+
 export function isSmtpConfigured(): boolean {
-  return getSmtpConfig() !== null;
+  return getWebhookConfig() !== null || getSmtpConfig() !== null;
 }
 
 export function getSmtpStatus(): {
@@ -61,6 +86,16 @@ export function getSmtpStatus(): {
   from: string | null;
   adminEmailConfigured: boolean;
 } {
+  const wh = getWebhookConfig();
+  if (wh) {
+    return {
+      configured: true,
+      host: "https-webhook",
+      port: 443,
+      from: wh.fromName,
+      adminEmailConfigured: Boolean(wh.adminEmail),
+    };
+  }
   const cfg = getSmtpConfig();
   if (!cfg) {
     return {
@@ -68,7 +103,7 @@ export function getSmtpStatus(): {
       host: null,
       port: null,
       from: null,
-      adminEmailConfigured: Boolean(process.env.APP_ADMIN_EMAIL?.trim()),
+      adminEmailConfigured: Boolean(resolveAdminEmail()),
     };
   }
   return {
@@ -84,7 +119,7 @@ let cachedTransporter: Transporter | null = null;
 let lastConfigSig = "";
 
 function createTransporter(cfg: SmtpConfig): Transporter {
-  const sig = `${cfg.host}:${cfg.port}:${cfg.secure}:${cfg.user}`;
+  const sig = cfg.host + ":" + cfg.port + ":" + cfg.secure + ":" + cfg.user;
   if (cachedTransporter && lastConfigSig === sig) {
     return cachedTransporter;
   }
@@ -92,6 +127,9 @@ function createTransporter(cfg: SmtpConfig): Transporter {
     host: cfg.host,
     port: cfg.port,
     secure: cfg.secure,
+    connectionTimeout: 12000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
     auth: {
       user: cfg.user,
       pass: cfg.pass,
@@ -104,6 +142,76 @@ function createTransporter(cfg: SmtpConfig): Transporter {
   return cachedTransporter;
 }
 
+async function dispatchEmail(payload: {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}): Promise<{ ok: boolean; messageId?: string; error?: string }> {
+  const wh = getWebhookConfig();
+  if (wh) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const res = await fetch(wh.url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          secret: wh.secret,
+          to: payload.to,
+          subject: payload.subject,
+          text: payload.text,
+          html: payload.html,
+          fromName: wh.fromName,
+        }),
+        redirect: "follow",
+        signal: controller.signal,
+      });
+      const rawText = await res.text();
+      if (!res.ok) {
+        return { ok: false, error: "Email webhook HTTP " + res.status + ": " + rawText.slice(0, 160) };
+      }
+      let parsed: { ok?: boolean; error?: string } | null = null;
+      try {
+        parsed = JSON.parse(rawText) as { ok?: boolean; error?: string };
+      } catch {
+        return {
+          ok: false,
+          error: "Email webhook returned non-JSON response (set Apps Script Web App access to Anyone).",
+        };
+      }
+      if (!parsed?.ok) {
+        return { ok: false, error: parsed?.error || "Email webhook rejected the request." };
+      }
+      return { ok: true, messageId: "webhook-" + Date.now() };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: "Email webhook error: " + msg };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const cfg = getSmtpConfig();
+  if (!cfg) {
+    return { ok: false, error: "Email server is not configured in environment secrets." };
+  }
+  try {
+    const transporter = createTransporter(cfg);
+    const info = await transporter.sendMail({
+      from: cfg.from,
+      to: payload.to,
+      subject: payload.subject,
+      text: payload.text,
+      html: payload.html,
+    });
+    return { ok: true, messageId: info.messageId };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: msg };
+  }
+}
+
 export async function sendAdminLoginNotice(params: {
   username: string;
   email: string;
@@ -112,16 +220,13 @@ export async function sendAdminLoginNotice(params: {
   requestId: string;
   approveUrl?: string;
 }): Promise<{ ok: boolean; messageId?: string; error?: string }> {
-  const cfg = getSmtpConfig();
-  if (!cfg) {
-    return { ok: false, error: "SMTP server is not configured in environment secrets." };
+  if (!isSmtpConfigured()) {
+    return { ok: false, error: "Email server is not configured in environment secrets." };
   }
-  const toAdmin = cfg.adminEmail;
+  const toAdmin = resolveAdminEmail();
   if (!toAdmin) {
     return { ok: false, error: "Admin email (APP_ADMIN_EMAIL) is not configured." };
   }
-
-  const transporter = createTransporter(cfg);
   const subject = `[Market Radar] New Login Approval Request: ${params.username}`;
 
   const html = `
@@ -165,19 +270,7 @@ export async function sendAdminLoginNotice(params: {
     (params.approveUrl ? `Approve directly: ${params.approveUrl}\n\n` : "") +
     `You can also approve this in the in-app Admin Console.`;
 
-  try {
-    const info = await transporter.sendMail({
-      from: cfg.from,
-      to: toAdmin,
-      subject,
-      text,
-      html,
-    });
-    return { ok: true, messageId: info.messageId };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return { ok: false, error: msg };
-  }
+  return dispatchEmail({ to: toAdmin, subject, text, html });
 }
 
 export async function sendUserOtpEmail(params: {
@@ -186,12 +279,9 @@ export async function sendUserOtpEmail(params: {
   otpCode: string;
   expiresMinutes: number;
 }): Promise<{ ok: boolean; messageId?: string; error?: string }> {
-  const cfg = getSmtpConfig();
-  if (!cfg) {
-    return { ok: false, error: "SMTP server is not configured in environment secrets." };
+  if (!isSmtpConfigured()) {
+    return { ok: false, error: "Email server is not configured in environment secrets." };
   }
-
-  const transporter = createTransporter(cfg);
   const subject = `Your Market Radar Access Code: ${params.otpCode}`;
 
   const html = `
@@ -223,27 +313,29 @@ export async function sendUserOtpEmail(params: {
     `Code: ${params.otpCode}\n\n` +
     `Valid for ${params.expiresMinutes} minutes. If you did not request this, contact your administrator.`;
 
-  try {
-    const info = await transporter.sendMail({
-      from: cfg.from,
-      to: params.toEmail,
-      subject,
-      text,
-      html,
-    });
-    return { ok: true, messageId: info.messageId };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return { ok: false, error: msg };
-  }
+  return dispatchEmail({ to: params.toEmail, subject, text, html });
 }
 
 export async function testSmtpConnection(
   targetEmail?: string
 ): Promise<{ ok: boolean; error?: string; messageId?: string }> {
+  const wh = getWebhookConfig();
+  if (wh) {
+    const recipient = targetEmail && targetEmail.includes("@") ? targetEmail : wh.adminEmail;
+    if (!recipient) {
+      return { ok: true, messageId: "webhook-configured" };
+    }
+    return dispatchEmail({
+      to: recipient,
+      subject: "[Market Radar] Email Webhook Test Message",
+      text: "This is a test notification confirming your Market Radar HTTPS email webhook is active and verified.",
+      html: '<p style="font-family:sans-serif;color:#10B981;">Market Radar HTTPS email webhook verified successfully.</p>',
+    });
+  }
+
   const cfg = getSmtpConfig();
   if (!cfg) {
-    return { ok: false, error: "SMTP credentials (SMTP_HOST, SMTP_USER, SMTP_PASS) are not set." };
+    return { ok: false, error: "Email credentials (EMAIL_WEBHOOK_URL or SMTP_HOST/USER/PASS) are not set." };
   }
 
   try {
@@ -256,7 +348,7 @@ export async function testSmtpConnection(
         to: targetEmail,
         subject: "[Market Radar] SMTP Test Message",
         text: "This is a test notification confirming your Market Radar SMTP server is active and verified.",
-        html: `<p style="font-family:sans-serif;color:#10B981;">Market Radar SMTP connection verified successfully.</p>`,
+        html: '<p style="font-family:sans-serif;color:#10B981;">Market Radar SMTP connection verified successfully.</p>',
       });
       return { ok: true, messageId: info.messageId };
     }
