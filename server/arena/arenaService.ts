@@ -22,6 +22,7 @@ import {
   getArenaAlertsRuntimeStatus,
   sendArenaTestAlert,
 } from "./arenaAlerts";
+import { logger } from "../logger";
 
 const INTERVAL_MS: Record<Timeframe, number> = {
   "5m": 5 * 60_000,
@@ -601,11 +602,23 @@ export class ArenaService {
         void dispatchArenaEvents(pendingEvents, this.engine.config.alerts);
       }
 
+      logger.learnCycle("Arena tick completed", {
+        source: opts.source,
+        tradesOpened: tickRes.tradesOpened,
+        tradesClosed: tickRes.tradesClosed,
+        evolved: tickRes.evolved,
+        durationMs: tickRes.durationMs,
+        dirty: this.engine.isDirty(),
+      });
+
       return {
         ok: true,
         ...tickRes,
         state: this.engine.toApiPayload({ ...status, isTickRunning: false }),
       };
+    } catch (err) {
+      logger.learnError("Arena tick error", err, { source: opts.source });
+      throw err;
     } finally {
       this.tickRunning = false;
     }

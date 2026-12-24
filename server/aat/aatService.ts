@@ -34,6 +34,7 @@ import {
   AatStorageError,
   type AatStore,
 } from "./aatStore";
+import { logger } from "../logger";
 
 const MAX_CACHED_ACCOUNTS = 64;
 
@@ -348,8 +349,14 @@ export class AatService {
 
   public startBackgroundSchedulerLoop(intervalMs = 60_000): void {
     if (this.schedulerTimer) return;
+    const accounts = this.getConfiguredSchedulerAccountIds();
+    logger.schedulerInit("AAT 24/7 background scheduler active", {
+      accounts,
+      intervalSec: Math.round(intervalMs / 1000),
+    });
     this.schedulerTimer = setInterval(() => {
       this.runDueBackgroundCycles().catch((err) => {
+        logger.learnError("AAT background scheduler cycle loop error", err);
         console.warn("[aatService] background cycle error:", err instanceof Error ? err.message : err);
       });
     }, intervalMs);
@@ -412,6 +419,7 @@ export class AatService {
             nowMs,
           });
         } catch (err) {
+          logger.learnError("AAT background cycle error", err, { accountId: acctId });
           console.warn(`[aatService] background scheduler cycle error for ${acctId}:`, err instanceof Error ? err.message : err);
         }
       }
@@ -1039,8 +1047,20 @@ export class AatService {
         void relayNotificationIfConfigured(n.titleEn, n.bodyEn, n.severity);
       }
 
+      logger.learnCycle("AAT cycle completed", {
+        accountId,
+        trigger: opts.trigger,
+        assetsProcessed: seriesList.length,
+        ordersPlaced: audit.ordersExecuted,
+        executionStatus: audit.status,
+        dirty: ctx.dirty,
+        durationMs: Date.now() - nowMs,
+        pauseReason: ctx.engine.agentPaused ? (ctx.engine.account.killSwitchReason || "Agent paused") : null,
+      });
+
       return { ok: audit.status !== "FAILED", audit, status: await this.getStatusPayload(accountId) };
     } catch (cycleErr) {
+      logger.learnError("AAT cycle failed", cycleErr, { accountId, trigger: opts.trigger });
       if (!opts.flushImmediately) {
         ctx.engine.hydrateSnapshot(preCycleSnapshot);
         ctx.engine.stateVersion = preCycleVersion;

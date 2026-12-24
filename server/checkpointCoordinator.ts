@@ -18,6 +18,7 @@ import type { AatService } from "./aat/aatService";
 import type { ArenaService } from "./arena/arenaService";
 import type { AuthMiddlewareBundle, ServerSessionRecord } from "./authRoutes";
 import { sha256Hex } from "./authSecurity";
+import { logger } from "./logger";
 
 export const CHECKPOINT_INTERVAL_MS = 30 * 60_000; // 30 minutes (1,800,000 ms)
 
@@ -91,7 +92,8 @@ export class ServerCheckpointCoordinator {
   public startPeriodicLoop(intervalMs = CHECKPOINT_INTERVAL_MS): void {
     if (this.periodicTimer) return;
     this.periodicTimer = setInterval(() => {
-      this.flushAll({ force: false, reason: "periodic_30m" }).catch((err) => {
+      this.flushAll({ force: false, reason: "30m-interval" }).catch((err) => {
+        logger.syncError("Periodic 30m flush warning", err);
         console.warn("[checkpointCoordinator] periodic flush warning:", err instanceof Error ? err.message : err);
       });
     }, intervalMs);
@@ -108,7 +110,7 @@ export class ServerCheckpointCoordinator {
   }
 
   /**
-   * Flushes dirty server-side state (ML, Arena, AAT) to Firestore.
+   * Flushes dirty server-side state (ML, Arena, AAT) to storage (Turso / Firestore).
    * Single-flight concurrency: if a flush is already active, waits for it.
    */
   public async flushAll(opts: { force?: boolean; reason?: string } = {}): Promise<FlushSummary> {
@@ -119,9 +121,11 @@ export class ServerCheckpointCoordinator {
     const run = async (): Promise<FlushSummary> => {
       const force = Boolean(opts.force);
       const reason = opts.reason || "routine";
+      const startMs = Date.now();
 
       // If not forced and nothing is dirty, skip flush completely
       if (!force && !this.isDirty()) {
+        logger.syncSkip("no dirty state", { reason, isDirty: false });
         return {
           flushedAtUtc: this.lastFlushAtUtc ?? new Date().toISOString(),
           reason,
@@ -136,28 +140,64 @@ export class ServerCheckpointCoordinator {
       const [mlRes, arenaRes, aatRes] = await Promise.all([
         this.components.mlStore
           ? this.components.mlStore.flushDirtyToStorage(force).catch((err) => {
+              logger.syncError("ML flush error", err, { reason });
               console.warn("[checkpointCoordinator] ML flush error:", err instanceof Error ? err.message : err);
               return { flushedDocs: 0, error: String(err) };
             })
-          : Promise.resolve({ flushedDocs: 0 }),
+          : Promise.resolve({ flushedDocs: 0, error: undefined }),
         this.components.arenaService
           ? this.components.arenaService.flushToStorage(force).catch((err) => {
+              logger.syncError("Arena flush error", err, { reason });
               console.warn("[checkpointCoordinator] Arena flush error:", err instanceof Error ? err.message : err);
               return { flushed: false, error: String(err) };
             })
-          : Promise.resolve({ flushed: false }),
+          : Promise.resolve({ flushed: false, error: undefined }),
         this.components.aatService
           ? this.components.aatService.flushDirtyAccountsToStorage(force).catch((err) => {
+              logger.syncError("AAT flush error", err, { reason });
               console.warn("[checkpointCoordinator] AAT flush error:", err instanceof Error ? err.message : err);
               return { flushedAccounts: 0, errors: { global: String(err) } };
             })
-          : Promise.resolve({ flushedAccounts: 0 }),
+          : Promise.resolve({ flushedAccounts: 0, errors: undefined }),
       ]);
 
       const nowIso = new Date().toISOString();
+      const durationMs = Date.now() - startMs;
       this.totalFlushes += 1;
       if (mlRes.flushedDocs > 0 || arenaRes.flushed || aatRes.flushedAccounts > 0 || force) {
         this.lastFlushAtUtc = nowIso;
+      }
+
+      let activeBackend = "unknown";
+      if (this.components.authStore) {
+        try {
+          const status = await this.components.authStore.getStatus();
+          activeBackend = status.storageBackend;
+        } catch {
+          activeBackend = "unknown";
+        }
+      }
+
+      const totalDocsWritten = mlRes.flushedDocs + (arenaRes.flushed ? 1 : 0) + aatRes.flushedAccounts;
+
+      logger.syncFlush("Database flush completed", {
+        reason,
+        backend: activeBackend,
+        totalDocsWritten,
+        mlDocs: mlRes.flushedDocs,
+        arenaFlushed: arenaRes.flushed,
+        aatAccounts: aatRes.flushedAccounts,
+        durationMs,
+      });
+
+      if ("error" in mlRes && mlRes.error) {
+        logger.syncError("ML flush error detected", mlRes.error, { reason });
+      }
+      if ("error" in arenaRes && arenaRes.error) {
+        logger.syncError("Arena flush error detected", arenaRes.error, { reason });
+      }
+      if ("errors" in aatRes && aatRes.errors) {
+        logger.syncError("AAT flush errors detected", JSON.stringify(aatRes.errors), { reason });
       }
 
       return {
@@ -404,10 +444,17 @@ export function registerCheckpointRoutes(
         // 7. Flush server-side learning state (Arena, AAT, ML)
         let serverFlush: FlushSummary | null = null;
         if (body.flushServerState !== false) {
-          serverFlush = await coordinator.flushAll({ force: true, reason: "manual_save" });
+          serverFlush = await coordinator.flushAll({ force: true, reason: "manual-save" });
         }
 
         const storageMeta = await store.getStatus();
+        logger.syncFlush("Consolidated client+server flush completed", {
+          userId,
+          userDocsWritten,
+          backend: storageMeta.storageBackend,
+          serverFlushSkipped: serverFlush?.skipped ?? true,
+        });
+
         res.json({
           ok: true,
           flushedAtUtc: new Date().toISOString(),
@@ -417,6 +464,7 @@ export function registerCheckpointRoutes(
           storageBackend: storageMeta.storageBackend,
         });
       } catch (err) {
+        logger.syncError("flush-all consolidated sync error", err, { userId, userDocsWritten });
         console.error("[checkpointCoordinator] flush-all error:", err);
         res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
       }

@@ -24,6 +24,7 @@ import {
   type MlCheckpoint,
   type MlSampleRow,
 } from "../../src/quant/mlPipeline";
+import { logger } from "../logger";
 
 /** The slice of AuthAndSyncStore the ML store actually needs (owner sub-docs + status). */
 export interface MlPersistenceAdapter {
@@ -248,6 +249,14 @@ export class MlStore {
       loadedAtMs: Date.now(),
       dirty: true,
     });
+    logger.learnCycle("ML champion model updated", {
+      owner,
+      symbol: doc.symbol,
+      timeframe: doc.timeframe,
+      modelVersion: next.modelVersion,
+      oosBrier: next.oosMetrics?.oosBrier,
+      dirty: true,
+    });
     return doc;
   }
 
@@ -333,6 +342,17 @@ export class MlStore {
       entry.doc.horizonBars = horizonBars;
       entry.doc.updatedAt = new Date().toISOString();
       entry.dirty = true;
+      if (inserted > 0) {
+        logger.learnCycle("ML sample batch ingested", {
+          owner,
+          symbol,
+          tf,
+          day,
+          inserted,
+          totalDay: entry.doc.count,
+          dirty: true,
+        });
+      }
     }
 
     return { inserted, totalDay: entry.doc.count, prunedDays: 0 };
@@ -389,6 +409,15 @@ export class MlStore {
       owner,
       scope,
       doc,
+      dirty: true,
+    });
+    logger.learnCycle("ML training run recorded", {
+      owner,
+      symbol: doc.symbol,
+      timeframe: doc.timeframe,
+      promoted: run.promoted,
+      durationMs: run.durationMs,
+      sampleCount: run.sampleCount,
       dirty: true,
     });
     return doc;

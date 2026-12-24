@@ -19,6 +19,7 @@ import { registerArenaRoutes } from "./server/arena/arenaRoutes";
 import { registerAatRoutes } from "./server/aat/aatRoutes";
 import { ServerCheckpointCoordinator, registerCheckpointRoutes } from "./server/checkpointCoordinator";
 import { isAllowedRequestOrigin } from "./server/authSecurity";
+import { logger } from "./server/logger";
 
 declare const __dirname: string | undefined;
 
@@ -590,6 +591,7 @@ async function createServer() {
   });
   checkpointCoordinator.startPeriodicLoop();
   registerCheckpointRoutes(app, authGate, checkpointCoordinator, authGate.store);
+  await authGate.store.logDiagnostics();
 
   const handleLivenessCheck = (_req: Request, res: Response) => {
     // Strictly side-effect-free liveness check: no background cycles, no storage writes, no user data.
@@ -614,6 +616,17 @@ async function createServer() {
     // Non-blocking wake hook for continuous 24/7 background learning in RAM (<0.1ms, zero DB I/O on the HTTP ping thread)
     arenaService.wakeFromHealthPing(true);
     aatService.wakeFromHealthPing(true);
+    void authGate.store
+      .getStatus()
+      .then((status) => {
+        logger.health("ok", {
+          uptimeSec: Math.floor(process.uptime()),
+          backendMode: status.storageBackend,
+        });
+      })
+      .catch(() => {
+        logger.health("ok", { uptimeSec: Math.floor(process.uptime()) });
+      });
     handleLivenessCheck(req, res);
   };
 
@@ -621,7 +634,7 @@ async function createServer() {
     const storeStatus = await authGate.store.getStatus();
     const isProduction = process.env.NODE_ENV === "production" && !isElectronRuntime;
     const allowEphemeral = process.env.AAT_ALLOW_EPHEMERAL_FALLBACK === "1";
-    const ready = !isProduction || storeStatus.storageBackend === "firestore" || allowEphemeral;
+    const ready = !isProduction || storeStatus.storageBackend === "turso" || storeStatus.storageBackend === "firestore" || allowEphemeral;
     res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate, max-age=0");
     res.setHeader("Pragma", "no-cache");
     res.setHeader("Expires", "0");
@@ -1542,10 +1555,38 @@ export class ErrorOverlay {}
     });
   }
 
+  // Central API error handler for unhandled 5xx exceptions
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    const status = typeof (err as { status?: unknown })?.status === "number"
+      ? (err as { status: number }).status
+      : 500;
+    if (status >= 500) {
+      logger.apiError(`${req.method} ${req.path} failed with status ${status}`, err, {
+        method: req.method,
+        path: req.path,
+        status,
+      });
+    }
+    if (res.headersSent) {
+      return next(err);
+    }
+    res.status(status).json({
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  });
+
   const httpServer = app.listen(PORT, HOST, () => {
     const addr = httpServer.address();
     const actualPort = typeof addr === "object" && addr ? addr.port : PORT;
     console.log(`Market Radar (Read-Only) listening on http://${HOST}:${actualPort}`);
+    logger.boot("Market Radar server listening", {
+      host: HOST,
+      port: actualPort,
+      nodeEnv: process.env.NODE_ENV || "development",
+      platform: process.platform,
+      pid: process.pid,
+    });
     if (isElectronRuntime) {
       console.log(`MARKET_RADAR_SERVER_READY ${JSON.stringify({ host: HOST, port: actualPort })}`);
     }
@@ -1555,18 +1596,22 @@ export class ErrorOverlay {}
   const gracefulShutdown = async (signal: string) => {
     if (isShuttingDown) return;
     isShuttingDown = true;
+    const reason = signal === "SIGTERM" ? "sigterm-shutdown" : "sigint-shutdown";
     console.log(`[server] Received ${signal} — flushing dirty state to storage before exit...`);
+    logger.syncFlush(`Received ${signal} — initiating graceful shutdown flush`, { signal, reason });
     try {
       const shutdownTimer = setTimeout(() => {
+        logger.fatal("Shutdown flush timed out after 8s — forcing exit");
         console.warn("[server] Shutdown flush timed out after 8s — forcing exit.");
         process.exit(0);
       }, 8000);
       if (typeof shutdownTimer.unref === "function") shutdownTimer.unref();
 
-      await checkpointCoordinator.flushAll({ force: true, reason: `shutdown_${signal}` });
+      await checkpointCoordinator.flushAll({ force: true, reason });
       checkpointCoordinator.stopPeriodicLoop();
       aatService.stopBackgroundSchedulerLoop();
     } catch (err) {
+      logger.syncError("Shutdown flush error", err, { signal });
       console.error("[server] Shutdown flush error:", err);
     }
     httpServer.close(() => process.exit(0));
@@ -1576,7 +1621,16 @@ export class ErrorOverlay {}
   process.on("SIGINT", () => void gracefulShutdown("SIGINT"));
 }
 
+process.on("unhandledRejection", (reason: unknown) => {
+  logger.fatal("Unhandled promise rejection in Node process", reason);
+});
+
+process.on("uncaughtException", (err: Error) => {
+  logger.fatal("Uncaught exception in Node process", err);
+});
+
 createServer().catch((err) => {
+  logger.fatal("Failed to start Market Radar server", err);
   console.error("Failed to start Market Radar server:", err);
   process.exit(1);
 });

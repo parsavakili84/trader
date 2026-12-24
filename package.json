@@ -14,7 +14,7 @@
     "build": "vite build && npm run build:server && tsc --noEmit",
     "start": "tsx server.ts",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/quant/quant.test.ts src/quant/mlPipeline.test.ts src/quant/arena.test.ts src/aat/aat.test.ts src/aat/aatV2.test.ts src/aat/remediation.test.ts src/aat/calibration.test.ts server/authSecurity.test.ts server/aatSecurityAndPersistence.test.ts server/checkpointAndSync.test.ts server/tursoPersistence.test.ts src/lib/theme.test.ts",
+    "test": "tsx --test src/quant/quant.test.ts src/quant/mlPipeline.test.ts src/quant/arena.test.ts src/aat/aat.test.ts src/aat/aatV2.test.ts src/aat/remediation.test.ts src/aat/calibration.test.ts server/authSecurity.test.ts server/aatSecurityAndPersistence.test.ts server/checkpointAndSync.test.ts server/tursoPersistence.test.ts server/structuredLogging.test.ts src/lib/theme.test.ts",
     "electron:dev": "vite --host 127.0.0.1 --port 5173",
     "dist:win": "npm run build && electron-builder --win nsis portable"
   },

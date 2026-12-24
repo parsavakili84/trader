@@ -16,6 +16,7 @@ import {
   normalizeUsername,
   type LockoutRecord,
 } from "./authSecurity";
+import { logger } from "./logger";
 
 export type StorageBackendMode = "turso" | "firestore" | "local-fallback";
 export type UserRole = "admin" | "member";
@@ -597,6 +598,10 @@ export class AuthAndSyncStore {
       msg.includes("403") ||
       msg.includes("Insufficient Permission");
     console.error("[authStore] Firestore fallback reason:", msg);
+    logger.storageError("Storage backend falling back to local file store", reason, {
+      isPermissionError: isPerm,
+      localFilePath: this.localFilePath,
+    });
     this.backendMode = "local-fallback";
     this.db = null;
     this.storageNotice = isPerm
@@ -660,16 +665,24 @@ export class AuthAndSyncStore {
           this.backendMode = "turso";
           this.storageNotice = null;
           console.log("[authStore] Connected to Turso (libSQL) database as primary cloud persistence");
+          logger.storage("Connected to Turso (libSQL) database as primary cloud persistence", {
+            backend: "turso",
+            table: "kv_store",
+          });
           return;
         } catch (tursoErr) {
           const msg = tursoErr instanceof Error ? tursoErr.message : String(tursoErr);
           console.error("[authStore] Turso initialization failed, attempting Firestore fallback:", msg);
+          logger.storageError("Turso initialization failed, attempting Firestore fallback", tursoErr);
         }
       }
 
       // 2. Secondary Fallback: Firestore via firebase-admin
       const { projectId, databaseId } = this.resolveProjectConfig();
       if (!projectId || projectId === "remixed-project-id") {
+        logger.storageError("Neither Turso nor Firebase configured; falling back to local file store", undefined, {
+          projectId: projectId || "missing",
+        });
         this.markFallback("Neither Turso nor Firebase configured");
         return;
       }
@@ -711,7 +724,16 @@ export class AuthAndSyncStore {
         this.db = dbInstance as unknown as FirestoreLike;
         this.backendMode = "firestore";
         this.storageNotice = null;
+        logger.storage("Connected to Firestore database as secondary cloud persistence", {
+          backend: "firestore",
+          projectId,
+          databaseId: databaseId || "(default)",
+        });
       } catch (err) {
+        logger.storageError("Firestore initialization failed, attempting fallback store", err, {
+          projectId,
+          databaseId: databaseId || "(default)",
+        });
         this.markFallback(err);
       }
     })();
@@ -725,6 +747,27 @@ export class AuthAndSyncStore {
       storageBackend: this.backendMode,
       storageNotice: this.storageNotice,
     };
+  }
+
+  public async logDiagnostics(): Promise<void> {
+    await this.ensureInitialized();
+    logger.boot("Storage & Runtime Diagnostics", {
+      backendMode: this.backendMode,
+      storageNotice: this.storageNotice,
+      envConfigured: {
+        TURSO_DATABASE_URL: Boolean(process.env.TURSO_DATABASE_URL?.trim()),
+        TURSO_AUTH_TOKEN: Boolean(process.env.TURSO_AUTH_TOKEN?.trim()),
+        FIRESTORE_DATABASE_ID: Boolean(process.env.FIRESTORE_DATABASE_ID?.trim()),
+        FIREBASE_PROJECT_ID: Boolean(process.env.FIREBASE_PROJECT_ID?.trim()),
+        GOOGLE_APPLICATION_CREDENTIALS: Boolean(process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim()),
+        GOOGLE_APPLICATION_CREDENTIALS_JSON: Boolean(
+          process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON?.trim() ||
+            process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim()
+        ),
+        EMAIL_WEBHOOK_URL: Boolean(process.env.EMAIL_WEBHOOK_URL?.trim()),
+        SMTP_HOST: Boolean(process.env.SMTP_HOST?.trim()),
+      },
+    });
   }
 
   getWriteGuardStats(): FirestoreWriteGuardStats {
@@ -747,6 +790,7 @@ export class AuthAndSyncStore {
           return await localOp();
         }
         console.error("[authStore] Turso database operation error:", errMsg);
+        logger.storageError("Turso database operation error", err);
         return await localOp();
       }
     }
@@ -769,9 +813,11 @@ export class AuthAndSyncStore {
         }
         if (errMsg.includes("RESOURCE_EXHAUSTED") || errMsg.includes("Quota exceeded")) {
           console.error("[authStore] Firestore quota limit hit — activating 15m write cooldown:", errMsg);
+          logger.storageError("Firestore quota limit hit — activating 15m write cooldown", err);
           this.writeGuard.tripCooldown(15 * 60_000);
           return await localOp();
         }
+        logger.storageError("Firestore database operation error", err);
         this.markFallback(err);
       }
     }
