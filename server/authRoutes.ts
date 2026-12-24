@@ -78,15 +78,26 @@ interface GlobalAuthMemory {
   approvalTokens: Map<string, { requestId: string; expiresAtMs: number }>;
 }
 
-function getGlobalAuthMemory(): GlobalAuthMemory {
+function resolveSessionSecret(isElectronRuntime: boolean): string {
+  const envSecret = process.env.SESSION_SECRET?.trim() || "";
+  const isProdServer = process.env.NODE_ENV === "production" && !isElectronRuntime;
+  if (isProdServer) {
+    if (envSecret.length < 32) {
+      throw new Error(
+        "[auth] FATAL: SESSION_SECRET must be set to at least 32 random characters in production."
+      );
+    }
+    return envSecret;
+  }
+  if (envSecret.length >= 16) return envSecret;
+  return crypto.randomBytes(32).toString("hex");
+}
+
+function getGlobalAuthMemory(isElectronRuntime = false): GlobalAuthMemory {
   const g = globalThis as unknown as Record<string, GlobalAuthMemory | undefined>;
   if (!g[GLOBAL_KEY]) {
-    const envSecret = process.env.SESSION_SECRET?.trim();
     g[GLOBAL_KEY] = {
-      sessionSecret:
-        envSecret && envSecret.length >= 16
-          ? envSecret
-          : crypto.randomBytes(32).toString("hex"),
+      sessionSecret: resolveSessionSecret(isElectronRuntime),
       sessions: new Map(),
       approvalTokens: new Map(),
     };
@@ -179,7 +190,7 @@ export function registerAuthAndSyncRoutes(
   app: Express,
   opts: { isElectronRuntime: boolean; store?: AuthAndSyncStore }
 ): AuthMiddlewareBundle {
-  const mem = getGlobalAuthMemory();
+  const mem = getGlobalAuthMemory(opts.isElectronRuntime);
   const store = opts.store ?? new AuthAndSyncStore();
 
   const resolveSession = async (req: Request): Promise<ServerSessionRecord | null> => {
@@ -187,10 +198,20 @@ export function registerAuthAndSyncRoutes(
     const rawCookie = cookies[SESSION_COOKIE_NAME];
     const sid = verifySignedSessionCookie(rawCookie, mem.sessionSecret);
     if (!sid) return null;
-    const session = mem.sessions.get(sid);
+
+    let session = mem.sessions.get(sid) ?? null;
+    if (!session) {
+      const persisted = await store.getSession(sid);
+      if (persisted) {
+        session = persisted;
+        pruneExpiredSessions(mem.sessions);
+        mem.sessions.set(sid, session);
+      }
+    }
     if (!session) return null;
     if (session.expiresAtMs <= Date.now()) {
       mem.sessions.delete(sid);
+      await store.deleteSession(sid).catch(() => {});
       return null;
     }
     // Dynamically check if member user was deactivated or deleted
@@ -198,6 +219,7 @@ export function registerAuthAndSyncRoutes(
       const dbUser = await store.getUserById(session.user.userId);
       if (!dbUser || !dbUser.active) {
         mem.sessions.delete(sid);
+        await store.deleteSession(sid).catch(() => {});
         return null;
       }
     }
@@ -361,6 +383,7 @@ export function registerAuthAndSyncRoutes(
       expiresAtMs: now + SESSION_TTL_MS,
     };
     mem.sessions.set(sid, session);
+    await store.saveSession(session);
     issueSessionCookie(req, res, session);
 
     res.json({ ok: true, user: sessionUser });
@@ -407,16 +430,15 @@ export function registerAuthAndSyncRoutes(
     let matchedDisplayName: string | null = null;
     let matchedEmail: string | null = null;
 
-    // 1. Check Master Admin
+    // 1. Check Master Admin (never hardcode personal email addresses)
+    const configuredAdminEmail =
+      process.env.NOTIFY_EMAIL?.trim() || process.env.APP_ADMIN_EMAIL?.trim() || "";
     if (masterState.masterConfigured) {
       if (cleanUser === masterState.envUser && plainPass === masterState.envPass) {
         matchedRole = "admin";
         matchedUserId = "master-env";
         matchedDisplayName = "Master Administrator";
-        matchedEmail =
-          process.env.NOTIFY_EMAIL?.trim() ||
-          process.env.APP_ADMIN_EMAIL?.trim() ||
-          "parsa.vakili84@gmail.com";
+        matchedEmail = configuredAdminEmail;
       }
     } else if (masterState.claimedMaster) {
       if (
@@ -426,10 +448,7 @@ export function registerAuthAndSyncRoutes(
         matchedRole = "admin";
         matchedUserId = "master-claimed";
         matchedDisplayName = "Master Administrator";
-        matchedEmail =
-          process.env.NOTIFY_EMAIL?.trim() ||
-          process.env.APP_ADMIN_EMAIL?.trim() ||
-          "parsa.vakili84@gmail.com";
+        matchedEmail = configuredAdminEmail;
       }
     }
 
@@ -444,6 +463,15 @@ export function registerAuthAndSyncRoutes(
           matchedEmail = dbUser.email;
         }
       }
+    }
+
+    if (matchedRole && matchedUserId && !matchedEmail) {
+      res.status(503).json({
+        ok: false,
+        code: "ADMIN_EMAIL_UNCONFIGURED",
+        error: "Admin notification email is not configured. Set APP_ADMIN_EMAIL or NOTIFY_EMAIL in server environment.",
+      });
+      return;
     }
 
     if (!matchedRole || !matchedUserId || !matchedEmail) {
@@ -498,11 +526,14 @@ export function registerAuthAndSyncRoutes(
     // Send email alert to Administrator
     const appOrigin = normalizeAppOrigin(process.env.APP_URL) || `${req.protocol}://${req.headers.host}`;
     const approveToken = crypto.randomBytes(24).toString("hex");
+    const approveTokenHash = sha256Hex(approveToken);
+    const approveExpiresAtMs = Date.now() + 30 * 60 * 1000;
     pruneApprovalTokens(mem.approvalTokens);
-    mem.approvalTokens.set(approveToken, {
+    mem.approvalTokens.set(approveTokenHash, {
       requestId: loginReq.requestId,
-      expiresAtMs: Date.now() + 30 * 60 * 1000,
+      expiresAtMs: approveExpiresAtMs,
     });
+    await store.saveApprovalToken(approveTokenHash, loginReq.requestId, approveExpiresAtMs);
     const approveUrl = `${appOrigin}/api/auth/approve-magic/${loginReq.requestId}/${approveToken}`;
 
     void sendAdminLoginNotice({
@@ -548,8 +579,22 @@ export function registerAuthAndSyncRoutes(
     });
   });
 
-  // Stage 2: Submit 6-digit OTP Code
+  // Stage 2: Submit 6-digit OTP Code (persisted attempt counter + IP lockout enforcement)
   app.post("/api/auth/verify-otp", requireCsrfOrigin, async (req: Request, res: Response) => {
+    const otpLockKey = `otp_${getClientLockoutKey(req, mem.sessionSecret)}`;
+    const existingOtpLock = await store.getLockout(otpLockKey);
+    const otpRetryAfter = getLockoutRetryAfterSeconds(existingOtpLock);
+    if (otpRetryAfter > 0) {
+      res.setHeader("Retry-After", String(otpRetryAfter));
+      res.status(429).json({
+        ok: false,
+        code: "LOCKED_OUT",
+        retryAfterSec: otpRetryAfter,
+        error: `Too many invalid verification attempts. Try again in ${otpRetryAfter}s.`,
+      });
+      return;
+    }
+
     const body = req.body as { requestId?: unknown; otpCode?: unknown } | null;
     const requestId = String(body?.requestId || "");
     const otpCode = String(body?.otpCode || "").trim();
@@ -565,7 +610,7 @@ export function registerAuthAndSyncRoutes(
       return;
     }
     if (loginReq.rejected) {
-      res.status(403).json({ ok: false, error: "This login request was declined by the administrator." });
+      res.status(403).json({ ok: false, error: "This login request was declined or locked out." });
       return;
     }
     if (!loginReq.approved || !loginReq.otpHash || !loginReq.otpExpiresAtMs) {
@@ -579,21 +624,24 @@ export function registerAuthAndSyncRoutes(
 
     const valid = verifyOtp(otpCode, loginReq.otpHash);
     if (!valid) {
-      const attempts = (loginReq.otpAttempts || 0) + 1;
+      // Persist EVERY failed OTP attempt durably in store and lock out after 5 attempts
+      const attempts = await store.incrementOtpAttempts(requestId, 5);
+      const nextLock = recordFailedAttempt(existingOtpLock);
+      await store.saveLockout(otpLockKey, nextLock);
       if (attempts >= 5) {
-        await store.rejectLoginRequest(requestId);
         res.status(403).json({ ok: false, code: "TOO_MANY_FAILED_CODES", error: "Too many invalid code attempts. Request cancelled." });
         return;
       }
       res.status(401).json({
         ok: false,
         code: "INVALID_OTP",
-        remainingAttempts: 5 - attempts,
+        remainingAttempts: Math.max(0, 5 - attempts),
         error: "Incorrect 6-digit verification code.",
       });
       return;
     }
 
+    await store.clearLockout(otpLockKey);
     // Complete the login request
     await store.completeLoginRequest(requestId);
     await store.recordUserLogin(loginReq.userId);
@@ -617,6 +665,7 @@ export function registerAuthAndSyncRoutes(
       expiresAtMs: now + SESSION_TTL_MS,
     };
     mem.sessions.set(sid, session);
+    await store.saveSession(session);
     issueSessionCookie(req, res, session);
 
     res.json({ ok: true, stage: "authenticated", user: sessionUser });
@@ -626,7 +675,8 @@ export function registerAuthAndSyncRoutes(
   app.get("/api/auth/approve-magic/:requestId/:token", async (req: Request, res: Response) => {
     const requestId = String(req.params.requestId || "");
     const token = String(req.params.token || "");
-    const pendingToken = mem.approvalTokens.get(token);
+    const tokenHash = sha256Hex(token);
+    const pendingToken = mem.approvalTokens.get(tokenHash) ?? (await store.getApprovalToken(tokenHash));
     if (!pendingToken || pendingToken.requestId !== requestId || pendingToken.expiresAtMs <= Date.now()) {
       res.status(400).send(renderApprovalHtmlPage({ error: "لینک تایید منقضی شده یا نامعتبر است. (Approval link expired or invalid.)" }));
       return;
@@ -669,11 +719,22 @@ export function registerAuthAndSyncRoutes(
     res.send(renderApprovalHtmlPage({ loginReq, token, requestId }));
   });
 
-  // Verify Admin Second Password and dispatch OTP
+  // Verify Admin Second Password and dispatch OTP (with brute-force lockout)
   app.post(
     "/api/auth/approve-with-second-password",
     requireCsrfOrigin,
     async (req: Request, res: Response) => {
+    const approveLockKey = `apv_${getClientLockoutKey(req, mem.sessionSecret)}`;
+    const existingApproveLock = await store.getLockout(approveLockKey);
+    const approveRetryAfter = getLockoutRetryAfterSeconds(existingApproveLock);
+    const isJson = req.headers["content-type"]?.includes("application/json") || req.xhr;
+    if (approveRetryAfter > 0) {
+      res.setHeader("Retry-After", String(approveRetryAfter));
+      const err = `Too many failed approval attempts. Try again in ${approveRetryAfter}s.`;
+      if (isJson) return res.status(429).json({ ok: false, code: "LOCKED_OUT", retryAfterSec: approveRetryAfter, error: err });
+      return res.status(429).send(renderApprovalHtmlPage({ error: err }));
+    }
+
     const body = (req.body || {}) as {
       requestId?: unknown;
       token?: unknown;
@@ -682,7 +743,6 @@ export function registerAuthAndSyncRoutes(
     const requestId = String(body.requestId || "").trim();
     const token = String(body.token || "").trim();
     const secondPassword = String(body.secondPassword || "").trim();
-    const isJson = req.headers["content-type"]?.includes("application/json") || req.xhr;
 
     if (!requestId || !secondPassword) {
       const err = "شناسه درخواست و رمز دوم الزامی است. (Request ID and Second Password are required.)";
@@ -690,9 +750,10 @@ export function registerAuthAndSyncRoutes(
       return res.status(400).send(renderApprovalHtmlPage({ error: err, requestId, token }));
     }
 
-    // Token check if supplied from email link
+    // Token check if supplied from email link (checked against durable store as well as RAM)
+    const tokenHash = token ? sha256Hex(token) : "";
     if (token) {
-      const pendingToken = mem.approvalTokens.get(token);
+      const pendingToken = mem.approvalTokens.get(tokenHash) ?? (await store.getApprovalToken(tokenHash));
       if (!pendingToken || pendingToken.requestId !== requestId || pendingToken.expiresAtMs <= Date.now()) {
         const err = "لینک تایید منقضی شده یا نامعتبر است. (Approval token expired or invalid.)";
         if (isJson) return res.status(400).json({ ok: false, error: err });
@@ -710,12 +771,18 @@ export function registerAuthAndSyncRoutes(
     // Verify Admin Second Password (different from first password)
     const verifyRes = verifyAdminSecondPassword({ candidate: secondPassword });
     if (!verifyRes.valid) {
+      const nextLock = recordFailedAttempt(existingApproveLock);
+      await store.saveLockout(approveLockKey, nextLock);
       const err = verifyRes.error || "رمز دوم مدیر نادرست است.";
       if (isJson) return res.status(401).json({ ok: false, error: err });
       return res.status(401).send(renderApprovalHtmlPage({ error: err, loginReq, requestId, token }));
     }
 
-    if (token) mem.approvalTokens.delete(token);
+    await store.clearLockout(approveLockKey);
+    if (token) {
+      mem.approvalTokens.delete(tokenHash);
+      await store.deleteApprovalToken(tokenHash).catch(() => {});
+    }
 
     const otpCode = generateOtpCode();
     await store.approveLoginRequest(requestId, otpCode, OTP_TTL_MS);
@@ -750,6 +817,7 @@ export function registerAuthAndSyncRoutes(
     const sid = verifySignedSessionCookie(cookies[SESSION_COOKIE_NAME], mem.sessionSecret);
     if (sid) {
       mem.sessions.delete(sid);
+      await store.deleteSession(sid).catch(() => {});
     }
     clearSessionCookie(req, res);
     res.json({ ok: true });
@@ -840,11 +908,12 @@ export function registerAuthAndSyncRoutes(
       return;
     }
 
-    // If deactivated, terminate active sessions immediately
+    // If deactivated, terminate active sessions immediately in RAM and durable store
     if (patch.active === false) {
       for (const [sid, s] of mem.sessions.entries()) {
         if (s.user.userId === userId) mem.sessions.delete(sid);
       }
+      await store.deleteUserSessions(userId).catch(() => {});
     }
 
     res.json({ ok: true, user: updated });
@@ -860,6 +929,7 @@ export function registerAuthAndSyncRoutes(
     for (const [sid, s] of mem.sessions.entries()) {
       if (s.user.userId === userId) mem.sessions.delete(sid);
     }
+    await store.deleteUserSessions(userId).catch(() => {});
     res.json({ ok: true });
   });
 

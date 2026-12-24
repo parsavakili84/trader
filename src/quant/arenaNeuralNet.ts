@@ -14,7 +14,8 @@
  *    - Auxiliary Ruin-Risk Head (P_ruin in [0, 1] trained on stop-out / drawdown events)
  *
  * Training Algorithm:
- * - PPO-Clipped Policy Loss + GAE (gamma=0.97, lambda=0.95)
+ * - PPO-Clipped Policy Loss with 1-step TD Advantage (gamma=0.97) over Prioritized Experience Replay (PER)
+ *   (Note: uses 1-step TD advantage over replayed transitions, not multi-step on-policy GAE)
  * - Twin Clipped Dueling Critic Huber Loss + Entropy Regularization
  * - Ruin-Risk Binary Cross-Entropy
  * - Prioritized Experience Replay (PER) with TD-error priority & IS weights

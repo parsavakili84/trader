@@ -1,0 +1,62 @@
+# Render Blueprint for Market Radar + Autonomous AI Trader (AAT — Paper Trading Only)
+#
+# IMPORTANT RENDER FREE TIER CAVEATS:
+# 1. Free web services spin down after ~15 minutes of inactivity and experience cold starts (30-60s).
+# 2. The local filesystem on Render Free is EPHEMERAL. For production durability, configure Firebase
+#    Firestore (FIREBASE_SERVICE_ACCOUNT_JSON or ADC + firebase-applet-config.json). Without Firestore,
+#    AAT refuses to run in NODE_ENV=production unless AAT_ALLOW_EPHEMERAL_FALLBACK=1 is explicitly set.
+# 3. GitHub Actions cron schedules are best-effort and not real-time guaranteed.
+
+services:
+  - type: web
+    name: market-radar-aat
+    env: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci && npm run build
+    startCommand: node dist-server/server.cjs
+    healthCheckPath: /api/v1/health/live
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: HOST
+        value: 0.0.0.0
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: AAT_SCHEDULER_TOKEN
+        sync: false
+      - key: AAT_SCHEDULER_ACCOUNT_IDS
+        sync: false
+      - key: AAT_ALLOW_EPHEMERAL_FALLBACK
+        value: "0"
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: APP_ADMIN_USER
+        sync: false
+      - key: APP_ADMIN_EMAIL
+        sync: false
+      - key: APP_ADMIN_PASS
+        sync: false
+      - key: APP_ADMIN_APPROVAL_PASS
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        sync: false
+      - key: NOTIFY_EMAIL
+        sync: false

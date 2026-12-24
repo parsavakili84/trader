@@ -66,7 +66,10 @@ export interface PreparedMarketSeries {
   indicators: IndicatorSeries;
   structureEvents: StructureEvent[];
   zones: PriceZone[];
+  /** Latest-bar volume profile (used only for idx === bars.length - 1 or UI display). */
   volumeProfile: VolumeProfile;
+  /** Memoized strictly causal volume profiles keyed by bar index. */
+  causalVolumeProfiles?: Map<number, VolumeProfile>;
   regimeSeries: MarketRegime[];
   currentRegime: MarketRegime;
   lowLiqChop: boolean;
@@ -92,6 +95,7 @@ export function prepareRealMarketSeries(
     structureEvents,
     zones,
     volumeProfile,
+    causalVolumeProfiles: new Map<number, VolumeProfile>(),
     regimeSeries: regime.series,
     currentRegime: regime.current,
     lowLiqChop: regime.lowLiqChop,
@@ -111,13 +115,14 @@ export interface AccountPsychologyContext {
 
 /**
  * Encodes a single closed bar `idx` into the 40-dimensional normalized feature vector.
+ * Strictly causal: never observes any bar with index > idx.
  */
 export function encodeSingleBarFeatures(
   prep: PreparedMarketSeries,
   idx: number,
   account: AccountPsychologyContext
 ): number[] {
-  const { bars, indicators, structureEvents, zones, volumeProfile, regimeSeries, micro, symbol } = prep;
+  const { bars, indicators, structureEvents, zones, regimeSeries, micro, symbol } = prep;
   const b = bars[idx];
   const out = new Array<number>(ARENA_FEATURE_DIM).fill(0);
   if (!b || b.close <= 0) return out;
@@ -220,10 +225,23 @@ export function encodeSingleBarFeatures(
   out[19] = clamp(nearestOb, -2, 2);
   out[20] = clamp(nearestFvg, -2, 2);
 
-  // 21..22: Volume Profile POC distance & VAH/VAL position
-  out[21] = clamp((price - volumeProfile.poc) / (atr * 3), -3, 3);
-  const vaSpan = Math.max(atr * 0.5, volumeProfile.vah - volumeProfile.val);
-  out[22] = clamp(((price - volumeProfile.val) / vaSpan - 0.5) * 2, -2.5, 2.5);
+  // 21..22: Strictly causal Volume Profile POC distance & VAH/VAL position (computed ONLY from bars[max(0, idx-159)..idx])
+  let causalVp: VolumeProfile;
+  if (idx === bars.length - 1) {
+    causalVp = prep.volumeProfile;
+  } else {
+    const cached = prep.causalVolumeProfiles?.get(idx);
+    if (cached) {
+      causalVp = cached;
+    } else {
+      const vpStart = Math.max(0, idx - 159);
+      causalVp = computeVolumeProfile(bars.slice(vpStart, idx + 1), 28);
+      prep.causalVolumeProfiles?.set(idx, causalVp);
+    }
+  }
+  out[21] = clamp((price - causalVp.poc) / (atr * 3), -3, 3);
+  const vaSpan = Math.max(atr * 0.5, causalVp.vah - causalVp.val);
+  out[22] = clamp(((price - causalVp.val) / vaSpan - 0.5) * 2, -2.5, 2.5);
 
   // 23: Causal Liquidity Sweep flag (swept trailing 16-bar extreme and closed back inside)
   let sweep = 0;

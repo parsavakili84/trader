@@ -149,6 +149,7 @@ import { MtfAlignmentStrip } from "./components/MtfAlignmentStrip";
 import { WatchlistRadarStrip } from "./components/WatchlistRadarStrip";
 import { MultiAssetQuantPanel } from "./components/MultiAssetQuantPanel";
 import { TradingArenaView } from "./components/TradingArenaView";
+import { AatDashboardView } from "./components/AatDashboardView";
 import { fetchArenaState } from "./lib/arenaApi";
 import type { ArenaChampionAdvisoryInfo } from "./components/ExecutiveDecisionBanner";
 import type { ArenaPosition, ArenaStatePayload } from "./quant/arenaTypes";
@@ -158,7 +159,7 @@ const NOTIF_SETTINGS_KEY = "market_radar_notif_settings_v1";
 const LANG_STORAGE_KEY = "market_radar_lang_v1";
 const WORKSPACE_TAB_KEY = "market_radar_tab_v1";
 
-const VALID_WORKSPACE_TABS: WorkspaceTab[] = ["overview", "arena", "ai_history", "smc_macro", "research"];
+const VALID_WORKSPACE_TABS: WorkspaceTab[] = ["overview", "aat", "arena", "ai_history", "smc_macro", "research"];
 
 const DEFAULT_NOTIF_SETTINGS: NotificationSettings = {
   minTier: "TIER_1_AND_2",
@@ -1682,6 +1683,14 @@ export const App: React.FC = () => {
       fullFa: "نمای کلی و چارت",
     },
     {
+      id: "aat",
+      testId: "tab-aat",
+      shortEn: "AAT",
+      fullEn: "AAT Agent",
+      shortFa: "ایجنت AAT",
+      fullFa: "ایجنت خودکار AAT",
+    },
+    {
       id: "arena",
       testId: "tab-arena",
       shortEn: "Arena",
@@ -2072,11 +2081,18 @@ export const App: React.FC = () => {
         )}
 
         {/* Loading skeleton */}
-        {!snapshot && activeTab !== "arena" && (
+        {!snapshot && activeTab !== "arena" && activeTab !== "aat" && (
           <div className="rounded-lg border border-slate-800 bg-[#111722] p-10 text-center text-sm text-slate-400">
             {isFa
               ? "در حال اجرای اسکن تکنیکال، مدل ML و داده‌های فاندامنتال طلا..."
               : "Running deterministic Gold structure, ML, and fundamental scan..."}
+          </div>
+        )}
+
+        {/* TAB: AUTONOMOUS AI TRADER (AAT) v1.0.0 — Spot Paper-Only Platform */}
+        {activeTab === "aat" && (
+          <div data-testid="workspace-aat">
+            <AatDashboardView lang={lang} />
           </div>
         )}
 

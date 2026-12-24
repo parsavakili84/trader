@@ -84,11 +84,32 @@ export interface MasterBootstrapAdmin {
   claimedAt: string;
 }
 
+export interface StoredSessionRecord {
+  sid: string;
+  user: {
+    userId: string;
+    username: string;
+    email: string;
+    displayName: string;
+    role: UserRole;
+  };
+  createdAtMs: number;
+  expiresAtMs: number;
+}
+
+export interface StoredApprovalTokenRecord {
+  tokenHash: string;
+  requestId: string;
+  expiresAtMs: number;
+}
+
 interface LocalStoreSchema {
   masterAdmin: MasterBootstrapAdmin | null;
   users: Record<string, StoredUserRecord>;
   loginRequests: Record<string, StoredLoginRequest>;
   lockouts: Record<string, LockoutRecord>;
+  sessions: Record<string, StoredSessionRecord>;
+  approvalTokens: Record<string, StoredApprovalTokenRecord>;
   userSyncData: Record<string, Record<string, unknown>>;
   /** ML model checkpoints: `${owner}__${SYM__tf}` → sanitized checkpoint doc. */
   mlModels: Record<string, Record<string, unknown>>;
@@ -177,6 +198,8 @@ export class AuthAndSyncStore {
           users: parsed.users && typeof parsed.users === "object" ? parsed.users : {},
           loginRequests: parsed.loginRequests && typeof parsed.loginRequests === "object" ? parsed.loginRequests : {},
           lockouts: parsed.lockouts && typeof parsed.lockouts === "object" ? parsed.lockouts : {},
+          sessions: parsed.sessions && typeof parsed.sessions === "object" ? parsed.sessions : {},
+          approvalTokens: parsed.approvalTokens && typeof parsed.approvalTokens === "object" ? parsed.approvalTokens : {},
           userSyncData: parsed.userSyncData && typeof parsed.userSyncData === "object" ? parsed.userSyncData : {},
           mlModels: parsed.mlModels && typeof parsed.mlModels === "object" ? parsed.mlModels : {},
           mlSampleBatches: parsed.mlSampleBatches && typeof parsed.mlSampleBatches === "object" ? parsed.mlSampleBatches : {},
@@ -191,6 +214,8 @@ export class AuthAndSyncStore {
       users: {},
       loginRequests: {},
       lockouts: {},
+      sessions: {},
+      approvalTokens: {},
       userSyncData: {},
       mlModels: {},
       mlSampleBatches: {},
@@ -677,6 +702,187 @@ export class AuthAndSyncStore {
     );
   }
 
+  /**
+   * Atomically increments and persists OTP verification failure count for a login request.
+   * Automatically rejects the login request once maxAttempts (default 5) is reached.
+   */
+  async incrementOtpAttempts(requestId: string, maxAttempts = 5): Promise<number> {
+    if (!isSafeDocId(requestId)) return maxAttempts;
+    const req = await this.getLoginRequest(requestId);
+    if (!req) return maxAttempts;
+    const nextAttempts = (Number(req.otpAttempts) || 0) + 1;
+    const shouldReject = nextAttempts >= maxAttempts;
+    const patch: Record<string, unknown> = shouldReject
+      ? { otpAttempts: nextAttempts, rejected: true, approved: false }
+      : { otpAttempts: nextAttempts };
+
+    await this.runWithFallback(
+      async (db) => {
+        await db.collection("loginRequests").doc(requestId).update(patch);
+      },
+      () => {
+        if (this.localState.loginRequests[requestId]) {
+          this.localState.loginRequests[requestId].otpAttempts = nextAttempts;
+          if (shouldReject) {
+            this.localState.loginRequests[requestId].rejected = true;
+            this.localState.loginRequests[requestId].approved = false;
+          }
+          this.persistLocalFile();
+        }
+      }
+    );
+    return nextAttempts;
+  }
+
+  /* ----------------------- Persistent Session Storage ---------------------- */
+
+  async saveSession(session: StoredSessionRecord): Promise<void> {
+    if (!isSafeDocId(session.sid)) return;
+    await this.runWithFallback(
+      async (db) => {
+        await db.collection("authSessions").doc(session.sid).set({ ...session });
+      },
+      () => {
+        this.localState.sessions[session.sid] = { ...session };
+        // Prune expired local sessions to bound file size
+        const now = Date.now();
+        for (const [k, v] of Object.entries(this.localState.sessions)) {
+          if (v.expiresAtMs <= now) delete this.localState.sessions[k];
+        }
+        this.persistLocalFile();
+      }
+    );
+  }
+
+  async getSession(sid: string): Promise<StoredSessionRecord | null> {
+    if (!isSafeDocId(sid)) return null;
+    return this.runWithFallback(
+      async (db) => {
+        const snap = await db.collection("authSessions").doc(sid).get();
+        if (!snap.exists) return null;
+        const d = snap.data() as unknown as StoredSessionRecord | undefined;
+        if (!d || typeof d.sid !== "string" || !d.user || typeof d.expiresAtMs !== "number") return null;
+        if (d.expiresAtMs <= Date.now()) {
+          await db.collection("authSessions").doc(sid).delete().catch(() => {});
+          return null;
+        }
+        return d;
+      },
+      () => {
+        const rec = this.localState.sessions[sid];
+        if (!rec) return null;
+        if (rec.expiresAtMs <= Date.now()) {
+          delete this.localState.sessions[sid];
+          this.persistLocalFile();
+          return null;
+        }
+        return rec;
+      }
+    );
+  }
+
+  async deleteSession(sid: string): Promise<void> {
+    if (!isSafeDocId(sid)) return;
+    await this.runWithFallback(
+      async (db) => {
+        await db.collection("authSessions").doc(sid).delete();
+      },
+      () => {
+        if (this.localState.sessions[sid]) {
+          delete this.localState.sessions[sid];
+          this.persistLocalFile();
+        }
+      }
+    );
+  }
+
+  async deleteUserSessions(userId: string): Promise<void> {
+    if (!isSafeDocId(userId)) return;
+    await this.runWithFallback(
+      async (db) => {
+        const snap = await db.collection("authSessions").get();
+        for (const doc of snap.docs) {
+          const d = doc.data() as unknown as StoredSessionRecord | undefined;
+          if (d?.user?.userId === userId) {
+            await db.collection("authSessions").doc(doc.id).delete().catch(() => {});
+          }
+        }
+      },
+      () => {
+        let changed = false;
+        for (const [sid, rec] of Object.entries(this.localState.sessions)) {
+          if (rec.user.userId === userId) {
+            delete this.localState.sessions[sid];
+            changed = true;
+          }
+        }
+        if (changed) this.persistLocalFile();
+      }
+    );
+  }
+
+  /* -------------------- Persistent Approval Token Storage ------------------ */
+
+  async saveApprovalToken(tokenHash: string, requestId: string, expiresAtMs: number): Promise<void> {
+    if (!isSafeDocId(tokenHash) || !isSafeDocId(requestId)) return;
+    const rec: StoredApprovalTokenRecord = { tokenHash, requestId, expiresAtMs };
+    await this.runWithFallback(
+      async (db) => {
+        await db.collection("authApprovalTokens").doc(tokenHash).set({ ...rec });
+      },
+      () => {
+        this.localState.approvalTokens[tokenHash] = rec;
+        const now = Date.now();
+        for (const [k, v] of Object.entries(this.localState.approvalTokens)) {
+          if (v.expiresAtMs <= now) delete this.localState.approvalTokens[k];
+        }
+        this.persistLocalFile();
+      }
+    );
+  }
+
+  async getApprovalToken(tokenHash: string): Promise<StoredApprovalTokenRecord | null> {
+    if (!isSafeDocId(tokenHash)) return null;
+    return this.runWithFallback(
+      async (db) => {
+        const snap = await db.collection("authApprovalTokens").doc(tokenHash).get();
+        if (!snap.exists) return null;
+        const d = snap.data() as unknown as StoredApprovalTokenRecord | undefined;
+        if (!d || typeof d.requestId !== "string" || typeof d.expiresAtMs !== "number") return null;
+        if (d.expiresAtMs <= Date.now()) {
+          await db.collection("authApprovalTokens").doc(tokenHash).delete().catch(() => {});
+          return null;
+        }
+        return d;
+      },
+      () => {
+        const rec = this.localState.approvalTokens[tokenHash];
+        if (!rec) return null;
+        if (rec.expiresAtMs <= Date.now()) {
+          delete this.localState.approvalTokens[tokenHash];
+          this.persistLocalFile();
+          return null;
+        }
+        return rec;
+      }
+    );
+  }
+
+  async deleteApprovalToken(tokenHash: string): Promise<void> {
+    if (!isSafeDocId(tokenHash)) return;
+    await this.runWithFallback(
+      async (db) => {
+        await db.collection("authApprovalTokens").doc(tokenHash).delete();
+      },
+      () => {
+        if (this.localState.approvalTokens[tokenHash]) {
+          delete this.localState.approvalTokens[tokenHash];
+          this.persistLocalFile();
+        }
+      }
+    );
+  }
+
   async listPendingLoginRequests(): Promise<PublicLoginRequest[]> {
     const now = Date.now();
     const maxAge = 30 * 60 * 1000; // 30 minutes
@@ -817,6 +1023,41 @@ export class AuthAndSyncStore {
       () => {
         const key = `${subCollection}/${docId}`;
         delete this.getLocalUserSyncBucket(userId)[key];
+        this.persistLocalFile();
+      }
+    );
+  }
+
+  async setUserSubDocsBatch(
+    userId: string,
+    subCollection: string,
+    docs: Array<{ docId: string; data: Record<string, unknown> }>
+  ): Promise<void> {
+    if (!isSafeDocId(userId) || !isSafeDocId(subCollection)) return;
+    for (const item of docs) {
+      if (!isSafeDocId(item.docId)) return;
+    }
+    const nowIso = new Date().toISOString();
+    await this.runWithFallback(
+      async (db) => {
+        const userRef = db.collection("users").doc(userId);
+        await userRef.set({ uid: userId, updatedAt: nowIso }, { merge: true });
+        for (const item of docs) {
+          await userRef
+            .collection(subCollection)
+            .doc(item.docId)
+            .set({ ...item.data, ownerId: userId, updatedAt: nowIso }, { merge: true });
+        }
+      },
+      () => {
+        const bucket = this.getLocalUserSyncBucket(userId);
+        for (const item of docs) {
+          bucket[`${subCollection}/${item.docId}`] = {
+            ...item.data,
+            ownerId: userId,
+            updatedAt: nowIso,
+          };
+        }
         this.persistLocalFile();
       }
     );

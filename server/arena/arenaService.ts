@@ -234,7 +234,7 @@ async function fetchYahooBars(symbol: string, tf: Timeframe, limit: number, wide
       high: Math.max(h, o, c),
       low: Math.min(l, o, c),
       close: c,
-      volume: typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 100,
+      volume: typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0,
     });
   }
   const finalBars = (tf === "4h" ? aggregate4hBars(bars) : bars).slice(-limit);

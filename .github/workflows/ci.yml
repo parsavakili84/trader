@@ -1,0 +1,41 @@
+name: CI — Lint, Test & Build
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies (deterministic lockfile)
+        run: npm ci
+
+      - name: TypeScript type-check & lint
+        run: npm run lint
+
+      - name: Run full test suite (quant, AAT, remediation, security & persistence)
+        run: npm test
+
+      - name: Build production web & server bundles
+        run: npm run build
+
+      - name: Verify build artifacts exist
+        run: |
+          test -f dist/index.html
+          test -f dist-server/server.cjs
+          test -f build/icon.png

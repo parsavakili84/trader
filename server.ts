@@ -16,6 +16,7 @@ import type { OhlcBar, Timeframe, Venue } from "./src/quant/types";
 import { registerAuthAndSyncRoutes } from "./server/authRoutes";
 import { registerMlRoutes } from "./server/ml/mlRoutes";
 import { registerArenaRoutes } from "./server/arena/arenaRoutes";
+import { registerAatRoutes } from "./server/aat/aatRoutes";
 import { isAllowedRequestOrigin } from "./server/authSecurity";
 
 declare const __dirname: string | undefined;
@@ -283,7 +284,7 @@ async function fetchPublicYahooCommodity(
         high: Math.max(h, o, c),
         low: Math.min(l, o, c),
         close: c,
-        volume: typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 100,
+        volume: typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0,
       });
     }
 
@@ -412,7 +413,7 @@ async function fetchHistoricalYahooCommodity(
         high: Math.max(h, o, c),
         low: Math.min(l, o, c),
         close: c,
-        volume: typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 100,
+        volume: typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0,
       });
     }
 
@@ -576,11 +577,12 @@ async function createServer() {
   // store (single firebase-admin app) as the auth/sync routes.
   registerMlRoutes(app, authGate, authGate.store);
   // Autonomous Real-Market Multi-Generation Deep RL Trading Arena
-  const arenaService = registerArenaRoutes(app, authGate, authGate.store);
+  registerArenaRoutes(app, authGate, authGate.store);
+  // Autonomous AI Trader (AAT) v1.0.0 — Spot Paper-Only Research Platform (/api/v1/*)
+  registerAatRoutes(app, authGate, authGate.store);
 
-  const handleHealthCheck = (_req: Request, res: Response) => {
-    // Non-blocking heartbeat wakeup: returns in <5ms, NEVER exposes user/arena data.
-    arenaService.wakeFromHealthPing(true);
+  const handleLivenessCheck = (_req: Request, res: Response) => {
+    // Strictly side-effect-free liveness check: no background cycles, no storage writes, no user data.
     res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate, max-age=0");
     res.setHeader("Pragma", "no-cache");
     res.setHeader("Expires", "0");
@@ -588,21 +590,57 @@ async function createServer() {
     res.status(200).json({
       status: "ok",
       ok: true,
+      probe: "liveness",
       service: "market-radar",
-      cronEligible: true,
       uptimeSec: Math.floor(process.uptime()),
       timestamp: new Date().toISOString(),
       readOnly: true,
+      liveTrading: false,
+      forexWeekend: isForexWeekendUtc(),
+    });
+  };
+
+  const handleReadinessCheck = async (_req: Request, res: Response) => {
+    const storeStatus = await authGate.store.getStatus();
+    const isProduction = process.env.NODE_ENV === "production" && !isElectronRuntime;
+    const allowEphemeral = process.env.AAT_ALLOW_EPHEMERAL_FALLBACK === "1";
+    const ready = !isProduction || storeStatus.storageBackend === "firestore" || allowEphemeral;
+    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate, max-age=0");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.status(ready ? 200 : 503).json({
+      status: ready ? "ready" : "degraded",
+      ok: ready,
+      probe: "readiness",
+      service: "market-radar",
+      storageBackend: storeStatus.storageBackend,
+      uptimeSec: Math.floor(process.uptime()),
+      timestamp: new Date().toISOString(),
+      readOnly: true,
+      liveTrading: false,
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
       forexWeekend: isForexWeekendUtc(),
     });
   };
 
-  // Support all methods (GET, HEAD, POST) and common path aliases for cron-job pingers and uptime monitors
+  // Support all methods (GET, HEAD, POST) and common path aliases for uptime monitors
   app.all(
-    ["/api/health", "/api/health/", "/health", "/health/", "/ping", "/ping/", "/api/ping", "/api/ping/"],
-    handleHealthCheck
+    [
+      "/api/health/live",
+      "/api/health/live/",
+      "/api/health",
+      "/api/health/",
+      "/health",
+      "/health/",
+      "/ping",
+      "/ping/",
+      "/api/ping",
+      "/api/ping/",
+    ],
+    handleLivenessCheck
   );
+  app.all(["/api/health/ready", "/api/health/ready/"], handleReadinessCheck);
 
   app.get("/api/ohlcv", authGate.requireFullAuth, async (req: Request, res: Response) => {
     const venueRaw = String(req.query.venue || "binance").toLowerCase() as Venue;
