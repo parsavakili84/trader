@@ -242,6 +242,7 @@ export class AuthAndSyncStore {
       msg.includes("7 ") ||
       msg.includes("403") ||
       msg.includes("Insufficient Permission");
+    console.error("[authStore] Firestore fallback reason:", msg);
     this.backendMode = "local-fallback";
     this.db = null;
     this.storageNotice = isPerm
