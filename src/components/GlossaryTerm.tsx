@@ -47,17 +47,17 @@ export const GlossaryTerm: React.FC<GlossaryTermProps> = ({
         onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}
         aria-expanded={open}
-        className="cursor-help border-b border-dotted border-slate-500 text-slate-200 hover:border-sky-400 hover:text-sky-300 focus:outline-none focus-visible:ring-1 focus-visible:ring-sky-400 rounded-xs transition-colors"
+        className="cursor-help border-b border-dotted border-[#5A5045] text-[#E7E0D3] hover:border-[#D4A44A] hover:text-[#E2B862] focus:outline-none focus-visible:ring-1 focus-visible:ring-[#D4A44A] rounded-xs transition-colors"
       >
         {label ?? term}
       </button>
       {open && (
         <span
           role="tooltip"
-          className="pointer-events-none absolute bottom-full left-1/2 z-50 mb-2 w-64 -translate-x-1/2 rounded-md border border-slate-700 bg-[#0D131D] p-2.5 text-left text-xs leading-relaxed text-slate-200 shadow-xl"
+          className="pointer-events-none absolute bottom-full left-1/2 z-50 mb-2 w-64 -translate-x-1/2 rounded-md border border-[#3D362E] bg-[#141210] p-2.5 text-left text-xs leading-relaxed text-[#E7E0D3] shadow-xl"
         >
-          <span className="block font-semibold text-sky-300 mb-0.5">{term}</span>
-          <span className="block text-slate-300 font-normal">{definition}</span>
+          <span className="block font-semibold text-[#D4A44A] mb-0.5">{term}</span>
+          <span className="block text-[#A69B8A] font-normal">{definition}</span>
         </span>
       )}
     </span>

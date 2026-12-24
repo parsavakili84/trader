@@ -12,7 +12,11 @@ import http from "node:http";
 import express, { type Request, type Response, type NextFunction } from "express";
 import type { MlPersistenceAdapter } from "./ml/mlStore";
 import type { AuthMiddlewareBundle, ServerSessionRecord } from "./authRoutes";
-import { AuthAndSyncStore } from "./authStore";
+import {
+  AuthAndSyncStore,
+  parseServiceAccountJson,
+  resolveProjectConfigFromEnv,
+} from "./authStore";
 import { AatStore } from "./aat/aatStore";
 import { AatService, AatUnavailableError } from "./aat/aatService";
 import { registerAatRoutes } from "./aat/aatRoutes";
@@ -361,5 +365,116 @@ test("HTTP Routes: pure liveness zero side effects, cross-account spoofing -> 40
     assert.equal(unauthCycleRes.status, 401);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("AuthAndSyncStore Firestore Resilience: missing master-env doc and 'No document to update' never trigger local-fallback", async () => {
+  // 1. Env/config project & database resolution + private_key newline normalization
+  const cfgDefault = resolveProjectConfigFromEnv({}, { projectId: "proj-a", firestoreDatabaseId: "db-named" });
+  assert.deepEqual(cfgDefault, { projectId: "proj-a", databaseId: "db-named" });
+
+  const cfgOverride = resolveProjectConfigFromEnv(
+    { FIREBASE_PROJECT_ID: "proj-b", FIRESTORE_DATABASE_ID: "db-b" },
+    { projectId: "proj-a", firestoreDatabaseId: "db-named" }
+  );
+  assert.deepEqual(cfgOverride, { projectId: "proj-b", databaseId: "db-b" });
+
+  const cfgSameProjectNoDb = resolveProjectConfigFromEnv(
+    { FIREBASE_PROJECT_ID: "proj-a" },
+    { projectId: "proj-a", firestoreDatabaseId: "db-named" }
+  );
+  assert.deepEqual(cfgSameProjectNoDb, { projectId: "proj-a", databaseId: "db-named" });
+
+  const parsedCred = parseServiceAccountJson('{"private_key":"line1\\\\nline2"}');
+  assert.equal(parsedCred.private_key, "line1\nline2");
+
+  // 2. recordUserLogin('master-env') skips .update() when doc does not exist, and
+  //    'No document to update' errors inside runWithFallback preserve firestore mode.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mr-fs-resilience-"));
+  const storePath = path.join(tmpDir, "store.json");
+  try {
+    const store = new AuthAndSyncStore(storePath);
+    let updateCalled = false;
+    const mockDb = {
+      collection() {
+        return {
+          doc() {
+            return {
+              async get(): Promise<{ exists: boolean; data: () => Record<string, unknown> | undefined }> {
+                return { exists: false, data: () => undefined };
+              },
+              async set() {},
+              async update() {
+                updateCalled = true;
+                throw new Error("5 NOT_FOUND: No document to update");
+              },
+              async delete() {},
+              collection() {
+                return {
+                  doc() {
+                    return {
+                      async get() {
+                        return { exists: false, data: () => undefined };
+                      },
+                      async set() {},
+                      async delete() {},
+                    };
+                  },
+                  async get() {
+                    return { docs: [] };
+                  },
+                };
+              },
+            };
+          },
+          async get() {
+            return { docs: [] };
+          },
+        };
+      },
+    };
+    const internal = store as unknown as {
+      db: typeof mockDb | null;
+      backendMode: "firestore" | "local-fallback";
+    };
+    internal.db = mockDb;
+    internal.backendMode = "firestore";
+
+    await store.recordUserLogin("master-env");
+    assert.equal(updateCalled, false, "recordUserLogin must skip .update() when appUsers/master-env is absent");
+    assert.equal((await store.getStatus()).storageBackend, "firestore");
+
+    // Simulate a direct .update() hitting 'No document to update' in runWithFallback
+    await store.rejectLoginRequest("req_missing_123"); // getLoginRequest returns null cleanly
+    const mockDbWithDoc = {
+      ...mockDb,
+      collection() {
+        return {
+          doc() {
+            return {
+              async get() {
+                return { exists: true, data: () => ({ requestId: "req_1", completed: false, rejected: false }) };
+              },
+              async set() {},
+              async update() {
+                throw new Error("5 NOT_FOUND: No document to update");
+              },
+              async delete() {},
+              collection() {
+                return mockDb.collection().doc().collection();
+              },
+            };
+          },
+          async get() {
+            return { docs: [] };
+          },
+        };
+      },
+    };
+    internal.db = mockDbWithDoc;
+    await store.completeLoginRequest("req_1");
+    assert.equal((await store.getStatus()).storageBackend, "firestore", "'No document to update' must not trigger local-fallback");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

@@ -553,7 +553,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     canvas.height = Math.floor(H * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    ctx.fillStyle = "#0B0F14";
+    ctx.fillStyle = "#121110";
     ctx.fillRect(0, 0, W, H);
     if (count === 0) return;
 
@@ -563,8 +563,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
     // 1. Subtle Symbol Watermark
     ctx.save();
-    ctx.fillStyle = "rgba(148, 163, 184, 0.055)";
-    ctx.font = "700 32px ui-sans-serif, system-ui, sans-serif";
+    ctx.fillStyle = "rgba(166, 155, 138, 0.055)";
+    ctx.font = "700 32px 'Rubik', ui-sans-serif, system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(
@@ -575,10 +575,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     ctx.restore();
 
     // 2. Crisp Gridlines + Right Price Axis
-    ctx.strokeStyle = "#151D2B";
+    ctx.strokeStyle = "#221E1A";
     ctx.lineWidth = 1;
-    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx.fillStyle = "#6E7E95";
+    ctx.font = "11px 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.fillStyle = "#847A6C";
     ctx.textAlign = "left";
     const gridSteps = 5;
     for (let g = 0; g <= gridSteps; g++) {
@@ -1861,17 +1861,17 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
   return (
     <section
-      className="rounded-lg border border-slate-800 bg-[#111722] overflow-hidden scroll-mb-16"
+      className="rounded-xl border border-[#2F2A24] bg-[#1A1816] overflow-hidden scroll-mb-16"
       data-testid="candlestick-chart-section"
     >
       {/* 1-Click Layer Presets Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-[#0F1520] px-4 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2F2A24] bg-[#161412] px-4 py-2">
         <div
           className="flex flex-wrap items-center gap-1.5"
           role="group"
           aria-label={isFa ? "پیش‌تنظیم لایه‌های نمودار" : "Chart layer presets"}
         >
-          <span className="text-[11px] font-medium text-slate-400 me-1">
+          <span className="text-[11px] font-medium text-[#847A6C] me-1">
             {isFa ? "چیدمان:" : "Preset:"}
           </span>
           {(
@@ -1890,8 +1890,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               data-testid={`chart-preset-${p.id}`}
               className={`rounded-md border px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
                 activePreset === p.id
-                  ? "border-amber-400/70 bg-amber-500/15 text-amber-200"
-                  : "border-slate-800 bg-[#0D131D] text-slate-400 hover:text-slate-200"
+                  ? "border-[#D4A44A]/70 bg-[#D4A44A]/15 text-[#E2B862]"
+                  : "border-[#2F2A24] bg-[#121110] text-[#A69B8A] hover:text-[#F2ECE1]"
               }`}
             >
               {isFa ? p.labelFa : p.labelEn}
@@ -1905,7 +1905,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               type="button"
               data-testid="clear-arena-focus-btn"
               onClick={onClearArenaHighlight}
-              className="rounded border border-sky-500/60 bg-sky-500/20 px-2 py-0.5 text-[11px] text-sky-200 hover:bg-sky-500/30 mr-1 whitespace-nowrap"
+              className="rounded border border-[#D4A44A]/60 bg-[#D4A44A]/20 px-2 py-0.5 text-[11px] text-[#E2B862] hover:bg-[#D4A44A]/30 mr-1 whitespace-nowrap"
             >
               {isFa
                 ? `لغو تمرکز معامله AI (${highlightedArenaTrade.side} ${highlightedArenaTrade.symbol})`
@@ -1915,7 +1915,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             <button
               type="button"
               onClick={onClearAuditHighlight}
-              className="rounded border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-200 hover:bg-amber-500/25 mr-1 whitespace-nowrap"
+              className="rounded border border-[#D18A3B]/50 bg-[#D18A3B]/15 px-2 py-0.5 text-[11px] text-[#E5B87A] hover:bg-[#D18A3B]/25 mr-1 whitespace-nowrap"
             >
               {isFa
                 ? `لغو تمرکز ممیزی (#${highlightedAuditSignal.barIndex})`
@@ -1926,7 +1926,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               type="button"
               data-testid="return-unified-verdict-btn"
               onClick={onClearAlertHighlight}
-              className="rounded border border-sky-500/50 bg-sky-500/15 px-2 py-0.5 text-[11px] text-sky-200 hover:bg-sky-500/25 mr-1 whitespace-nowrap"
+              className="rounded border border-[#D4A44A]/50 bg-[#D4A44A]/15 px-2 py-0.5 text-[11px] text-[#E2B862] hover:bg-[#D4A44A]/25 mr-1 whitespace-nowrap"
             >
               {isFa
                 ? `نمایش: ${highlightedAlert.setupName} · بازگشت به برآیند`
@@ -1935,7 +1935,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           ) : (tradeLevels && tradeLevels.action !== "HOLD") || (unifiedVerdict && unifiedVerdict.direction !== "NEUTRAL") ? (
             <span
               data-testid="plotting-source-badge"
-              className="rounded border border-slate-700 bg-[#0D131D] px-2 py-0.5 text-[10.5px] text-slate-300 mr-1 whitespace-nowrap"
+              className="rounded border border-[#2F2A24] bg-[#121110] px-2 py-0.5 text-[10.5px] text-[#A69B8A] mr-1 whitespace-nowrap"
             >
               {isFa
                 ? showLevels
@@ -1953,8 +1953,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               data-testid="toggle-arena-overlay-btn"
               className={`rounded border px-2 py-0.5 text-[10.5px] mr-1 whitespace-nowrap transition-colors ${
                 showArenaOverlay
-                  ? "border-sky-500/50 bg-sky-500/15 text-sky-200"
-                  : "border-slate-800 bg-[#0D131D] text-slate-400 hover:text-slate-200"
+                  ? "border-[#D4A44A]/50 bg-[#D4A44A]/15 text-[#E2B862]"
+                  : "border-[#2F2A24] bg-[#121110] text-[#847A6C] hover:text-[#F2ECE1]"
               }`}
             >
               {isFa ? "لایه قهرمان AI" : "AI Champ"}
@@ -1965,7 +1965,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             onClick={() => setVisibleCount((c) => Math.max(35, c - 20))}
             title={isFa ? "بزرگ‌نمایی" : "Zoom in"}
             aria-label="Zoom in"
-            className="rounded-md border border-slate-800 bg-[#0D131D] p-1 text-slate-300 hover:border-slate-700 hover:text-white"
+            className="rounded-md border border-[#2F2A24] bg-[#121110] p-1 text-[#A69B8A] hover:border-[#3D362E] hover:text-[#F2ECE1]"
           >
             <ZoomIn className="h-3.5 w-3.5" />
           </button>
@@ -1974,7 +1974,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             onClick={() => setVisibleCount((c) => Math.min(totalBars, c + 25))}
             title={isFa ? "کوچک‌نمایی" : "Zoom out"}
             aria-label="Zoom out"
-            className="rounded-md border border-slate-800 bg-[#0D131D] p-1 text-slate-300 hover:border-slate-700 hover:text-white"
+            className="rounded-md border border-[#2F2A24] bg-[#121110] p-1 text-[#A69B8A] hover:border-[#3D362E] hover:text-[#F2ECE1]"
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
@@ -1982,7 +1982,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       </div>
 
       {/* Granular Overlay Toggles */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-800 px-4 py-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-[#2F2A24] px-4 py-1.5">
         {[
           {
             id: "trade-levels",
@@ -2059,8 +2059,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             aria-pressed={item.active}
             className={`rounded-md border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
               item.active
-                ? "border-sky-500/60 bg-sky-500/15 text-sky-200"
-                : "border-slate-800 bg-[#0D131D] text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                ? "border-[#D4A44A]/60 bg-[#D4A44A]/15 text-[#E2B862]"
+                : "border-[#2F2A24] bg-[#141210] text-[#847A6C] hover:border-[#3D362E] hover:text-[#F2ECE1]"
             }`}
           >
             {item.label}
@@ -2072,25 +2072,25 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       {activeBar && (
         <div
           dir="ltr"
-          className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/70 bg-[#0D131D] px-4 py-1.5 text-xs font-mono tabular-nums text-slate-400"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2F2A24]/80 bg-[#141210] px-4 py-1.5 text-xs font-mono tabular-nums text-[#847A6C]"
         >
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-            <span className="text-slate-100 font-semibold">
+            <span className="text-[#F2ECE1] font-semibold">
               {snapshot.symbol} · {snapshot.timeframe.toUpperCase()}
             </span>
             <span>UTC {fmtTime(activeBar.time, true)}</span>
             <span>O {fmtPrice(activeBar.open)}</span>
             <span>H {fmtPrice(activeBar.high)}</span>
             <span>L {fmtPrice(activeBar.low)}</span>
-            <span className={activeBar.close >= activeBar.open ? "text-emerald-400" : "text-rose-400"}>
+            <span className={activeBar.close >= activeBar.open ? "text-[#2F9E7F]" : "text-[#C85A4E]"}>
               C {fmtPrice(activeBar.close)}
             </span>
-            <span className={barPctChange >= 0 ? "text-emerald-400" : "text-rose-400"}>
+            <span className={barPctChange >= 0 ? "text-[#2F9E7F]" : "text-[#C85A4E]"}>
               ({barPctChange >= 0 ? "+" : ""}
               {barPctChange.toFixed(2)}%)
             </span>
           </div>
-          <div className="hidden sm:flex items-center gap-2 text-[11px] text-slate-400">
+          <div className="hidden sm:flex items-center gap-2 text-[11px] text-[#847A6C]">
             <span>EMA20 {activeEma20 ? fmtPrice(activeEma20) : "—"}</span>
             <span>·</span>
             <span>RSI {Number.isFinite(activeRsi) ? activeRsi.toFixed(1) : "—"}</span>
@@ -2101,7 +2101,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       )}
 
       {/* High-DPI Canvas + Floating Bottom Corner Controls */}
-      <div ref={containerRef} dir="ltr" className="relative w-full select-none bg-[#0B0F14]">
+      <div ref={containerRef} dir="ltr" className="relative w-full select-none bg-[#121110]">
         <canvas
           ref={canvasRef}
           data-testid="candlestick-canvas"
@@ -2125,7 +2125,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
         {/* Active Drawing Prompt Pill (top-left inside canvas when tool active) */}
         {activeTool !== "none" && activeToolMeta && (
-          <div className="absolute top-2.5 left-3 z-10 flex items-center gap-2 rounded-md border border-amber-400/50 bg-[#0D131D]/95 px-2.5 py-1 text-[11px] text-amber-200 shadow-sm">
+          <div className="absolute top-2.5 left-3 z-10 flex items-center gap-2 rounded-md border border-[#D4A44A]/50 bg-[#141210]/95 px-2.5 py-1 text-[11px] text-[#E2B862] shadow-sm">
             {activeToolMeta.icon}
             <span>
               {isFa ? activeToolMeta.labelFa : activeToolMeta.labelEn}
@@ -2157,7 +2157,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                   setSelectedDrawingId(null);
                 }}
                 aria-label="Delete selected drawing"
-                className="rounded bg-rose-500/20 px-1.5 py-0.5 text-rose-300 hover:bg-rose-500/35"
+                className="rounded bg-[#C85A4E]/20 px-1.5 py-0.5 text-[#E59288] hover:bg-[#C85A4E]/35"
               >
                 <Trash2 className="h-3 w-3" />
               </button>
@@ -2170,7 +2170,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                 setDraftPreview(null);
               }}
               aria-label="Exit drawing tool"
-              className="text-slate-400 hover:text-white"
+              className="text-[#847A6C] hover:text-[#F2ECE1]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -2188,8 +2188,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               title={isFa ? "ابزار ترسیم" : "Draw tools"}
               className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium backdrop-blur-xs transition-colors ${
                 activeTool !== "none" || drawMenuOpen
-                  ? "border-amber-400/70 bg-amber-500/20 text-amber-200"
-                  : "border-slate-700/90 bg-[#0D131D]/90 text-slate-300 hover:border-slate-600 hover:text-white"
+                  ? "border-[#D4A44A]/70 bg-[#D4A44A]/20 text-[#E2B862]"
+                  : "border-[#2F2A24] bg-[#141210]/90 text-[#A69B8A] hover:border-[#3D362E] hover:text-[#F2ECE1]"
               }`}
             >
               <Pencil className="h-3.5 w-3.5" />
@@ -2199,7 +2199,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             {drawMenuOpen && (
               <div
                 data-testid="chart-draw-popover"
-                className="absolute top-8 right-0 w-48 rounded-md border border-slate-700 bg-[#0D131D] p-1 shadow-xl space-y-0.5"
+                className="absolute top-8 right-0 w-48 rounded-md border border-[#2F2A24] bg-[#141210] p-1 shadow-xl space-y-0.5"
               >
                 {toolItems.map((tool) => (
                   <button
@@ -2214,8 +2214,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                     }}
                     className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] transition-colors ${
                       activeTool === tool.id
-                        ? "bg-amber-500/20 text-amber-200"
-                        : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                        ? "bg-[#D4A44A]/20 text-[#E2B862]"
+                        : "text-[#A69B8A] hover:bg-[#221F1C] hover:text-[#F2ECE1]"
                     }`}
                   >
                     {tool.icon}
@@ -2233,7 +2233,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             disabled={undoStack.length === 0}
             aria-label={isFa ? "بازگردانی ترسیم (Ctrl+Z)" : "Undo drawing (Ctrl+Z)"}
             title={isFa ? "بازگردانی (Ctrl+Z)" : "Undo (Ctrl+Z)"}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700/90 bg-[#0D131D]/90 px-2 py-1 text-[11px] text-slate-300 hover:border-slate-600 hover:text-white disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-md border border-[#2F2A24] bg-[#141210]/90 px-2 py-1 text-[11px] text-[#A69B8A] hover:border-[#3D362E] hover:text-[#F2ECE1] disabled:opacity-40"
           >
             <Undo2 className="h-3.5 w-3.5" />
           </button>
@@ -2245,7 +2245,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             disabled={drawings.length === 0}
             aria-label={isFa ? "پاک کردن همه ترسیم‌ها" : "Clear drawings"}
             title={isFa ? "پاک کردن ترسیم‌ها" : "Clear drawings"}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700/90 bg-[#0D131D]/90 px-2 py-1 text-[11px] text-slate-300 hover:border-rose-500/60 hover:text-rose-200 disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-md border border-[#2F2A24] bg-[#141210]/90 px-2 py-1 text-[11px] text-[#A69B8A] hover:border-[#C85A4E]/60 hover:text-[#E59288] disabled:opacity-40"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -2258,7 +2258,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           onClick={resetView}
           aria-label={isFa ? "بازنشانی نمای نمودار" : "Reset chart view"}
           title={isFa ? "بازنشانی نما" : "Reset View"}
-          className="absolute bottom-8 right-24 z-20 inline-flex items-center gap-1.5 rounded-md border border-slate-700/90 bg-[#0D131D]/90 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-sky-500/60 hover:text-sky-200 backdrop-blur-xs transition-colors"
+          className="absolute bottom-8 right-24 z-20 inline-flex items-center gap-1.5 rounded-md border border-[#2F2A24] bg-[#141210]/90 px-2.5 py-1 text-[11px] font-medium text-[#F2ECE1] hover:border-[#D4A44A]/60 hover:text-[#E2B862] backdrop-blur-xs transition-colors"
         >
           <RotateCcw className="h-3.5 w-3.5" />
           <span>{isFa ? "بازنشانی نما" : "Reset View"}</span>

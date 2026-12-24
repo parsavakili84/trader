@@ -241,16 +241,16 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
   };
 
   return (
-    <div dir={isFa ? "rtl" : "ltr"} className="space-y-4 text-xs text-slate-200" data-testid="user-management-panel">
+    <div dir={isFa ? "rtl" : "ltr"} className="space-y-4 text-xs text-[#F2ECE1]" data-testid="user-management-panel">
       {/* SMTP & Storage Status Header */}
-      <div className="rounded-md border border-slate-800 bg-[#0D131D] p-3.5 space-y-2">
+      <div className="rounded-md border border-[#2F2A24] bg-[#141210] p-3.5 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Server className={`h-4 w-4 ${smtpStatus?.configured ? "text-emerald-400" : "text-amber-400"}`} />
-            <span className="font-semibold text-slate-100">
+            <Server className={`h-4 w-4 ${smtpStatus?.configured ? "text-[#2F9E7F]" : "text-[#D4A44A]"}`} />
+            <span className="font-semibold text-[#F2ECE1]">
               {isFa ? "وضعیت سرور ارسال ایمیل (SMTP):" : "SMTP Server Status:"}
             </span>
-            <span className={`px-2 py-0.5 rounded font-mono text-[11px] font-medium ${smtpStatus?.configured ? "bg-emerald-950 text-emerald-300 border border-emerald-800" : "bg-amber-950 text-amber-300 border border-amber-800"}`}>
+            <span className={`px-2 py-0.5 rounded font-mono text-[11px] font-medium ${smtpStatus?.configured ? "bg-[#2F9E7F]/15 text-[#6FD4B8] border border-[#2F9E7F]/40" : "bg-[#D18A3B]/15 text-[#E5B87A] border border-[#D18A3B]/40"}`}>
               {smtpStatus?.configured
                 ? isFa
                   ? "فعال و آماده"
@@ -267,13 +267,13 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
               value={testEmail}
               onChange={(e) => setTestEmail(e.target.value)}
               placeholder={isFa ? "ایمیل تست (اختیاری)" : "Test recipient email"}
-              className="rounded border border-slate-700 bg-[#111722] px-2 py-1 text-xs text-slate-100 placeholder:text-slate-500 w-44 focus:border-amber-400 focus:outline-none"
+              className="rounded border border-[#2F2A24] bg-[#121110] px-2 py-1 text-xs text-[#F2ECE1] placeholder:text-[#847A6C] w-44 focus:border-[#D4A44A] focus:outline-none"
             />
             <button
               type="button"
               onClick={() => void handleTestSmtp()}
               disabled={testingSmtp || !smtpStatus?.configured}
-              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#111722] px-2.5 py-1 text-xs text-slate-200 hover:border-amber-400 disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded border border-[#2F2A24] bg-[#1A1816] px-2.5 py-1 text-xs text-[#F2ECE1] hover:border-[#D4A44A] disabled:opacity-50"
             >
               {testingSmtp ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
               <span>{isFa ? "تست SMTP" : "Test SMTP"}</span>
@@ -282,7 +282,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
         </div>
 
         {smtpResult && (
-          <p className={`text-[11px] ${smtpResult.ok ? "text-emerald-400" : "text-rose-400"}`}>
+          <p className={`text-[11px] ${smtpResult.ok ? "text-[#2F9E7F]" : "text-[#C85A4E]"}`}>
             {smtpResult.msg}
           </p>
         )}
@@ -290,45 +290,45 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
 
       {/* Global Alerts */}
       {error && (
-        <div role="alert" className="rounded-md border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-200 flex items-center gap-2">
-          <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+        <div role="alert" className="rounded-md border border-[#C85A4E]/45 bg-[#C85A4E]/12 px-3 py-2 text-xs text-[#E59288] flex items-center gap-2">
+          <AlertCircle className="h-4 w-4 shrink-0 text-[#C85A4E]" />
           <span>{error}</span>
         </div>
       )}
 
       {actionSuccess && (
-        <div role="status" className="rounded-md border border-emerald-500/40 bg-emerald-950/25 px-3 py-2 text-xs text-emerald-300 flex items-center gap-2">
-          <Check className="h-4 w-4 shrink-0 text-emerald-400" />
+        <div role="status" className="rounded-md border border-[#2F9E7F]/45 bg-[#2F9E7F]/12 px-3 py-2 text-xs text-[#6FD4B8] flex items-center gap-2">
+          <Check className="h-4 w-4 shrink-0 text-[#2F9E7F]" />
           <span>{actionSuccess}</span>
         </div>
       )}
 
       {/* Pending Login Requests Queue (STAGE 2 APPROVALS) */}
-      <div className="rounded-md border border-amber-500/40 bg-amber-950/15 p-3.5 space-y-2.5">
+      <div className="rounded-md border border-[#D4A44A]/35 bg-[#D4A44A]/8 p-3.5 space-y-2.5">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 font-semibold text-amber-300">
+          <div className="flex items-center gap-2 font-semibold text-[#E2B862]">
             <Clock className="h-4 w-4" />
             <span>{isFa ? "درخواست‌های ورود در انتظار تایید مدیر" : "Pending Login Requests (Awaiting Approval)"}</span>
-            <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10.5px] font-mono text-amber-200">
+            <span className="rounded-full bg-[#D4A44A]/20 px-2 py-0.5 text-[10.5px] font-mono text-[#E2B862]">
               {pendingLogins.length}
             </span>
           </div>
         </div>
 
         {pendingLogins.length === 0 ? (
-          <p className="text-slate-400 text-xs py-1">
+          <p className="text-[#847A6C] text-xs py-1">
             {isFa ? "هیچ درخواست ورودی در حال حاضر در انتظار نیست." : "No pending login requests at this moment."}
           </p>
         ) : (
-          <div className="divide-y divide-amber-500/20">
+          <div className="divide-y divide-[#D4A44A]/20">
             {pendingLogins.map((req) => (
               <div key={req.requestId} className="py-2.5 flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-0.5">
                   <div className="flex items-center gap-2">
-                    <span className="font-semibold text-slate-100">{req.username}</span>
-                    <span className="text-slate-400 font-mono text-[11px]">&lt;{req.email}&gt;</span>
+                    <span className="font-semibold text-[#F2ECE1]">{req.username}</span>
+                    <span className="text-[#847A6C] font-mono text-[11px]">&lt;{req.email}&gt;</span>
                   </div>
-                  <p className="text-[10.5px] text-slate-500 font-mono">
+                  <p className="text-[10.5px] text-[#847A6C] font-mono">
                     IP: {req.ip} • {new Date(req.createdAtMs).toLocaleTimeString()}
                   </p>
                 </div>
@@ -338,7 +338,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
                     type="button"
                     disabled={processingId === req.requestId}
                     onClick={() => handleStartApprove(req)}
-                    className="inline-flex items-center gap-1.5 rounded bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-50 transition-colors"
+                    className="inline-flex items-center gap-1.5 rounded bg-[#2F9E7F] hover:bg-[#3BB391] px-3 py-1.5 text-xs font-semibold text-[#121110] disabled:opacity-50 transition-colors"
                   >
                     <Check className="h-3.5 w-3.5" />
                     <span>{isFa ? "تایید با رمز دوم" : "Approve with 2nd Pass"}</span>
@@ -348,7 +348,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
                     type="button"
                     disabled={processingId === req.requestId}
                     onClick={() => void handleRejectLogin(req.requestId)}
-                    className="inline-flex items-center gap-1 rounded border border-rose-700 bg-rose-950/40 hover:bg-rose-950/80 px-2.5 py-1.5 text-xs text-rose-300 disabled:opacity-50 transition-colors"
+                    className="inline-flex items-center gap-1 rounded border border-[#C85A4E]/50 bg-[#C85A4E]/12 hover:bg-[#C85A4E]/25 px-2.5 py-1.5 text-xs text-[#E59288] disabled:opacity-50 transition-colors"
                   >
                     <X className="h-3.5 w-3.5" />
                     <span>{isFa ? "رد درخواست" : "Reject"}</span>
@@ -363,9 +363,9 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
         {approvingReq && (
           <form
             onSubmit={handleConfirmApprove}
-            className="rounded-md border border-emerald-500/50 bg-[#0B0F17] p-3 space-y-2.5 mt-2"
+            className="rounded-md border border-[#2F9E7F]/50 bg-[#141210] p-3 space-y-2.5 mt-2"
           >
-            <div className="flex items-center justify-between text-xs text-emerald-300 font-semibold">
+            <div className="flex items-center justify-between text-xs text-[#6FD4B8] font-semibold">
               <span className="flex items-center gap-1.5">
                 <KeyRound className="h-4 w-4" />
                 {isFa
@@ -375,12 +375,12 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
               <button
                 type="button"
                 onClick={() => setApprovingReq(null)}
-                className="text-slate-400 hover:text-slate-200"
+                className="text-[#847A6C] hover:text-[#F2ECE1]"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="text-[11px] text-slate-400 leading-relaxed">
+            <p className="text-[11px] text-[#A69B8A] leading-relaxed">
               {isFa
                 ? "جهت تایید نهایی و صدور کد یکبارمصرف به ایمیل کاربر، رمز دوم مدیر (متفاوت با رمز اول) را وارد فرمایید:"
                 : "To confirm and send the OTP to the user, enter the Admin Second Password (different from primary password):"}
@@ -393,12 +393,12 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
                 placeholder={isFa ? "رمز دوم مدیر را وارد نمایید..." : "Enter Admin Second Password..."}
                 required
                 autoFocus
-                className="flex-1 min-w-[200px] rounded border border-slate-700 bg-[#111722] px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
+                className="flex-1 min-w-[200px] rounded border border-[#2F2A24] bg-[#121110] px-3 py-1.5 text-xs text-[#F2ECE1] placeholder:text-[#847A6C] focus:border-[#2F9E7F] focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={approvingSubmitting || !adminSecondPassword}
-                className="inline-flex items-center gap-1 rounded bg-emerald-500 hover:bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded bg-[#2F9E7F] hover:bg-[#3BB391] px-3 py-1.5 text-xs font-semibold text-[#121110] disabled:opacity-50"
               >
                 {approvingSubmitting ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -410,7 +410,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
               <button
                 type="button"
                 onClick={() => setApprovingReq(null)}
-                className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-700"
+                className="rounded border border-[#2F2A24] bg-[#1A1816] px-2.5 py-1.5 text-xs text-[#A69B8A] hover:bg-[#221F1C]"
               >
                 {isFa ? "انصراف" : "Cancel"}
               </button>
@@ -420,9 +420,9 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
       </div>
 
       {/* Create New User Form */}
-      <form onSubmit={handleCreateUser} className="rounded-md border border-slate-800 bg-[#0D131D] p-3.5 space-y-3">
-        <div className="flex items-center gap-2 font-semibold text-slate-100">
-          <UserPlus className="h-3.5 w-3.5 text-amber-400" />
+      <form onSubmit={handleCreateUser} className="rounded-md border border-[#2F2A24] bg-[#141210] p-3.5 space-y-3">
+        <div className="flex items-center gap-2 font-semibold text-[#F2ECE1]">
+          <UserPlus className="h-3.5 w-3.5 text-[#D4A44A]" />
           <span>{isFa ? "ایجاد کاربر جدید" : "Create New User Account"}</span>
         </div>
 
@@ -433,7 +433,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
             onChange={(e) => setNewUsername(e.target.value)}
             placeholder={isFa ? "نام کاربری (حداقل ۳ کاراکتر)" : "Username (e.g. analyst1)"}
             required
-            className="rounded border border-slate-700 bg-[#111722] px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+            className="rounded border border-[#2F2A24] bg-[#121110] px-2.5 py-1.5 text-xs text-[#F2ECE1] placeholder:text-[#847A6C] focus:border-[#D4A44A] focus:outline-none"
           />
           <input
             type="email"
@@ -441,14 +441,14 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
             onChange={(e) => setNewEmail(e.target.value)}
             placeholder={isFa ? "ایمیل کاربر (جهت ارسال کد)" : "User Email (for OTP code)"}
             required
-            className="rounded border border-slate-700 bg-[#111722] px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+            className="rounded border border-[#2F2A24] bg-[#121110] px-2.5 py-1.5 text-xs text-[#F2ECE1] placeholder:text-[#847A6C] focus:border-[#D4A44A] focus:outline-none"
           />
           <input
             type="text"
             value={newDisplayName}
             onChange={(e) => setNewDisplayName(e.target.value)}
             placeholder={isFa ? "نام نمایشی (اختیاری)" : "Display Name"}
-            className="rounded border border-slate-700 bg-[#111722] px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+            className="rounded border border-[#2F2A24] bg-[#121110] px-2.5 py-1.5 text-xs text-[#F2ECE1] placeholder:text-[#847A6C] focus:border-[#D4A44A] focus:outline-none"
           />
           <input
             type="password"
@@ -456,12 +456,12 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
             onChange={(e) => setNewPassword(e.target.value)}
             placeholder={isFa ? "رمز عبور (حداقل ۸ کاراکتر)" : "Password (min 8 chars)"}
             required
-            className="rounded border border-slate-700 bg-[#111722] px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+            className="rounded border border-[#2F2A24] bg-[#121110] px-2.5 py-1.5 text-xs text-[#F2ECE1] placeholder:text-[#847A6C] focus:border-[#D4A44A] focus:outline-none"
           />
           <select
             value={newRole}
             onChange={(e) => setNewRole(e.target.value as "member" | "admin")}
-            className="rounded border border-slate-700 bg-[#111722] px-2.5 py-1.5 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+            className="rounded border border-[#2F2A24] bg-[#121110] px-2.5 py-1.5 text-xs text-[#F2ECE1] focus:border-[#D4A44A] focus:outline-none"
           >
             <option value="member">{isFa ? "عضو معمولی (Member)" : "Member"}</option>
             <option value="admin">{isFa ? "مدیر (Admin)" : "Administrator"}</option>
@@ -471,7 +471,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
         <button
           type="submit"
           disabled={creatingUser}
-          className="inline-flex items-center gap-1.5 rounded-md bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60 transition-colors"
+          className="inline-flex items-center gap-1.5 rounded-md bg-[#D4A44A] px-3.5 py-1.5 text-xs font-semibold text-[#121110] hover:bg-[#E2B862] disabled:opacity-60 transition-colors"
         >
           {creatingUser ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserPlus className="h-3.5 w-3.5" />}
           <span>{isFa ? "ایجاد حساب کاربری" : "Create Account"}</span>
@@ -479,24 +479,24 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
       </form>
 
       {/* Users Table */}
-      <div className="rounded-md border border-slate-800 bg-[#0D131D] overflow-hidden">
-        <div className="px-3.5 py-2.5 border-b border-slate-800 flex items-center justify-between">
-          <div className="flex items-center gap-2 font-semibold text-slate-100">
-            <Users className="h-3.5 w-3.5 text-amber-400" />
+      <div className="rounded-md border border-[#2F2A24] bg-[#141210] overflow-hidden">
+        <div className="px-3.5 py-2.5 border-b border-[#2F2A24] flex items-center justify-between">
+          <div className="flex items-center gap-2 font-semibold text-[#F2ECE1]">
+            <Users className="h-3.5 w-3.5 text-[#D4A44A]" />
             <span>{isFa ? "کاربران تعریف‌شده" : "Managed User Accounts"}</span>
           </div>
-          <span className="text-[11px] text-slate-400 font-mono">
+          <span className="text-[11px] text-[#847A6C] font-mono">
             {users.length} {isFa ? "کاربر" : "users"}
           </span>
         </div>
 
         {loading ? (
-          <div className="p-6 flex items-center justify-center gap-2 text-slate-400">
-            <Loader2 className="h-4 w-4 animate-spin text-amber-400" />
+          <div className="p-6 flex items-center justify-center gap-2 text-[#847A6C]">
+            <Loader2 className="h-4 w-4 animate-spin text-[#D4A44A]" />
             <span>{isFa ? "در حال دریافت کاربران..." : "Loading users..."}</span>
           </div>
         ) : users.length === 0 ? (
-          <div className="p-6 text-center text-slate-400">
+          <div className="p-6 text-center text-[#847A6C]">
             {isFa
               ? "هنوز هیچ حساب کاربری ایجاد نشده است. کاربر جدید را از فرم بالا تعریف کنید."
               : "No user accounts created yet. Add a user using the form above."}
@@ -505,7 +505,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
           <div className="overflow-x-auto">
             <table dir="ltr" className="w-full text-left text-[11.5px] font-mono tabular-nums border-collapse">
               <thead>
-                <tr className="border-b border-slate-800 bg-[#111722] text-[10px] font-sans text-slate-400">
+                <tr className="border-b border-[#2F2A24] bg-[#1A1816] text-[10px] font-sans text-[#847A6C]">
                   <th className="py-2 px-3">{isFa ? "نام کاربری" : "Username"}</th>
                   <th className="py-2 px-3">{isFa ? "ایمیل" : "Email"}</th>
                   <th className="py-2 px-3">{isFa ? "نقش" : "Role"}</th>
@@ -514,29 +514,29 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
                   <th className="py-2 px-3 text-right">{isFa ? "عملیات" : "Actions"}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/70">
+              <tbody className="divide-y divide-[#2F2A24]/70">
                 {users.map((u) => (
-                  <tr key={u.userId} className="hover:bg-slate-800/25">
-                    <td className="py-2 px-3 font-sans font-medium text-slate-100">
+                  <tr key={u.userId} className="hover:bg-[#221F1C]/40">
+                    <td className="py-2 px-3 font-sans font-medium text-[#F2ECE1]">
                       <div>{u.username}</div>
                       {u.displayName && u.displayName !== u.username && (
-                        <div className="text-[10px] text-slate-400">{u.displayName}</div>
+                        <div className="text-[10px] text-[#847A6C]">{u.displayName}</div>
                       )}
                     </td>
-                    <td className="py-2 px-3 text-slate-300 font-mono text-[11px]">{u.email}</td>
+                    <td className="py-2 px-3 text-[#A69B8A] font-mono text-[11px]">{u.email}</td>
                     <td className="py-2 px-3 font-sans">
-                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${u.role === "admin" ? "bg-amber-500/20 text-amber-300" : "bg-slate-700/50 text-slate-300"}`}>
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${u.role === "admin" ? "bg-[#D4A44A]/20 text-[#E2B862]" : "bg-[#221F1C] text-[#A69B8A]"}`}>
                         {u.role.toUpperCase()}
                       </span>
                     </td>
                     <td className="py-2 px-3 font-sans">
                       {u.active ? (
-                        <span className="text-emerald-400">Active</span>
+                        <span className="text-[#2F9E7F]">Active</span>
                       ) : (
-                        <span className="text-amber-400">Paused</span>
+                        <span className="text-[#D18A3B]">Paused</span>
                       )}
                     </td>
-                    <td className="py-2 px-3 text-slate-400 text-[10.5px]">
+                    <td className="py-2 px-3 text-[#847A6C] text-[10.5px]">
                       {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleDateString() : "Never"}
                     </td>
                     <td className="py-2 px-3 text-right whitespace-nowrap space-x-1.5">
@@ -544,7 +544,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
                         type="button"
                         onClick={() => void handleToggleUser(u)}
                         aria-label="Toggle user status"
-                        className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#111722] px-2 py-1 text-[10.5px] font-sans text-slate-200 hover:border-amber-400"
+                        className="inline-flex items-center gap-1 rounded border border-[#2F2A24] bg-[#1A1816] px-2 py-1 text-[10.5px] font-sans text-[#F2ECE1] hover:border-[#D4A44A]"
                       >
                         <Power className="h-3 w-3" />
                         <span>{u.active ? "Pause" : "Activate"}</span>
@@ -557,19 +557,19 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
                             value={newResetPassword}
                             onChange={(e) => setNewResetPassword(e.target.value)}
                             placeholder="New pass"
-                            className="rounded border border-amber-400 bg-[#0B0F17] px-1.5 py-0.5 text-[10px] text-slate-100 w-20"
+                            className="rounded border border-[#D4A44A] bg-[#121110] px-1.5 py-0.5 text-[10px] text-[#F2ECE1] w-20"
                           />
                           <button
                             type="button"
                             onClick={() => void handleSaveResetPassword(u.userId)}
-                            className="rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-sans text-slate-950 font-bold"
+                            className="rounded bg-[#D4A44A] px-1.5 py-0.5 text-[10px] font-sans text-[#121110] font-bold"
                           >
                             Save
                           </button>
                           <button
                             type="button"
                             onClick={() => setResetPassUserId(null)}
-                            className="text-slate-400 text-[10px]"
+                            className="text-[#847A6C] text-[10px]"
                           >
                             Cancel
                           </button>
@@ -579,7 +579,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
                           type="button"
                           onClick={() => setResetPassUserId(u.userId)}
                           aria-label="Reset password"
-                          className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#111722] px-2 py-1 text-[10.5px] font-sans text-slate-200 hover:border-amber-400"
+                          className="inline-flex items-center gap-1 rounded border border-[#2F2A24] bg-[#1A1816] px-2 py-1 text-[10.5px] font-sans text-[#F2ECE1] hover:border-[#D4A44A]"
                         >
                           <KeyRound className="h-3 w-3" />
                           <span>Reset</span>
@@ -590,7 +590,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
                         <button
                           type="button"
                           onClick={() => void handleDeleteUser(u.userId)}
-                          className="inline-flex items-center gap-1 rounded border border-rose-500 bg-rose-950/70 px-2 py-1 text-[10.5px] font-sans text-rose-200"
+                          className="inline-flex items-center gap-1 rounded border border-[#C85A4E] bg-[#C85A4E]/20 px-2 py-1 text-[10.5px] font-sans text-[#E59288]"
                         >
                           Confirm
                         </button>
@@ -599,7 +599,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
                           type="button"
                           onClick={() => setConfirmDeleteId(u.userId)}
                           aria-label={`Delete ${u.username}`}
-                          className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#111722] px-2 py-1 text-[10.5px] font-sans text-rose-300 hover:border-rose-500"
+                          className="inline-flex items-center gap-1 rounded border border-[#2F2A24] bg-[#1A1816] px-2 py-1 text-[10.5px] font-sans text-[#E59288] hover:border-[#C85A4E]"
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>

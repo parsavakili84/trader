@@ -2,6 +2,8 @@ import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   Activity,
   Brain,
+  ChevronDown,
+  ChevronUp,
   Pause,
   Play,
   RefreshCw,
@@ -12,6 +14,7 @@ import {
   X,
   RotateCcw,
 } from "lucide-react";
+import type { UiMode } from "../lib/uxLabels";
 import {
   fetchArenaAlertsStatus,
   fetchArenaState,
@@ -35,16 +38,17 @@ import type { Timeframe } from "../quant/types";
 
 interface TradingArenaViewProps {
   lang: "en" | "fa";
+  uiMode?: UiMode;
   watchlistSymbols: string[];
   onInspectTradeOnChart?: (trade: ArenaPosition) => void;
   onArenaStateSync?: (state: ArenaStatePayload) => void;
 }
 
 const AGENT_COLORS: Record<string, string> = {
-  agent_sniper: "#38bdf8",
-  agent_trend: "#34d399",
-  agent_meanrev: "#f59e0b",
-  agent_guardian: "#c084fc",
+  agent_sniper: "#D4A44A",
+  agent_trend: "#2F9E7F",
+  agent_meanrev: "#D18A3B",
+  agent_guardian: "#C99672",
 };
 
 const SESSION_LABELS: Record<ArenaSessionName, { en: string; fa: string }> = {
@@ -78,11 +82,14 @@ function fmtShortTime(iso: string | null): string {
 
 export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
   lang,
+  uiMode = "simple",
   watchlistSymbols,
   onInspectTradeOnChart,
   onArenaStateSync,
 }) => {
   const isFa = lang === "fa";
+  const isAdvanced = uiMode === "advanced";
+  const [showArenaTech, setShowArenaTech] = useState(false);
   const [arena, setArena] = useState<ArenaStatePayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -353,7 +360,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
           return `${i === 0 ? "M" : "L"}${xOf(i).toFixed(1)},${yOf(val).toFixed(1)}`;
         })
         .join(" ");
-      return { id: a.id, name: isFa ? a.genome.nameFa : a.genome.name, color: AGENT_COLORS[a.id] || "#94a3b8", isChamp: a.isChampion, d };
+      return { id: a.id, name: isFa ? a.genome.nameFa : a.genome.name, color: AGENT_COLORS[a.id] || "#A69B8A", isChamp: a.isChampion, d };
     });
 
     return { W, H, padL, padR, padT, padB, minY, maxY, xOf, yOf, paths, pts };
@@ -378,20 +385,20 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
   if (loading && !arena) {
     return (
       <div className="space-y-4">
-        <div className="h-24 rounded-lg border border-slate-800 bg-[#111722] animate-pulse" />
-        <div className="h-52 rounded-lg border border-slate-800 bg-[#111722] animate-pulse" />
+        <div className="h-24 rounded-lg border border-[#2F2A24] bg-[#1A1816] animate-pulse" />
+        <div className="h-52 rounded-lg border border-[#2F2A24] bg-[#1A1816] animate-pulse" />
       </div>
     );
   }
 
   if (!arena) {
     return (
-      <div className="rounded-lg border border-rose-500/40 bg-rose-950/20 p-6 text-sm text-rose-200 flex items-center justify-between gap-4">
+      <div className="rounded-lg border border-[#C85A4E]/40 bg-[#C85A4E]/15 p-6 text-sm text-[#E59288] flex items-center justify-between gap-4">
         <span>{error || (isFa ? "خطا در بارگذاری آرنای معامله‌گری." : "Unable to load Trading Arena.")}</span>
         <button
           type="button"
           onClick={() => void loadState(false)}
-          className="rounded-md border border-rose-400/50 px-3 py-1.5 text-xs font-medium hover:bg-rose-500/10"
+          className="rounded-md border border-[#C85A4E]/50 px-3 py-1.5 text-xs font-medium hover:bg-[#C85A4E]/15"
         >
           {isFa ? "تلاش مجدد" : "Retry"}
         </button>
@@ -404,40 +411,36 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
   return (
     <div data-testid="workspace-arena" className="space-y-4">
       {/* 1. Command Strip */}
-      <section className="rounded-lg border border-slate-800 bg-[#111722] p-4 space-y-3">
+      <section className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-semibold text-slate-100">
-                {isFa ? "آرنای معامله‌گری هوشمند (بازار واقعی)" : "AI Trading Arena (Real Market)"}
+              <h2 className="font-display text-xl text-[#F2ECE1]">
+                {isFa ? "رقابت مدل‌های هوش مصنوعی (آرنا)" : "AI Trading Arena"}
               </h2>
-              <span className="text-xs text-slate-400">
+              <span className="text-xs text-[#A69B8A]">
                 {isFa ? `نسل ${arena.generation}` : `Gen ${arena.generation}`}
               </span>
-              <span aria-hidden="true" className="text-slate-600">·</span>
-              <span className="text-xs text-emerald-400">
+              <span aria-hidden="true" className="text-[#847A6C]">·</span>
+              <span className="text-xs text-[#2F9E7F]">
                 {isFa ? "فقط داده واقعی زنده" : "Real market feeds only"}
               </span>
-              <span aria-hidden="true" className="text-slate-600">·</span>
-              <span className="text-xs text-slate-400 font-mono tabular-nums">
-                {arena.storageBackend === "firestore" ? "Firestore Sync" : "Local Store"}
-              </span>
             </div>
-            <div dir="ltr" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-400 font-mono tabular-nums">
-              <span>TF-GRN-GRU-PPO</span>
-              <span aria-hidden="true" className="text-slate-600">·</span>
-              <span>Ticks {arena.totalTicks}</span>
-              <span aria-hidden="true" className="text-slate-600">·</span>
-              <span>PER {arena.replayBufferSize}/512</span>
-              <span aria-hidden="true" className="text-slate-600">·</span>
-              <span>Last tick {fmtShortTime(arena.lastTickAtUtc)} ({arena.lastTickDurationMs}ms)</span>
-              <span aria-hidden="true" className="text-slate-600">·</span>
-              <span>Cron wake {fmtShortTime(arena.lastHealthWakeAtUtc)}</span>
-              <span aria-hidden="true" className="text-slate-600">·</span>
-              <span>~{arena.estimatedRamMb.toFixed(1)} MB RAM</span>
-              <span aria-hidden="true" className="text-slate-600">·</span>
-              <span>~{arena.approxFirestoreKb} KB DB</span>
-            </div>
+            {(isAdvanced || showArenaTech) && (
+              <div dir="ltr" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#A69B8A] font-mono tabular-nums">
+                <span>{arena.storageBackend === "firestore" ? "Firestore Sync" : "Local Store"}</span>
+                <span aria-hidden="true" className="text-[#847A6C]">·</span>
+                <span>Ticks {arena.totalTicks}</span>
+                <span aria-hidden="true" className="text-[#847A6C]">·</span>
+                <span>PER {arena.replayBufferSize}/512</span>
+                <span aria-hidden="true" className="text-[#847A6C]">·</span>
+                <span>Last tick {fmtShortTime(arena.lastTickAtUtc)} ({arena.lastTickDurationMs}ms)</span>
+                <span aria-hidden="true" className="text-[#847A6C]">·</span>
+                <span>~{arena.estimatedRamMb.toFixed(1)} MB RAM</span>
+                <span aria-hidden="true" className="text-[#847A6C]">·</span>
+                <span>~{arena.approxFirestoreKb} KB DB</span>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -446,7 +449,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
               onClick={() => void handleRunTick()}
               disabled={busyAction !== null || arena.isTickRunning}
               data-testid="arena-run-tick-btn"
-              className="inline-flex items-center gap-1.5 rounded-md bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#D4A44A] px-3 py-1.5 text-xs font-semibold text-[#121110] hover:bg-[#E2B862] disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${busyAction === "tick" || arena.isTickRunning ? "animate-spin" : ""}`} />
               {isFa ? "اجرای تیک زنده" : "Run Live Tick"}
@@ -457,9 +460,9 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
               onClick={() => void handleWarmStart()}
               disabled={busyAction !== null || arena.isTickRunning}
               data-testid="arena-warmstart-btn"
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0D131D] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-amber-400/60 hover:text-amber-200 disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#2F2A24] bg-[#141210] px-3 py-1.5 text-xs font-medium text-[#E7E0D3] hover:border-[#D4A44A]/50 hover:text-[#E2B862] disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
             >
-              <Brain className={`h-3.5 w-3.5 ${busyAction === "warm" ? "animate-pulse text-amber-300" : ""}`} />
+              <Brain className={`h-3.5 w-3.5 ${busyAction === "warm" ? "animate-pulse text-[#E2B862]" : ""}`} />
               {isFa ? "پیش‌آموزش تاریخچه واقعی" : "Warm-Start History"}
             </button>
 
@@ -467,7 +470,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
               type="button"
               onClick={() => void handleEvolve()}
               disabled={busyAction !== null}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0D131D] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-emerald-400/60 hover:text-emerald-200 disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#2F2A24] bg-[#141210] px-3 py-1.5 text-xs font-medium text-[#E7E0D3] hover:border-[#2F9E7F]/50 hover:text-[#6FD4B8] disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
             >
               <Sparkles className="h-3.5 w-3.5" />
               {isFa ? "تکامل نسل" : "Evolve"}
@@ -477,16 +480,16 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
               type="button"
               onClick={() => void handleToggleEnabled()}
               disabled={busyAction !== null}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0D131D] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#2F2A24] bg-[#141210] px-3 py-1.5 text-xs font-medium text-[#E7E0D3] hover:border-[#3D362E] disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
             >
-              {arena.config.enabled ? <Pause className="h-3.5 w-3.5 text-amber-400" /> : <Play className="h-3.5 w-3.5 text-emerald-400" />}
+              {arena.config.enabled ? <Pause className="h-3.5 w-3.5 text-[#D18A3B]" /> : <Play className="h-3.5 w-3.5 text-[#2F9E7F]" />}
               {arena.config.enabled ? (isFa ? "توقف خودکار" : "Pause") : isFa ? "ادامه خودکار" : "Resume"}
             </button>
 
             <button
               type="button"
               onClick={handleOpenSettings}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0D131D] px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-500 hover:text-white whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#2F2A24] bg-[#141210] px-3 py-1.5 text-xs font-medium text-[#A69B8A] hover:border-[#3D362E] hover:text-[#F2ECE1] whitespace-nowrap shrink-0 transition-colors"
             >
               <Settings className="h-3.5 w-3.5" />
               {isFa ? "تنظیمات" : "Settings"}
@@ -496,51 +499,51 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
 
         {/* Champion KPI strip */}
         {champion && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 border-t border-slate-800/80 pt-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 border-t border-[#2F2A24]/80 pt-3">
             <div>
-              <p className="text-xs text-slate-400">{isFa ? "سرمایه قهرمان" : "Champion Equity"}</p>
-              <p dir="ltr" className="text-lg font-mono font-semibold tabular-nums text-slate-100 mt-0.5">
+              <p className="text-xs text-[#A69B8A]">{isFa ? "سرمایه قهرمان" : "Champion Equity"}</p>
+              <p dir="ltr" className="text-lg font-mono font-semibold tabular-nums text-[#F2ECE1] mt-0.5">
                 {fmtUsd(champion.equityUsd)}
               </p>
-              <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+              <p className="text-[11px] text-[#847A6C] font-mono tabular-nums">
                 {isFa ? "کف ورشکستگی" : "Bankrupt floor"} {fmtUsd(floorUsd)}
               </p>
             </div>
             <div>
-              <p className="text-xs text-slate-400">{isFa ? "بازده خالص قهرمان" : "Net Return"}</p>
+              <p className="text-xs text-[#A69B8A]">{isFa ? "بازده خالص قهرمان" : "Net Return"}</p>
               <p
                 dir="ltr"
                 className={`text-lg font-mono font-semibold tabular-nums mt-0.5 ${
-                  champion.returnPct >= 0 ? "text-emerald-400" : "text-rose-400"
+                  champion.returnPct >= 0 ? "text-[#2F9E7F]" : "text-[#C85A4E]"
                 }`}
               >
                 {champion.returnPct >= 0 ? "+" : ""}
                 {champion.returnPct.toFixed(2)}%
               </p>
-              <p dir="ltr" className="text-[11px] text-slate-500 font-mono tabular-nums">
+              <p dir="ltr" className="text-[11px] text-[#847A6C] font-mono tabular-nums">
                 {fmtUsd(champion.equityUsd - arena.config.initialCapitalUsd)}
               </p>
             </div>
             <div>
-              <p className="text-xs text-slate-400">{isFa ? "حداکثر افت سرمایه" : "Max Drawdown"}</p>
+              <p className="text-xs text-[#A69B8A]">{isFa ? "حداکثر افت سرمایه" : "Max Drawdown"}</p>
               <p
                 dir="ltr"
                 className={`text-lg font-mono font-semibold tabular-nums mt-0.5 ${
-                  champion.maxDrawdownPct >= 20 ? "text-rose-400" : champion.maxDrawdownPct >= 10 ? "text-amber-300" : "text-slate-100"
+                  champion.maxDrawdownPct >= 20 ? "text-[#C85A4E]" : champion.maxDrawdownPct >= 10 ? "text-[#E5B87A]" : "text-[#F2ECE1]"
                 }`}
               >
                 -{champion.maxDrawdownPct.toFixed(2)}%
               </p>
-              <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+              <p className="text-[11px] text-[#847A6C] font-mono tabular-nums">
                 Sortino {champion.sortinoProxy.toFixed(2)} · PF {champion.profitFactor.toFixed(2)}
               </p>
             </div>
             <div>
-              <p className="text-xs text-slate-400">{isFa ? "بازارهای واقعی فعال" : "Active Real Markets"}</p>
-              <p dir="ltr" className="text-lg font-mono font-semibold tabular-nums text-slate-100 mt-0.5">
+              <p className="text-xs text-[#A69B8A]">{isFa ? "بازارهای واقعی فعال" : "Active Real Markets"}</p>
+              <p dir="ltr" className="text-lg font-mono font-semibold tabular-nums text-[#F2ECE1] mt-0.5">
                 {arena.activeMarkets.length} / {arena.config.symbols.length}
               </p>
-              <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+              <p className="text-[11px] text-[#847A6C] font-mono tabular-nums">
                 {arena.config.timeframe.toUpperCase()} · Max {arena.config.maxLeverage}x · Fee {arena.config.takerFeeBps} bps
               </p>
             </div>
@@ -548,24 +551,24 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
         )}
 
         {error && (
-          <div className="flex items-start gap-2 border-t border-rose-500/30 pt-2.5 text-xs text-rose-300">
+          <div className="flex items-start gap-2 border-t border-[#C85A4E]/35 pt-2.5 text-xs text-[#E59288]">
             <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
             <span>{error}</span>
           </div>
         )}
         {notice && (
-          <div className="flex items-start gap-2 border-t border-sky-500/30 pt-2.5 text-xs text-sky-300">
+          <div className="flex items-start gap-2 border-t border-[#D4A44A]/30 pt-2.5 text-xs text-[#D4A44A]">
             <Activity className="h-4 w-4 shrink-0 mt-0.5" />
             <span>{notice}</span>
           </div>
         )}
         {arena.lastTickError && (
-          <div className="border-t border-amber-500/30 pt-2 text-xs text-amber-300">
+          <div className="border-t border-[#D18A3B]/35 pt-2 text-xs text-[#E5B87A]">
             {arena.lastTickError}
           </div>
         )}
         {arena.storageNotice && (
-          <div className="border-t border-slate-800/80 pt-2 text-[11px] text-amber-300/90">
+          <div className="border-t border-[#2F2A24]/80 pt-2 text-[11px] text-[#E5B87A]/90">
             {arena.storageNotice}
           </div>
         )}
@@ -574,13 +577,13 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
       {/* 2. Leaderboard + Multi-Agent Equity Curve */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
         {/* 4-Agent Evolutionary Leaderboard */}
-        <section className="xl:col-span-6 rounded-lg border border-slate-800 bg-[#111722] p-4 flex flex-col">
+        <section className="xl:col-span-6 rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 flex flex-col">
           <div className="flex items-center justify-between gap-2 mb-3">
-            <h3 className="text-sm font-semibold text-slate-200 flex items-center gap-2">
-              <Trophy className="h-4 w-4 text-amber-400" />
+            <h3 className="text-sm font-semibold text-[#F2ECE1] flex items-center gap-2">
+              <Trophy className="h-4 w-4 text-[#D4A44A]" />
               {isFa ? "جدول رقابت ۴ ایجنت عصبی" : "4-Agent Evolutionary Leaderboard"}
             </h3>
-            <span className="text-xs text-slate-400">
+            <span className="text-xs text-[#A69B8A]">
               {isFa ? "برای بازرسی کلیک کنید" : "Click row to inspect brain"}
             </span>
           </div>
@@ -588,7 +591,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
           <div className="overflow-x-auto flex-1">
             <table className="w-full text-xs border-collapse">
               <thead>
-                <tr className="border-b border-slate-800 text-slate-400">
+                <tr className="border-b border-[#2F2A24] text-[#A69B8A]">
                   <th className="py-2 text-start font-medium">{isFa ? "ایجنت" : "Agent"}</th>
                   <th className="py-2 text-end font-medium">{isFa ? "سرمایه" : "Equity"}</th>
                   <th className="py-2 text-end font-medium">{isFa ? "بازده" : "Return"}</th>
@@ -602,13 +605,13 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                   .sort((a, b) => b.fitnessScore - a.fitnessScore)
                   .map((a) => {
                     const selected = a.id === selectedAgent?.id;
-                    const color = AGENT_COLORS[a.id] || "#94a3b8";
+                    const color = AGENT_COLORS[a.id] || "#A69B8A";
                     return (
                       <tr
                         key={a.id}
                         onClick={() => setSelectedAgentId(a.id)}
-                        className={`border-b border-slate-800/60 cursor-pointer transition-colors ${
-                          selected ? "bg-slate-800/60" : "hover:bg-slate-800/30"
+                        className={`border-b border-[#2F2A24]/60 cursor-pointer transition-colors ${
+                          selected ? "bg-[#221F1C]" : "hover:bg-[#221F1C]/50"
                         }`}
                       >
                         <td className="py-2.5 pe-2">
@@ -618,15 +621,15 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                               style={{ backgroundColor: color }}
                             />
                             <div className="min-w-0">
-                              <div className="font-medium text-slate-100 whitespace-nowrap">
+                              <div className="font-medium text-[#F2ECE1] whitespace-nowrap">
                                 {isFa ? a.genome.nameFa : a.genome.name}
                                 {a.isChampion && (
-                                  <span className="ms-1.5 text-[10px] text-amber-300 font-normal">
+                                  <span className="ms-1.5 text-[10px] text-[#E2B862] font-normal">
                                     {isFa ? "قهرمان" : "Champion"}
                                   </span>
                                 )}
                               </div>
-                              <div dir="ltr" className="text-[10px] text-slate-400 font-mono">
+                              <div dir="ltr" className="text-[10px] text-[#A69B8A] font-mono">
                                 {a.genome.styleTag} · Fitness {a.fitnessScore.toFixed(1)} · Risk x{a.genome.riskMultiplier}
                                 {(a.correlationBlockedCount ?? 0) > 0 ? ` · CorrVeto ${a.correlationBlockedCount}` : ""}
                                 {Math.abs(a.totalCarryUsd ?? 0) > 0.01 ? ` · Carry ${fmtUsd(-(a.totalCarryUsd ?? 0))}` : ""}
@@ -634,32 +637,32 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                             </div>
                           </div>
                         </td>
-                        <td dir="ltr" className="py-2.5 text-end font-mono tabular-nums text-slate-100 whitespace-nowrap">
+                        <td dir="ltr" className="py-2.5 text-end font-mono tabular-nums text-[#F2ECE1] whitespace-nowrap">
                           {fmtUsd(a.equityUsd)}
                         </td>
                         <td
                           dir="ltr"
                           className={`py-2.5 text-end font-mono tabular-nums whitespace-nowrap ${
-                            a.returnPct >= 0 ? "text-emerald-400" : "text-rose-400"
+                            a.returnPct >= 0 ? "text-[#2F9E7F]" : "text-[#C85A4E]"
                           }`}
                         >
                           {a.returnPct >= 0 ? "+" : ""}
                           {a.returnPct.toFixed(2)}%
                         </td>
-                        <td dir="ltr" className="py-2.5 text-end font-mono tabular-nums text-slate-300 whitespace-nowrap">
+                        <td dir="ltr" className="py-2.5 text-end font-mono tabular-nums text-[#E7E0D3] whitespace-nowrap">
                           -{a.maxDrawdownPct.toFixed(1)}%
                         </td>
-                        <td dir="ltr" className="py-2.5 text-end font-mono tabular-nums text-slate-300 whitespace-nowrap">
+                        <td dir="ltr" className="py-2.5 text-end font-mono tabular-nums text-[#E7E0D3] whitespace-nowrap">
                           {a.totalTrades} ({a.winRatePct.toFixed(0)}%)
                         </td>
                         <td className="py-2.5 text-end whitespace-nowrap">
                           <span
                             className={`text-[11px] font-medium ${
                               a.status === "BANKRUPT"
-                                ? "text-rose-400"
+                                ? "text-[#C85A4E]"
                                 : a.status === "DEFENSIVE"
-                                  ? "text-amber-300"
-                                  : "text-emerald-400"
+                                  ? "text-[#E5B87A]"
+                                  : "text-[#2F9E7F]"
                             }`}
                           >
                             {a.status === "BANKRUPT"
@@ -688,12 +691,12 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
         </section>
 
         {/* Multi-Agent Equity Curve SVG */}
-        <section className="xl:col-span-6 rounded-lg border border-slate-800 bg-[#111722] p-4 flex flex-col">
+        <section className="xl:col-span-6 rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 flex flex-col">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-            <h3 className="text-sm font-semibold text-slate-200">
+            <h3 className="text-sm font-semibold text-[#F2ECE1]">
               {isFa ? "منحنی مقایسه سرمایه ایجنت‌ها" : "Multi-Agent Equity Curve"}
             </h3>
-            <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#A69B8A]">
               {arena.agents.map((a) => (
                 <span key={a.id} className="inline-flex items-center gap-1 whitespace-nowrap">
                   <span className="h-2 w-2 rounded-xs" style={{ backgroundColor: AGENT_COLORS[a.id] }} />
@@ -704,7 +707,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
           </div>
 
           {!equityChart ? (
-            <div className="flex-1 flex flex-col items-center justify-center min-h-[200px] text-center gap-2 text-xs text-slate-400 border border-dashed border-slate-800 rounded-md p-6">
+            <div className="flex-1 flex flex-col items-center justify-center min-h-[200px] text-center gap-2 text-xs text-[#A69B8A] border border-dashed border-[#2F2A24] rounded-md p-6">
               <p>
                 {isFa
                   ? "هنوز حداقل ۲ تیک زنده ثبت نشده است. با دکمه زیر اولین تیک بازار واقعی را اجرا کنید."
@@ -714,7 +717,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                 type="button"
                 onClick={() => void handleRunTick()}
                 disabled={busyAction !== null}
-                className="rounded-md bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+                className="rounded-md bg-[#D4A44A] px-3 py-1.5 text-xs font-semibold text-[#121110] hover:bg-[#E2B862] disabled:opacity-50"
               >
                 {isFa ? "اجرای تیک زنده" : "Run Live Tick"}
               </button>
@@ -739,7 +742,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                   x2={equityChart.W - equityChart.padR}
                   y1={equityChart.yOf(arena.config.initialCapitalUsd)}
                   y2={equityChart.yOf(arena.config.initialCapitalUsd)}
-                  stroke="#334155"
+                  stroke="#3D362E"
                   strokeDasharray="4 4"
                   strokeWidth={1}
                 />
@@ -750,7 +753,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                     x={equityChart.padL - 8}
                     y={equityChart.yOf(yv) + 4}
                     textAnchor="end"
-                    fill="#94a3b8"
+                    fill="#A69B8A"
                     fontSize={10}
                     fontFamily="var(--font-mono)"
                   >
@@ -775,13 +778,13 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                     x2={equityChart.xOf(hoverIdx)}
                     y1={equityChart.padT}
                     y2={equityChart.H - equityChart.padB}
-                    stroke="#64748b"
+                    stroke="#847A6C"
                     strokeWidth={1}
                   />
                 )}
               </svg>
               {hoverIdx !== null && equityChart.pts[hoverIdx] && (
-                <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-300 border-t border-slate-800/80 pt-1.5">
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-[#E7E0D3] border-t border-[#2F2A24]/80 pt-1.5">
                   <span>
                     Tick {equityChart.pts[hoverIdx].tick} · Gen {equityChart.pts[hoverIdx].generation} · {fmtShortTime(equityChart.pts[hoverIdx].ts)}
                   </span>
@@ -799,51 +802,73 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
         </section>
       </div>
 
-      {/* 3. Active & Skipped Real Market Feeds Strip */}
-      {(arena.activeMarkets.length > 0 || arena.skippedMarkets.length > 0) && (
-        <section className="rounded-lg border border-slate-800 bg-[#0F1520] px-4 py-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
-          {arena.activeMarkets.map((m) => (
-            <div key={m.symbol} dir="ltr" className="flex items-center gap-1.5 font-mono tabular-nums whitespace-nowrap">
-              <span className="font-semibold text-slate-200">{m.symbol}</span>
-              <span className="text-slate-400">{fmtPrice(m.closePrice)}</span>
-              <span className="text-[10px] text-slate-500">
-                {m.regime} · {m.session}
-                {m.executionSymbol !== m.symbol ? ` · via ${m.executionSymbol}` : ""}
-              </span>
-            </div>
-          ))}
-          {arena.skippedMarkets.map((sk) => (
-            <div key={sk.symbol} className="text-[11px] text-amber-300/85 whitespace-nowrap">
-              <span className="font-mono font-medium">{sk.symbol}</span> · {sk.reason}
-            </div>
-          ))}
-        </section>
-      )}
+      {/* Collapsible Technical Arena Details (Neural Brain Inspector & Raw Feeds) */}
+      <div className="rounded-lg border border-[#2F2A24] bg-[#161412]">
+        <button
+          type="button"
+          onClick={() => setShowArenaTech((v) => !v)}
+          data-testid="arena-toggle-tech-btn"
+          className="w-full flex items-center justify-between gap-2 px-4 py-3 text-xs font-semibold text-[#F2ECE1] hover:bg-[#221F1C]/60 transition-colors"
+        >
+          <span>
+            {isFa
+              ? "جزئیات فنی آرنا (مغز شبکه عصبی، فیدهای بازار و لاگ)"
+              : "Arena Technical Details (Neural Brain Inspector & Feeds)"}
+          </span>
+          {isAdvanced || showArenaTech ? (
+            <ChevronUp className="h-4 w-4 text-[#A69B8A] shrink-0" />
+          ) : (
+            <ChevronDown className="h-4 w-4 text-[#A69B8A] shrink-0" />
+          )}
+        </button>
 
-      {/* 4. Neural Brain Inspector */}
-      {selectedAgent && (
-        <section className="rounded-lg border border-slate-800 bg-[#111722] p-4 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
+        {(isAdvanced || showArenaTech) && (
+          <div className="space-y-4 p-4 pt-1 border-t border-[#2F2A24]/80">
+            {/* Active & Skipped Real Market Feeds Strip */}
+            {(arena.activeMarkets.length > 0 || arena.skippedMarkets.length > 0) && (
+              <section className="rounded-lg border border-[#2F2A24] bg-[#1A1816] px-4 py-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+                {arena.activeMarkets.map((m) => (
+                  <div key={m.symbol} dir="ltr" className="flex items-center gap-1.5 font-mono tabular-nums whitespace-nowrap">
+                    <span className="font-semibold text-[#F2ECE1]">{m.symbol}</span>
+                    <span className="text-[#A69B8A]">{fmtPrice(m.closePrice)}</span>
+                    <span className="text-[10px] text-[#847A6C]">
+                      {m.regime} · {m.session}
+                      {m.executionSymbol !== m.symbol ? ` · via ${m.executionSymbol}` : ""}
+                    </span>
+                  </div>
+                ))}
+                {arena.skippedMarkets.map((sk) => (
+                  <div key={sk.symbol} className="text-[11px] text-[#E5B87A]/85 whitespace-nowrap">
+                    <span className="font-mono font-medium">{sk.symbol}</span> · {sk.reason}
+                  </div>
+                ))}
+              </section>
+            )}
+
+            {/* Neural Brain Inspector */}
+            {selectedAgent && (
+              <section className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2F2A24]/80 pb-3">
             <div>
-              <h3 className="text-sm font-semibold text-slate-100">
+              <h3 className="text-sm font-semibold text-[#F2ECE1]">
                 {isFa ? "بازرس مغز شبکه عصبی" : "Neural Brain Inspector"} ·{" "}
                 <span style={{ color: AGENT_COLORS[selectedAgent.id] }}>
                   {isFa ? selectedAgent.genome.nameFa : selectedAgent.genome.name}
                 </span>
               </h3>
-              <p className="text-xs text-slate-400 mt-0.5 font-mono tabular-nums">
+              <p className="text-xs text-[#A69B8A] mt-0.5 font-mono tabular-nums">
                 Steps {selectedAgent.trainMetrics.stepsTotal} · PolicyLoss {selectedAgent.trainMetrics.policyLoss.toFixed(4)} · CriticLoss {selectedAgent.trainMetrics.criticLoss.toFixed(4)} · RuinLoss {selectedAgent.trainMetrics.ruinLoss.toFixed(4)} · Entropy {selectedAgent.trainMetrics.entropy.toFixed(3)} · CumReward {selectedAgent.cumulativeReward.toFixed(2)}
               </p>
             </div>
             {selectedAgent.lastInspection && (
-              <div dir="ltr" className="text-xs text-slate-300 font-mono tabular-nums">
+              <div dir="ltr" className="text-xs text-[#E7E0D3] font-mono tabular-nums">
                 Last: {selectedAgent.lastInspection.lastSymbol} ({selectedAgent.lastInspection.lastVenue}) · {selectedAgent.lastInspection.lastAction}
               </div>
             )}
           </div>
 
           {!selectedAgent.lastInspection ? (
-            <p className="text-xs text-slate-400 py-4 text-center">
+            <p className="text-xs text-[#A69B8A] py-4 text-center">
               {isFa
                 ? "پس از اولین تیک زنده، توزیع تصمیمات، توجه زمانی و مهم‌ترین ویژگی‌های این شبکه اینجا نمایش داده می‌شوند."
                 : "Run a live tick to inspect this neural network's action policy, temporal attention, and learned parameters."}
@@ -852,28 +877,28 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
               {/* Policy Probabilities (7 Actions) */}
               <div className="lg:col-span-4 space-y-2">
-                <p className="text-xs font-medium text-slate-300">
+                <p className="text-xs font-medium text-[#E7E0D3]">
                   {isFa ? "توزیع احتمال ۷ اقدام (Actor Policy)" : "7-Action Actor Policy & Q-Values"}
                 </p>
                 <div dir="ltr" className="space-y-1.5">
                   {selectedAgent.lastInspection.actionProbs.map((ap) => (
                     <div key={ap.action} className="space-y-0.5">
                       <div className="flex justify-between text-[11px] font-mono tabular-nums">
-                        <span className="text-slate-300">{ap.action}</span>
-                        <span className="text-slate-400">
+                        <span className="text-[#E7E0D3]">{ap.action}</span>
+                        <span className="text-[#A69B8A]">
                           {ap.probPct.toFixed(1)}% · Q {ap.qMin.toFixed(2)}
                         </span>
                       </div>
-                      <div className="h-1.5 w-full rounded-xs bg-slate-800 overflow-hidden">
+                      <div className="h-1.5 w-full rounded-xs bg-[#221F1C] overflow-hidden">
                         <div
-                          className="h-full rounded-xs bg-sky-500 transition-all"
+                          className="h-full rounded-xs bg-[#D4A44A] transition-all"
                           style={{ width: `${Math.min(100, Math.max(0, ap.probPct))}%` }}
                         />
                       </div>
                     </div>
                   ))}
                 </div>
-                <p className="text-[11px] text-slate-400 pt-1">
+                <p className="text-[11px] text-[#A69B8A] pt-1">
                   {selectedAgent.lastInspection.lastDecisionNote}
                 </p>
               </div>
@@ -881,39 +906,39 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
               {/* Continuous Exec Params + Temporal Attention */}
               <div className="lg:col-span-4 space-y-4">
                 <div className="space-y-2">
-                  <p className="text-xs font-medium text-slate-300">
+                  <p className="text-xs font-medium text-[#E7E0D3]">
                     {isFa ? "پارامترهای اجرایی آموخته‌شده" : "Learned Execution Control"}
                   </p>
                   <div dir="ltr" className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs font-mono tabular-nums">
-                    <div className="flex justify-between border-b border-slate-800/70 pb-1">
-                      <span className="text-slate-400">Leverage</span>
-                      <span className="text-slate-100">{selectedAgent.lastInspection.learnedLeverage}x</span>
+                    <div className="flex justify-between border-b border-[#2F2A24]/70 pb-1">
+                      <span className="text-[#A69B8A]">Leverage</span>
+                      <span className="text-[#F2ECE1]">{selectedAgent.lastInspection.learnedLeverage}x</span>
                     </div>
-                    <div className="flex justify-between border-b border-slate-800/70 pb-1">
-                      <span className="text-slate-400">Risk/Trade</span>
-                      <span className="text-slate-100">{selectedAgent.lastInspection.learnedRiskPct}%</span>
+                    <div className="flex justify-between border-b border-[#2F2A24]/70 pb-1">
+                      <span className="text-[#A69B8A]">Risk/Trade</span>
+                      <span className="text-[#F2ECE1]">{selectedAgent.lastInspection.learnedRiskPct}%</span>
                     </div>
-                    <div className="flex justify-between border-b border-slate-800/70 pb-1">
-                      <span className="text-slate-400">SL Mult</span>
-                      <span className="text-slate-100">{selectedAgent.lastInspection.learnedSlAtr} ATR</span>
+                    <div className="flex justify-between border-b border-[#2F2A24]/70 pb-1">
+                      <span className="text-[#A69B8A]">SL Mult</span>
+                      <span className="text-[#F2ECE1]">{selectedAgent.lastInspection.learnedSlAtr} ATR</span>
                     </div>
-                    <div className="flex justify-between border-b border-slate-800/70 pb-1">
-                      <span className="text-slate-400">TP Target</span>
-                      <span className="text-slate-100">{selectedAgent.lastInspection.learnedTpR} R</span>
+                    <div className="flex justify-between border-b border-[#2F2A24]/70 pb-1">
+                      <span className="text-[#A69B8A]">TP Target</span>
+                      <span className="text-[#F2ECE1]">{selectedAgent.lastInspection.learnedTpR} R</span>
                     </div>
-                    <div className="flex justify-between border-b border-slate-800/70 pb-1">
-                      <span className="text-slate-400">State V(s)</span>
-                      <span className="text-slate-100">{selectedAgent.lastInspection.stateValue.toFixed(3)}</span>
+                    <div className="flex justify-between border-b border-[#2F2A24]/70 pb-1">
+                      <span className="text-[#A69B8A]">State V(s)</span>
+                      <span className="text-[#F2ECE1]">{selectedAgent.lastInspection.stateValue.toFixed(3)}</span>
                     </div>
-                    <div className="flex justify-between border-b border-slate-800/70 pb-1">
-                      <span className="text-slate-400">Ruin Risk</span>
+                    <div className="flex justify-between border-b border-[#2F2A24]/70 pb-1">
+                      <span className="text-[#A69B8A]">Ruin Risk</span>
                       <span
                         className={
                           selectedAgent.lastInspection.ruinRiskPct >= selectedAgent.genome.ruinVetoThreshold * 100
-                            ? "text-rose-400"
+                            ? "text-[#C85A4E]"
                             : selectedAgent.lastInspection.ruinRiskPct >= 35
-                              ? "text-amber-300"
-                              : "text-emerald-400"
+                              ? "text-[#E5B87A]"
+                              : "text-[#2F9E7F]"
                         }
                       >
                         {selectedAgent.lastInspection.ruinRiskPct.toFixed(1)}%
@@ -924,18 +949,18 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
 
                 {/* 8-Bar Temporal Self-Attention */}
                 <div className="space-y-1.5">
-                  <p className="text-xs font-medium text-slate-300">
+                  <p className="text-xs font-medium text-[#E7E0D3]">
                     {isFa ? "وزن توجه زمانی روی ۸ کندل اخیر" : "8-Bar Temporal Self-Attention"}
                   </p>
                   <div dir="ltr" className="grid grid-cols-8 gap-1.5 items-end h-16 pt-2">
                     {selectedAgent.lastInspection.temporalAttention.map((w, idx) => (
                       <div key={idx} className="flex flex-col items-center gap-1 h-full justify-end">
                         <div
-                          className="w-full rounded-t-xs bg-amber-400/80"
+                          className="w-full rounded-t-xs bg-[#D4A44A]/85"
                           style={{ height: `${Math.max(8, Math.min(100, w * 280))}%` }}
                           title={`Bar t-${7 - idx}: ${(w * 100).toFixed(1)}%`}
                         />
-                        <span className="text-[9px] font-mono text-slate-500">
+                        <span className="text-[9px] font-mono text-[#847A6C]">
                           {idx === 7 ? "t" : `-${7 - idx}`}
                         </span>
                       </div>
@@ -947,32 +972,32 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
               {/* Top Features + Session Breakdown */}
               <div className="lg:col-span-4 space-y-4">
                 <div className="space-y-1.5">
-                  <p className="text-xs font-medium text-slate-300">
+                  <p className="text-xs font-medium text-[#E7E0D3]">
                     {isFa ? "مهم‌ترین ویژگی‌های اثرگذار بر تصمیم" : "Top Influential Input Features"}
                   </p>
                   <div dir="ltr" className="space-y-1 text-[11px] font-mono tabular-nums">
                     {selectedAgent.lastInspection.topFeatures.slice(0, 6).map((f) => (
-                      <div key={f.index} className="flex justify-between border-b border-slate-800/50 pb-0.5">
-                        <span className="text-slate-300 truncate">{f.label}</span>
-                        <span className="text-sky-300 shrink-0">{f.score.toFixed(3)}</span>
+                      <div key={f.index} className="flex justify-between border-b border-[#2F2A24]/50 pb-0.5">
+                        <span className="text-[#E7E0D3] truncate">{f.label}</span>
+                        <span className="text-[#D4A44A] shrink-0">{f.score.toFixed(3)}</span>
                       </div>
                     ))}
                   </div>
                 </div>
 
                 <div className="space-y-1.5">
-                  <p className="text-xs font-medium text-slate-300">
+                  <p className="text-xs font-medium text-[#E7E0D3]">
                     {isFa ? "عملکرد به تفکیک سشن زمانی" : "Performance by Trading Session"}
                   </p>
                   <div className="space-y-1 text-[11px] font-mono tabular-nums">
                     {(Object.keys(SESSION_LABELS) as ArenaSessionName[]).map((sKey) => {
                       const b = selectedAgent.sessionStats[sKey];
                       return (
-                        <div key={sKey} className="flex justify-between border-b border-slate-800/50 pb-0.5">
-                          <span className="text-slate-400">
+                        <div key={sKey} className="flex justify-between border-b border-[#2F2A24]/50 pb-0.5">
+                          <span className="text-[#A69B8A]">
                             {isFa ? SESSION_LABELS[sKey].fa : SESSION_LABELS[sKey].en}
                           </span>
-                          <span className={b.netPnlUsd > 0 ? "text-emerald-400" : b.netPnlUsd < 0 ? "text-rose-400" : "text-slate-400"}>
+                          <span className={b.netPnlUsd > 0 ? "text-[#2F9E7F]" : b.netPnlUsd < 0 ? "text-[#C85A4E]" : "text-[#A69B8A]"}>
                             {b.trades}t · {fmtUsd(b.netPnlUsd)}
                           </span>
                         </div>
@@ -983,28 +1008,31 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
               </div>
             </div>
           )}
-        </section>
-      )}
+              </section>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* 5. Live & Closed Simulated Trades Ledger */}
-      <section className="rounded-lg border border-slate-800 bg-[#111722] p-4 space-y-3">
+      <section className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            <h3 className="text-sm font-semibold text-slate-200">
+            <h3 className="text-sm font-semibold text-[#F2ECE1]">
               {isFa ? "دفتر معاملات بازار واقعی (باز و بسته)" : "Simulated Real-Market Trade Ledger"}
             </h3>
-            <span className="text-xs text-slate-500 font-mono tabular-nums">{combinedTrades.length}</span>
+            <span className="text-xs text-[#847A6C] font-mono tabular-nums">{combinedTrades.length}</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 rounded-md border border-slate-800 bg-[#0B0F14] p-0.5">
+            <div className="flex items-center gap-1 rounded-md border border-[#2F2A24] bg-[#121110] p-0.5">
               {(["ALL", "OPEN", "CLOSED", "LONG", "SHORT"] as const).map((f) => (
                 <button
                   key={f}
                   type="button"
                   onClick={() => setLedgerFilter(f)}
                   className={`rounded-sm px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                    ledgerFilter === f ? "bg-slate-800 text-slate-100" : "text-slate-400 hover:text-slate-200"
+                    ledgerFilter === f ? "bg-[#221F1C] text-[#F2ECE1]" : "text-[#A69B8A] hover:text-[#E7E0D3]"
                   }`}
                 >
                   {f}
@@ -1017,8 +1045,8 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
               onClick={() => setOnlySelectedAgentTrades((v) => !v)}
               className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
                 onlySelectedAgentTrades
-                  ? "border-sky-500/60 bg-sky-500/15 text-sky-300"
-                  : "border-slate-800 bg-[#0B0F14] text-slate-400 hover:text-slate-200"
+                  ? "border-[#D4A44A]/60 bg-[#D4A44A]/15 text-[#D4A44A]"
+                  : "border-[#2F2A24] bg-[#121110] text-[#A69B8A] hover:text-[#E7E0D3]"
               }`}
             >
               {isFa ? "فقط ایجنت انتخابی" : "Selected Agent Only"}
@@ -1029,13 +1057,13 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
               value={ledgerSearch}
               onChange={(e) => setLedgerSearch(e.target.value)}
               placeholder={isFa ? "جستجوی نماد..." : "Filter symbol..."}
-              className="w-32 rounded-md border border-slate-800 bg-[#0B0F14] px-2.5 py-1 text-xs text-slate-200 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+              className="w-32 rounded-md border border-[#2F2A24] bg-[#121110] px-2.5 py-1 text-xs text-[#F2ECE1] placeholder:text-[#847A6C] focus:border-[#D4A44A] focus:outline-none"
             />
           </div>
         </div>
 
         {combinedTrades.length === 0 ? (
-          <div className="py-8 text-center text-xs text-slate-400 border border-dashed border-slate-800 rounded-md">
+          <div className="py-8 text-center text-xs text-[#A69B8A] border border-dashed border-[#2F2A24] rounded-md">
             {isFa
               ? "هنوز معامله‌ای مطابق این فیلتر ثبت نشده است. با اجرای تیک زنده یا پیش‌آموزش تاریخچه واقعی، معاملات این‌جا ثبت می‌شوند."
               : "No simulated real-market trades match this filter yet."}
@@ -1044,7 +1072,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
           <div className="overflow-x-auto">
             <table dir="ltr" className="w-full text-xs border-collapse font-mono tabular-nums">
               <thead>
-                <tr className="border-b border-slate-800 text-slate-400 text-[11px]">
+                <tr className="border-b border-[#2F2A24] text-[#A69B8A] text-[11px]">
                   <th className="py-2 text-left font-medium">Agent</th>
                   <th className="py-2 text-left font-medium">Symbol / Feed</th>
                   <th className="py-2 text-left font-medium">Side</th>
@@ -1068,46 +1096,46 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                       key={t.id}
                       onClick={() => onInspectTradeOnChart?.(t)}
                       title={`${t.entryReason}${t.exitReason ? ` | Exit: ${t.exitReason}` : ""}`}
-                      className={`border-b border-slate-800/50 transition-colors ${
-                        onInspectTradeOnChart ? "cursor-pointer hover:bg-slate-800/40" : "hover:bg-slate-800/25"
+                      className={`border-b border-[#2F2A24]/50 transition-colors ${
+                        onInspectTradeOnChart ? "cursor-pointer hover:bg-[#221F1C]/60" : "hover:bg-[#221F1C]/35"
                       }`}
                     >
-                      <td className="py-2 pr-2 font-sans text-slate-300 whitespace-nowrap">
+                      <td className="py-2 pr-2 font-sans text-[#E7E0D3] whitespace-nowrap">
                         {agentNameById[t.agentId] ?? t.agentId}
                       </td>
                       <td className="py-2 pr-2 whitespace-nowrap">
-                        <span className="text-slate-100 font-medium">{t.symbol}</span>
-                        <span className="block text-[10px] text-slate-500 font-sans truncate max-w-[160px]">
+                        <span className="text-[#F2ECE1] font-medium">{t.symbol}</span>
+                        <span className="block text-[10px] text-[#847A6C] font-sans truncate max-w-[160px]">
                           {t.venueUsed}
                         </span>
                       </td>
-                      <td className={`py-2 pr-2 font-semibold ${t.side === "LONG" ? "text-emerald-400" : "text-rose-400"}`}>
+                      <td className={`py-2 pr-2 font-semibold ${t.side === "LONG" ? "text-[#2F9E7F]" : "text-[#C85A4E]"}`}>
                         {t.side}
                       </td>
-                      <td className="py-2 text-right text-slate-200">{fmtPrice(t.entryPrice)}</td>
-                      <td className="py-2 text-right text-slate-200">
+                      <td className="py-2 text-right text-[#E7E0D3]">{fmtPrice(t.entryPrice)}</td>
+                      <td className="py-2 text-right text-[#E7E0D3]">
                         {fmtPrice(t.status === "OPEN" ? t.currentPrice : t.exitPrice ?? t.currentPrice)}
                       </td>
-                      <td className="py-2 text-right text-[11px] text-slate-400">
+                      <td className="py-2 text-right text-[11px] text-[#A69B8A]">
                         {fmtPrice(t.stopPrice)} / {fmtPrice(t.takeProfitPrice)}
                         {t.trailingActive ? " (Trail)" : ""}
                       </td>
-                      <td className="py-2 text-right text-slate-300">{t.leverage}x</td>
+                      <td className="py-2 text-right text-[#E7E0D3]">{t.leverage}x</td>
                       <td
                         className={`py-2 text-right text-[11px] ${
-                          carryCost < 0 ? "text-emerald-400" : carryCost > 0 ? "text-amber-300" : "text-slate-500"
+                          carryCost < 0 ? "text-[#2F9E7F]" : carryCost > 0 ? "text-[#E5B87A]" : "text-[#847A6C]"
                         }`}
                       >
                         {Math.abs(carryCost) > 0.005 ? fmtUsd(-carryCost) : "$0.00"}
                       </td>
-                      <td className={`py-2 text-right font-medium ${pnl >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                      <td className={`py-2 text-right font-medium ${pnl >= 0 ? "text-[#2F9E7F]" : "text-[#C85A4E]"}`}>
                         {fmtUsd(pnl)}
                         <span className="block text-[10px] opacity-80">
                           {rVal >= 0 ? "+" : ""}
                           {rVal.toFixed(2)}R
                         </span>
                       </td>
-                      <td className="py-2 pl-2 text-right text-[11px] whitespace-nowrap text-slate-300">
+                      <td className="py-2 pl-2 text-right text-[11px] whitespace-nowrap text-[#E7E0D3]">
                         {t.status}
                       </td>
                       {onInspectTradeOnChart && (
@@ -1119,7 +1147,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                               onInspectTradeOnChart(t);
                             }}
                             aria-label={`Inspect ${t.side} ${t.symbol} on chart`}
-                            className="rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[10px] font-sans font-medium text-sky-200 hover:bg-sky-500/20"
+                            className="rounded border border-[#D4A44A]/40 bg-[#D4A44A]/12 px-2 py-0.5 text-[10px] font-sans font-medium text-[#E2B862] hover:bg-[#D4A44A]/20"
                           >
                             {isFa ? "چارت" : "Chart"}
                           </button>
@@ -1136,14 +1164,14 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
 
       {/* 6. Generation Hall of Fame */}
       {arena.generationHistory.length > 0 && (
-        <section className="rounded-lg border border-slate-800 bg-[#111722] p-4 space-y-2.5">
-          <h3 className="text-sm font-semibold text-slate-200">
+        <section className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-2.5">
+          <h3 className="text-sm font-semibold text-[#F2ECE1]">
             {isFa ? "تاریخچه تکامل نسل‌ها (Hall of Fame)" : "Generation Evolution History"}
           </h3>
           <div className="overflow-x-auto">
             <table dir="ltr" className="w-full text-xs border-collapse font-mono tabular-nums">
               <thead>
-                <tr className="border-b border-slate-800 text-slate-400 text-[11px]">
+                <tr className="border-b border-[#2F2A24] text-[#A69B8A] text-[11px]">
                   <th className="py-1.5 text-left font-medium">Gen</th>
                   <th className="py-1.5 text-left font-medium">Champion</th>
                   <th className="py-1.5 text-left font-medium">Trigger</th>
@@ -1156,18 +1184,18 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
               </thead>
               <tbody>
                 {arena.generationHistory.slice(0, 12).map((g) => (
-                  <tr key={`${g.generation}-${g.endedAtUtc}`} className="border-b border-slate-800/50">
-                    <td className="py-1.5 text-slate-200">#{g.generation}</td>
-                    <td className="py-1.5 font-sans text-amber-300">{g.championName}</td>
-                    <td className="py-1.5 text-slate-400">{g.reason}</td>
-                    <td className={`py-1.5 text-right ${g.championReturnPct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                  <tr key={`${g.generation}-${g.endedAtUtc}`} className="border-b border-[#2F2A24]/50">
+                    <td className="py-1.5 text-[#E7E0D3]">#{g.generation}</td>
+                    <td className="py-1.5 font-sans text-[#E2B862]">{g.championName}</td>
+                    <td className="py-1.5 text-[#A69B8A]">{g.reason}</td>
+                    <td className={`py-1.5 text-right ${g.championReturnPct >= 0 ? "text-[#2F9E7F]" : "text-[#C85A4E]"}`}>
                       {g.championReturnPct >= 0 ? "+" : ""}
                       {g.championReturnPct.toFixed(2)}%
                     </td>
-                    <td className="py-1.5 text-right text-slate-300">-{g.championMaxDdPct.toFixed(1)}%</td>
-                    <td className="py-1.5 text-right text-slate-300">{g.championWinRatePct.toFixed(0)}%</td>
-                    <td className="py-1.5 text-right text-slate-400">{g.bankruptCount}</td>
-                    <td className="py-1.5 text-right text-sky-300">{g.championFitness.toFixed(1)}</td>
+                    <td className="py-1.5 text-right text-[#E7E0D3]">-{g.championMaxDdPct.toFixed(1)}%</td>
+                    <td className="py-1.5 text-right text-[#E7E0D3]">{g.championWinRatePct.toFixed(0)}%</td>
+                    <td className="py-1.5 text-right text-[#A69B8A]">{g.bankruptCount}</td>
+                    <td className="py-1.5 text-right text-[#D4A44A]">{g.championFitness.toFixed(1)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1179,15 +1207,15 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
       {/* Configuration Modal */}
       {showConfig && draftConfig && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-lg rounded-lg border border-slate-700 bg-[#111722] p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="text-sm font-semibold text-slate-100">
+          <div className="w-full max-w-lg rounded-lg border border-[#2F2A24] bg-[#1A1816] p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-[#2F2A24] pb-3">
+              <h3 className="text-sm font-semibold text-[#F2ECE1]">
                 {isFa ? "تنظیمات آرنای معامله‌گری" : "Arena Configuration"}
               </h3>
               <button
                 type="button"
                 onClick={() => setShowConfig(false)}
-                className="text-slate-400 hover:text-white"
+                className="text-[#A69B8A] hover:text-[#F2ECE1]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1195,7 +1223,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
 
             <div className="grid grid-cols-2 gap-3 text-xs">
               <label className="space-y-1">
-                <span className="text-slate-400">{isFa ? "سرمایه اولیه ($)" : "Initial Capital ($)"}</span>
+                <span className="text-[#A69B8A]">{isFa ? "سرمایه اولیه ($)" : "Initial Capital ($)"}</span>
                 <input
                   type="number"
                   min={100}
@@ -1205,12 +1233,12 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                   onChange={(e) =>
                     setDraftConfig({ ...draftConfig, initialCapitalUsd: Number(e.target.value) || 10000 })
                   }
-                  className="w-full rounded-md border border-slate-700 bg-[#0B0F14] px-2.5 py-1.5 font-mono text-slate-100"
+                  className="w-full rounded-md border border-[#2F2A24] bg-[#121110] px-2.5 py-1.5 font-mono text-[#F2ECE1]"
                 />
               </label>
 
               <label className="space-y-1">
-                <span className="text-slate-400">{isFa ? "سقف اهرم (1x–5x)" : "Max Leverage (1x–5x)"}</span>
+                <span className="text-[#A69B8A]">{isFa ? "سقف اهرم (1x–5x)" : "Max Leverage (1x–5x)"}</span>
                 <input
                   type="number"
                   min={1}
@@ -1220,12 +1248,12 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                   onChange={(e) =>
                     setDraftConfig({ ...draftConfig, maxLeverage: Number(e.target.value) || 3 })
                   }
-                  className="w-full rounded-md border border-slate-700 bg-[#0B0F14] px-2.5 py-1.5 font-mono text-slate-100"
+                  className="w-full rounded-md border border-[#2F2A24] bg-[#121110] px-2.5 py-1.5 font-mono text-[#F2ECE1]"
                 />
               </label>
 
               <label className="space-y-1">
-                <span className="text-slate-400">{isFa ? "آستانه ورشکستگی (%)" : "Bankruptcy Floor (%)"}</span>
+                <span className="text-[#A69B8A]">{isFa ? "آستانه ورشکستگی (%)" : "Bankruptcy Floor (%)"}</span>
                 <input
                   type="number"
                   min={15}
@@ -1234,12 +1262,12 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                   onChange={(e) =>
                     setDraftConfig({ ...draftConfig, bankruptcyFloorPct: Number(e.target.value) || 35 })
                   }
-                  className="w-full rounded-md border border-slate-700 bg-[#0B0F14] px-2.5 py-1.5 font-mono text-slate-100"
+                  className="w-full rounded-md border border-[#2F2A24] bg-[#121110] px-2.5 py-1.5 font-mono text-[#F2ECE1]"
                 />
               </label>
 
               <label className="space-y-1">
-                <span className="text-slate-400">{isFa ? "کول‌داون تیک (ثانیه)" : "Tick Cooldown (sec)"}</span>
+                <span className="text-[#A69B8A]">{isFa ? "کول‌داون تیک (ثانیه)" : "Tick Cooldown (sec)"}</span>
                 <input
                   type="number"
                   min={120}
@@ -1249,16 +1277,16 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                   onChange={(e) =>
                     setDraftConfig({ ...draftConfig, tickCooldownSec: Number(e.target.value) || 300 })
                   }
-                  className="w-full rounded-md border border-slate-700 bg-[#0B0F14] px-2.5 py-1.5 font-mono text-slate-100"
+                  className="w-full rounded-md border border-[#2F2A24] bg-[#121110] px-2.5 py-1.5 font-mono text-[#F2ECE1]"
                 />
               </label>
 
               <label className="space-y-1">
-                <span className="text-slate-400">{isFa ? "تایم‌فریم تصمیم" : "Decision Timeframe"}</span>
+                <span className="text-[#A69B8A]">{isFa ? "تایم‌فریم تصمیم" : "Decision Timeframe"}</span>
                 <select
                   value={draftConfig.timeframe}
                   onChange={(e) => setDraftConfig({ ...draftConfig, timeframe: e.target.value as Timeframe })}
-                  className="w-full rounded-md border border-slate-700 bg-[#0B0F14] px-2.5 py-1.5 font-mono text-slate-100"
+                  className="w-full rounded-md border border-[#2F2A24] bg-[#121110] px-2.5 py-1.5 font-mono text-[#F2ECE1]"
                 >
                   {(["5m", "15m", "1h", "4h", "1d"] as Timeframe[]).map((tf) => (
                     <option key={tf} value={tf}>
@@ -1269,7 +1297,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
               </label>
 
               <label className="space-y-1">
-                <span className="text-slate-400">{isFa ? "معامله تا تکامل خودکار" : "Trades per Generation"}</span>
+                <span className="text-[#A69B8A]">{isFa ? "معامله تا تکامل خودکار" : "Trades per Generation"}</span>
                 <input
                   type="number"
                   min={12}
@@ -1278,13 +1306,13 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                   onChange={(e) =>
                     setDraftConfig({ ...draftConfig, generationMaxTrades: Number(e.target.value) || 35 })
                   }
-                  className="w-full rounded-md border border-slate-700 bg-[#0B0F14] px-2.5 py-1.5 font-mono text-slate-100"
+                  className="w-full rounded-md border border-[#2F2A24] bg-[#121110] px-2.5 py-1.5 font-mono text-[#F2ECE1]"
                 />
               </label>
             </div>
 
             <div className="space-y-1.5">
-              <span className="text-xs text-slate-400">
+              <span className="text-xs text-[#A69B8A]">
                 {isFa ? "نمادهای واقعی فعال در آرنا (حداکثر ۱۰):" : "Active Real-Market Symbols (max 10):"}
               </span>
               <div dir="ltr" className="flex flex-wrap gap-1.5">
@@ -1304,8 +1332,8 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                       }}
                       className={`rounded-md border px-2.5 py-1 text-xs font-mono transition-colors ${
                         active
-                          ? "border-sky-500 bg-sky-500/20 text-sky-200"
-                          : "border-slate-700 bg-[#0B0F14] text-slate-400 hover:text-slate-200"
+                          ? "border-[#D4A44A] bg-[#D4A44A]/20 text-[#E2B862]"
+                          : "border-[#2F2A24] bg-[#121110] text-[#A69B8A] hover:text-[#E7E0D3]"
                       }`}
                     >
                       {sym}
@@ -1316,43 +1344,43 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
             </div>
 
             {/* Realism Guardrails & Remote Alert Channels */}
-            <div className="space-y-2 border-t border-slate-800 pt-3 text-xs">
+            <div className="space-y-2 border-t border-[#2F2A24] pt-3 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
+                <label className="flex items-center gap-2 text-[#E7E0D3] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={draftConfig.correlationGuardEnabled ?? true}
                     onChange={(e) =>
                       setDraftConfig({ ...draftConfig, correlationGuardEnabled: e.target.checked })
                     }
-                    className="accent-sky-500"
+                    className="accent-[#D4A44A]"
                   />
                   <span>{isFa ? "محافظ همبستگی پورتفو" : "Correlation Guard"}</span>
                 </label>
-                <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
+                <label className="flex items-center gap-2 text-[#E7E0D3] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={draftConfig.carryFeesEnabled ?? true}
                     onChange={(e) =>
                       setDraftConfig({ ...draftConfig, carryFeesEnabled: e.target.checked })
                     }
-                    className="accent-sky-500"
+                    className="accent-[#D4A44A]"
                   />
                   <span>{isFa ? "فاندینگ کریپتو و سواپ فارکس" : "Perp Funding & FX Swap"}</span>
                 </label>
               </div>
 
-              <div className="rounded-md border border-slate-800 bg-[#0B0F14] p-2.5 space-y-2">
+              <div className="rounded-md border border-[#2F2A24] bg-[#121110] p-2.5 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium text-slate-200">
+                  <span className="font-medium text-[#F2ECE1]">
                     {isFa ? "هشدارهای ۲۴/۷ ایمیل و تلگرام" : "24/7 Email & Telegram Alerts"}
                   </span>
-                  <span dir="ltr" className="text-[10px] font-mono text-slate-400">
+                  <span dir="ltr" className="text-[10px] font-mono text-[#A69B8A]">
                     Email: {alertsStatus.emailConfigured ? "READY" : "NOT SET"} · TG:{" "}
                     {alertsStatus.telegramConfigured ? "READY" : "NOT SET"}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-[11px] text-slate-300">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-[11px] text-[#E7E0D3]">
                   <label className="flex items-center gap-1.5 cursor-pointer">
                     <input
                       type="checkbox"
@@ -1363,7 +1391,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                           alerts: { ...(draftConfig.alerts ?? DEFAULT_ARENA_ALERT_CONFIG), emailEnabled: e.target.checked },
                         })
                       }
-                      className="accent-emerald-500"
+                      className="accent-[#2F9E7F]"
                     />
                     <span>Email</span>
                   </label>
@@ -1377,7 +1405,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                           alerts: { ...(draftConfig.alerts ?? DEFAULT_ARENA_ALERT_CONFIG), telegramEnabled: e.target.checked },
                         })
                       }
-                      className="accent-sky-500"
+                      className="accent-[#D4A44A]"
                     />
                     <span>Telegram</span>
                   </label>
@@ -1391,7 +1419,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                           alerts: { ...(draftConfig.alerts ?? DEFAULT_ARENA_ALERT_CONFIG), notifyChampionOnly: e.target.checked },
                         })
                       }
-                      className="accent-amber-500"
+                      className="accent-[#D18A3B]"
                     />
                     <span>{isFa ? "فقط قهرمان" : "Champ Only"}</span>
                   </label>
@@ -1405,7 +1433,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                           alerts: { ...(draftConfig.alerts ?? DEFAULT_ARENA_ALERT_CONFIG), notifyOnOpen: e.target.checked },
                         })
                       }
-                      className="accent-emerald-500"
+                      className="accent-[#2F9E7F]"
                     />
                     <span>{isFa ? "ورود" : "On Open"}</span>
                   </label>
@@ -1419,7 +1447,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                           alerts: { ...(draftConfig.alerts ?? DEFAULT_ARENA_ALERT_CONFIG), notifyOnClose: e.target.checked },
                         })
                       }
-                      className="accent-rose-500"
+                      className="accent-[#C85A4E]"
                     />
                     <span>{isFa ? "خروج / لیکویید" : "Close / Liq"}</span>
                   </label>
@@ -1433,7 +1461,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                           alerts: { ...(draftConfig.alerts ?? DEFAULT_ARENA_ALERT_CONFIG), notifyOnEvolution: e.target.checked },
                         })
                       }
-                      className="accent-amber-500"
+                      className="accent-[#D18A3B]"
                     />
                     <span>{isFa ? "تکامل نسل" : "Evolution"}</span>
                   </label>
@@ -1443,12 +1471,12 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                     type="button"
                     onClick={() => void handleTestArenaAlerts()}
                     disabled={busyAction !== null}
-                    className="rounded border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-medium text-sky-200 hover:bg-sky-500/20 disabled:opacity-50"
+                    className="rounded border border-[#D4A44A]/40 bg-[#D4A44A]/12 px-2.5 py-1 text-[11px] font-medium text-[#E2B862] hover:bg-[#D4A44A]/20 disabled:opacity-50"
                   >
                     {isFa ? "تست ارسال ایمیل / تلگرام" : "Test Email / Telegram"}
                   </button>
                   {testAlertSummary && (
-                    <span dir="ltr" className="text-[10.5px] font-mono text-slate-300">
+                    <span dir="ltr" className="text-[10.5px] font-mono text-[#E7E0D3]">
                       {testAlertSummary}
                     </span>
                   )}
@@ -1456,13 +1484,13 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#2F2A24] pt-3">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => void handleReset(true)}
                   disabled={busyAction !== null}
-                  className="inline-flex items-center gap-1 rounded-md border border-amber-500/50 px-2.5 py-1.5 text-xs text-amber-300 hover:bg-amber-500/10"
+                  className="inline-flex items-center gap-1 rounded-md border border-[#D18A3B]/50 px-2.5 py-1.5 text-xs text-[#E5B87A] hover:bg-[#D18A3B]/10"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   {isFa ? "ریست سرمایه (حفظ مغز)" : "Reset Capital (Keep AI)"}
@@ -1471,7 +1499,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                   type="button"
                   onClick={() => void handleReset(false)}
                   disabled={busyAction !== null}
-                  className="rounded-md border border-rose-500/50 px-2.5 py-1.5 text-xs text-rose-300 hover:bg-rose-500/10"
+                  className="rounded-md border border-[#C85A4E]/50 px-2.5 py-1.5 text-xs text-[#E59288] hover:bg-[#C85A4E]/10"
                 >
                   {isFa ? "ریست کامل" : "Full Reset"}
                 </button>
@@ -1480,7 +1508,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowConfig(false)}
-                  className="rounded-md border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
+                  className="rounded-md border border-[#2F2A24] px-3 py-1.5 text-xs text-[#E7E0D3] hover:text-[#F2ECE1]"
                 >
                   {isFa ? "انصراف" : "Cancel"}
                 </button>
@@ -1488,7 +1516,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                   type="button"
                   onClick={() => void handleSaveConfig()}
                   disabled={busyAction !== null}
-                  className="rounded-md bg-sky-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+                  className="rounded-md bg-[#D4A44A] px-3.5 py-1.5 text-xs font-semibold text-[#121110] hover:bg-[#E2B862] disabled:opacity-50"
                 >
                   {isFa ? "ذخیره تنظیمات" : "Save Settings"}
                 </button>

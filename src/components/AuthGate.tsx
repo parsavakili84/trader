@@ -23,6 +23,7 @@ import {
   approveWithSecondPassword,
   type AuthSessionState,
 } from "../lib/authApi";
+import { RadarBrandMark } from "./RadarBrandMark";
 
 interface AuthGateProps {
   session: AuthSessionState | null;
@@ -265,39 +266,57 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     <div
       dir={isFa ? "rtl" : "ltr"}
       data-testid="auth-gate-screen"
-      className="min-h-screen w-full bg-[#0B0F17] text-slate-100 flex flex-col items-center justify-center p-4 sm:p-6"
+      className="min-h-screen w-full bg-[#121110] text-[#F2ECE1] flex flex-col items-center justify-center p-4 sm:p-6"
     >
       {/* Top Language Toggle */}
-      <div className="fixed top-4 right-4 z-10">
+      <div className="fixed top-4 end-4 z-10">
         <button
           type="button"
           onClick={onToggleLang}
           data-testid="auth-lang-toggle"
-          className="inline-flex items-center gap-1.5 rounded-md border border-slate-700/80 bg-[#131A26] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 transition-colors"
+          className="inline-flex items-center gap-1.5 rounded-md border border-[#2F2A24] bg-[#1A1816] px-3 py-1.5 text-xs font-medium text-[#F2ECE1] hover:border-[#D4A44A]/60 transition-colors"
         >
-          <Languages className="h-3.5 w-3.5 text-amber-400" />
+          <Languages className="h-3.5 w-3.5 text-[#D4A44A]" />
           <span>{isFa ? "English" : "فارسی"}</span>
         </button>
       </div>
 
       {/* Main Single-Elevation Access Vault Card */}
-      <div className="w-full max-w-md rounded-xl border border-slate-800/90 bg-[#131A26] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-md rounded-xl border border-[#2F2A24] bg-[#1A1816] shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="border-b border-slate-800/80 px-6 py-5 text-center space-y-2">
-          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg border border-amber-400/35 bg-amber-500/10 text-amber-400">
+        <div className="border-b border-[#2F2A24] px-6 py-6 text-center space-y-3">
+          <div className="flex justify-center">
             {stage === "enter_otp" ? (
-              <Mail className="h-5 w-5 text-emerald-400" />
+              <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-[#2F9E7F]/45 bg-[#2F9E7F]/12 text-[#2F9E7F]">
+                <Mail className="h-5 w-5" />
+              </div>
             ) : stage === "pending_approval" ? (
-              <Clock className="h-5 w-5 text-amber-400" />
+              <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-[#D4A44A]/45 bg-[#D4A44A]/12 text-[#D4A44A]">
+                <Clock className="h-5 w-5" />
+              </div>
             ) : (
-              <Lock className="h-5 w-5" />
+              <RadarBrandMark lang={lang} size="lg" showSubtitle={false} centered />
             )}
           </div>
           <div>
-            <h1 className="text-lg font-semibold tracking-tight text-slate-100">
-              {isFa ? "ورود امن به رادار بازار" : "Market Radar Access Vault"}
+            <h1 className="text-base font-semibold text-[#D6CCBD]">
+              {stage === "enter_otp"
+                ? isFa
+                  ? "تایید کد دسترسی"
+                  : "Verify Access Code"
+                : stage === "pending_approval"
+                  ? isFa
+                    ? "تایید مرحله دوم ورود"
+                    : "Second-Step Approval"
+                  : needsMasterSetup
+                    ? isFa
+                      ? "راه‌اندازی حساب مدیر سامانه"
+                      : "Initial Master Admin Setup"
+                    : isFa
+                      ? "ورود امن به پنل کاربری"
+                      : "Secure Workspace Access"}
             </h1>
-            <p className="mt-1 text-xs text-slate-400 leading-relaxed">
+            <p className="mt-1 text-xs text-[#A69B8A] leading-relaxed">
               {isFa
                 ? "احراز هویت دومرحله‌ای با رمز عبور و تایید ایمیلی مدیر سامانه."
                 : "Two-step authentication with credentials and admin-approved email OTP."}
@@ -306,36 +325,36 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
           {/* Two-Step Progress Indicator */}
           {!loading && !needsMasterSetup && (
-            <div className="pt-2 flex items-center justify-center gap-3 text-[11px] font-medium">
+            <div className="pt-1 flex items-center justify-center gap-3 text-[11px] font-medium">
               <span
                 className={`inline-flex items-center gap-1.5 ${
-                  stage === "credentials" ? "text-amber-300 font-semibold" : "text-emerald-400"
+                  stage === "credentials" ? "text-[#D4A44A] font-semibold" : "text-[#2F9E7F]"
                 }`}
               >
                 {stage !== "credentials" ? (
                   <CheckCircle2 className="h-3.5 w-3.5" />
                 ) : (
-                  <span className="flex h-4 w-4 items-center justify-center rounded-full border border-amber-400/60 font-mono text-[10px]">
+                  <span className="flex h-4 w-4 items-center justify-center rounded-full border border-[#D4A44A]/70 font-mono text-[10px]">
                     1
                   </span>
                 )}
                 <span>{isFa ? "نام کاربری و رمز" : "Credentials"}</span>
               </span>
 
-              <ArrowRight className={`h-3 w-3 text-slate-600 ${isFa ? "rotate-180" : ""}`} />
+              <ArrowRight className={`h-3 w-3 text-[#6E6559] ${isFa ? "rotate-180" : ""}`} />
 
               <span
                 className={`inline-flex items-center gap-1.5 ${
                   stage === "pending_approval"
-                    ? "text-amber-300 font-semibold"
+                    ? "text-[#D4A44A] font-semibold"
                     : stage === "enter_otp"
-                      ? "text-emerald-400 font-semibold"
-                      : "text-slate-500"
+                      ? "text-[#2F9E7F] font-semibold"
+                      : "text-[#847A6C]"
                 }`}
               >
                 <span
                   className={`flex h-4 w-4 items-center justify-center rounded-full border font-mono text-[10px] ${
-                    stage !== "credentials" ? "border-amber-400/60" : "border-slate-700"
+                    stage !== "credentials" ? "border-[#D4A44A]/70" : "border-[#2F2A24]"
                   }`}
                 >
                   2
@@ -357,15 +376,15 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         {/* Body */}
         <div className="p-6 space-y-4">
           {loading ? (
-            <div className="py-8 flex flex-col items-center justify-center gap-3 text-xs text-slate-400">
-              <Loader2 className="h-5 w-5 animate-spin text-amber-400" />
+            <div className="py-8 flex flex-col items-center justify-center gap-3 text-xs text-[#A69B8A]">
+              <Loader2 className="h-5 w-5 animate-spin text-[#D4A44A]" />
               <span>{isFa ? "در حال بررسی نشست امن..." : "Verifying secure session..."}</span>
             </div>
           ) : needsMasterSetup ? (
             /* First-Run Master Admin Setup Form */
             <form onSubmit={handleBootstrap} className="space-y-4" data-testid="master-admin-setup-form">
-              <div className="rounded-lg border border-amber-500/30 bg-amber-950/20 p-3 text-xs text-amber-100 leading-relaxed flex gap-2.5">
-                <KeyRound className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+              <div className="rounded-lg border border-[#D4A44A]/35 bg-[#D4A44A]/10 p-3 text-xs text-[#F2ECE1] leading-relaxed flex gap-2.5">
+                <KeyRound className="h-4 w-4 text-[#D4A44A] shrink-0 mt-0.5" />
                 <span>
                   {isFa
                     ? "مشخصات مدیر اصلی (APP_ADMIN_PASS) هنوز تنظیم نشده است. یک‌بار نام کاربری و رمز عبور مدیر را تعیین فرمایید."
@@ -374,7 +393,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-slate-300">
+                <label className="block text-xs font-medium text-[#D6CCBD]">
                   {isFa ? "نام کاربری مدیر اصلی" : "Admin Username"}
                 </label>
                 <input
@@ -383,12 +402,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="admin"
                   required
-                  className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                  className="w-full rounded-lg border border-[#2F2A24] bg-[#121110] px-3.5 py-2.5 text-sm text-[#F2ECE1] placeholder:text-[#786E60] focus:border-[#D4A44A] focus:outline-none"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-slate-300">
+                <label className="block text-xs font-medium text-[#D6CCBD]">
                   {isFa ? "رمز عبور مدیر اصلی (حداقل ۸ کاراکتر)" : "Admin Password (min 8 chars)"}
                 </label>
                 <div className="relative">
@@ -397,13 +416,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     required
-                    className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3.5 py-2.5 pr-10 text-sm text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                    className="w-full rounded-lg border border-[#2F2A24] bg-[#121110] ps-3.5 pe-10 py-2.5 text-sm text-[#F2ECE1] placeholder:text-[#786E60] focus:border-[#D4A44A] focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
                     aria-label="Toggle password visibility"
-                    className="absolute inset-y-0 right-2.5 flex items-center text-slate-400 hover:text-slate-200"
+                    className="absolute inset-y-0 end-2.5 flex items-center text-[#A69B8A] hover:text-[#F2ECE1]"
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -411,7 +430,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-slate-300">
+                <label className="block text-xs font-medium text-[#D6CCBD]">
                   {isFa ? "تکرار رمز عبور مدیر" : "Confirm Password"}
                 </label>
                 <input
@@ -419,13 +438,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   required
-                  className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                  className="w-full rounded-lg border border-[#2F2A24] bg-[#121110] px-3.5 py-2.5 text-sm text-[#F2ECE1] placeholder:text-[#786E60] focus:border-[#D4A44A] focus:outline-none"
                 />
               </div>
 
               {error && (
-                <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-200 flex items-center gap-2">
-                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                <div role="alert" className="rounded-lg border border-[#C85A4E]/45 bg-[#C85A4E]/12 px-3 py-2 text-xs text-[#F5C2BC] flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-[#C85A4E]" />
                   <span>{error}</span>
                 </div>
               )}
@@ -433,7 +452,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full rounded-lg bg-amber-500 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60 transition-colors inline-flex items-center justify-center gap-2"
+                className="w-full rounded-lg bg-[#D4A44A] py-2.5 text-sm font-semibold text-[#141210] hover:bg-[#E2B862] disabled:opacity-60 transition-colors inline-flex items-center justify-center gap-2"
               >
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                 <span>{isFa ? "ثبت حساب مدیر و ورود" : "Create Master Admin & Enter"}</span>
@@ -445,9 +464,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               {!smtpConfigured && (
                 <div
                   role="alert"
-                  className="rounded-lg border border-amber-500/40 bg-amber-950/25 p-3 text-[11.5px] text-amber-200/90 leading-relaxed space-y-1"
+                  className="rounded-lg border border-[#D18A3B]/40 bg-[#D18A3B]/10 p-3 text-[11.5px] text-[#EBD6B4] leading-relaxed space-y-1"
                 >
-                  <p className="font-semibold text-amber-200">
+                  <p className="font-semibold text-[#F2DFBE]">
                     {isFa ? "توجه: سرور ایمیل (SMTP) هنوز تنظیم نشده است" : "Notice: SMTP Email Server Not Configured"}
                   </p>
                   <p>
@@ -459,7 +478,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               )}
 
               <div className="space-y-1.5">
-                <label htmlFor="login-username" className="block text-xs font-medium text-slate-300">
+                <label htmlFor="login-username" className="block text-xs font-medium text-[#D6CCBD]">
                   {isFa ? "نام کاربری" : "Username"}
                 </label>
                 <div className="relative">
@@ -473,14 +492,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     autoComplete="username"
                     placeholder={isFa ? "نام کاربری خود را وارد کنید" : "Enter your username"}
                     required
-                    className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3.5 py-2.5 pl-9 text-sm text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none disabled:opacity-50"
+                    className="w-full rounded-lg border border-[#2F2A24] bg-[#121110] ps-10 pe-3.5 py-2.5 text-sm text-[#F2ECE1] placeholder:text-[#786E60] focus:border-[#D4A44A] focus:outline-none disabled:opacity-50"
                   />
-                  <User className="absolute inset-y-0 left-3 my-auto h-4 w-4 text-slate-500" />
+                  <User className="absolute inset-y-0 start-3 my-auto h-4 w-4 text-[#786E60]" />
                 </div>
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="login-password" className="block text-xs font-medium text-slate-300">
+                <label htmlFor="login-password" className="block text-xs font-medium text-[#D6CCBD]">
                   {isFa ? "رمز عبور" : "Password"}
                 </label>
                 <div className="relative">
@@ -494,13 +513,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     autoComplete="current-password"
                     placeholder={isFa ? "رمز عبور خود را وارد کنید" : "Enter your password"}
                     required
-                    className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3.5 py-2.5 pr-10 text-sm text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none disabled:opacity-50"
+                    className="w-full rounded-lg border border-[#2F2A24] bg-[#121110] ps-3.5 pe-10 py-2.5 text-sm text-[#F2ECE1] placeholder:text-[#786E60] focus:border-[#D4A44A] focus:outline-none disabled:opacity-50"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
                     aria-label="Toggle password visibility"
-                    className="absolute inset-y-0 right-2.5 flex items-center text-slate-400 hover:text-slate-200"
+                    className="absolute inset-y-0 end-2.5 flex items-center text-[#A69B8A] hover:text-[#F2ECE1]"
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -510,10 +529,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               {lockoutSec > 0 && (
                 <div
                   role="alert"
-                  className="rounded-lg border border-rose-500/40 bg-rose-950/35 px-3.5 py-2.5 text-xs text-rose-200 flex items-center justify-between"
+                  className="rounded-lg border border-[#C85A4E]/45 bg-[#C85A4E]/15 px-3.5 py-2.5 text-xs text-[#F5C2BC] flex items-center justify-between"
                 >
                   <span>{isFa ? "موقتاً قفل شد — تلاش مجدد در:" : "Temporarily locked — try again in:"}</span>
-                  <span dir="ltr" className="font-mono tabular-nums font-semibold text-rose-100">
+                  <span dir="ltr" className="font-mono tabular-nums font-semibold text-[#F2ECE1]">
                     {formatCountdown(lockoutSec)}
                   </span>
                 </div>
@@ -522,13 +541,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               {error && lockoutSec <= 0 && (
                 <div
                   role="alert"
-                  className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-200 flex items-start gap-2"
+                  className="rounded-lg border border-[#C85A4E]/45 bg-[#C85A4E]/12 px-3 py-2 text-xs text-[#F5C2BC] flex items-start gap-2"
                 >
-                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
+                  <AlertCircle className="h-4 w-4 shrink-0 text-[#C85A4E] mt-0.5" />
                   <span>
                     {error}
                     {remainingAttempts !== null && remainingAttempts > 0 && (
-                      <span className="block mt-0.5 text-rose-300 font-mono tabular-nums">
+                      <span className="block mt-0.5 text-[#E8A097] font-mono tabular-nums">
                         {isFa ? `تلاش‌های مجاز باقی‌مانده: ${remainingAttempts}` : `Attempts remaining: ${remainingAttempts}`}
                       </span>
                     )}
@@ -540,7 +559,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 type="submit"
                 disabled={submitting || lockoutSec > 0}
                 data-testid="login-submit-btn"
-                className="w-full rounded-lg bg-amber-500 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50 transition-colors inline-flex items-center justify-center gap-2"
+                className="w-full rounded-lg bg-[#D4A44A] py-2.5 text-sm font-semibold text-[#141210] hover:bg-[#E2B862] disabled:opacity-50 transition-colors inline-flex items-center justify-center gap-2"
               >
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                 <span>{isFa ? "ورود به حساب" : "Sign In"}</span>
@@ -549,12 +568,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           ) : stage === "pending_approval" ? (
             /* Stage 2A: Waiting for Admin Approval */
             <div className="space-y-4 py-2 text-center" data-testid="pending-approval-view">
-              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-amber-500/10 border border-amber-500/30">
-                <Clock className="h-7 w-7 text-amber-400 animate-pulse" />
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#D4A44A]/10 border border-[#D4A44A]/35">
+                <Clock className="h-7 w-7 text-[#D4A44A]" />
               </div>
 
               <div className="space-y-1.5">
-                <h3 className="text-sm font-semibold text-slate-100">
+                <h3 className="text-sm font-semibold text-[#F2ECE1]">
                   {isAdminLogin
                     ? isFa
                       ? "تایید ورود مدیر با رمز دوم"
@@ -563,12 +582,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       ? "در انتظار تایید مدیر سامانه"
                       : "Awaiting Administrator Approval"}
                 </h3>
-                <p className="text-xs text-slate-300 leading-relaxed">
+                <p className="text-xs text-[#D6CCBD] leading-relaxed">
                   {isFa
                     ? "رمز اول ورود تایید شد. اعلان تایید به ایمیل مدیر ارسال گردید؛ کد ۶ رقمی دسترسی پس از تایید با رمز دوم به ایمیل زیر ارسال می‌شود:"
                     : "Primary password verified. Approval notice sent to admin; a 6-digit access code will be emailed upon second password approval to:"}
                 </p>
-                <div dir="ltr" className="font-mono text-xs font-semibold text-amber-300 pt-1">
+                <div dir="ltr" className="font-mono text-xs font-semibold text-[#D4A44A] pt-1">
                   {maskedEmail}
                 </div>
               </div>
@@ -576,9 +595,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               {/* Direct Second Password Entry Form for Admin */}
               <form
                 onSubmit={handleSecondPasswordSubmit}
-                className="rounded-lg border border-amber-500/40 bg-[#0B0F17] p-3 text-start space-y-2 mt-2"
+                className="rounded-lg border border-[#D4A44A]/35 bg-[#121110] p-3 text-start space-y-2 mt-2"
               >
-                <label className="block text-xs font-semibold text-amber-300">
+                <label className="block text-xs font-semibold text-[#D4A44A]">
                   {isFa ? "ورود با رمز دوم مدیر (متفاوت از رمز اول):" : "Enter Admin Second Password (different from 1st):"}
                 </label>
                 <div className="flex gap-2">
@@ -588,31 +607,31 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     onChange={(e) => setAdminSecondPassInput(e.target.value)}
                     placeholder={isFa ? "رمز دوم مدیر..." : "Admin Second Password..."}
                     required
-                    className="flex-1 rounded border border-slate-700 bg-[#131A26] px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                    className="flex-1 rounded border border-[#2F2A24] bg-[#1A1816] px-3 py-1.5 text-xs text-[#F2ECE1] placeholder:text-[#786E60] focus:border-[#D4A44A] focus:outline-none"
                   />
                   <button
                     type="submit"
                     disabled={submittingSecondPass || !adminSecondPassInput.trim()}
-                    className="inline-flex items-center gap-1 rounded bg-amber-500 hover:bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-50"
+                    className="inline-flex items-center gap-1 rounded bg-[#D4A44A] hover:bg-[#E2B862] px-3 py-1.5 text-xs font-semibold text-[#141210] disabled:opacity-50"
                   >
                     {submittingSecondPass && <Loader2 className="h-3 w-3 animate-spin" />}
                     <span>{isFa ? "ارسال کد OTP" : "Send OTP"}</span>
                   </button>
                 </div>
-                <p className="text-[10.5px] text-slate-400">
+                <p className="text-[10.5px] text-[#A69B8A]">
                   {isFa
                     ? "می‌توانید رمز دوم را همین‌جا وارد کرده یا روی لینک ارسال‌شده در ایمیل کلیک نمایید."
                     : "You can enter the second password here or click the link sent to your email."}
                 </p>
               </form>
 
-              <div className="rounded-lg border border-slate-800 bg-[#0B0F17] p-2.5 text-[11px] text-slate-400 flex items-center justify-center gap-2">
-                <Loader2 className="h-3 w-3 animate-spin text-amber-400" />
+              <div className="rounded-lg border border-[#2F2A24] bg-[#121110] p-2.5 text-[11px] text-[#A69B8A] flex items-center justify-center gap-2">
+                <Loader2 className="h-3 w-3 animate-spin text-[#D4A44A]" />
                 <span>{isFa ? "بررسی خودکار وضعیت تایید ایمیلی هر چند ثانیه..." : "Checking approval status in real-time..."}</span>
               </div>
 
               {error && (
-                <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-200">
+                <div role="alert" className="rounded-lg border border-[#C85A4E]/45 bg-[#C85A4E]/12 px-3 py-2 text-xs text-[#F5C2BC]">
                   {error}
                 </div>
               )}
@@ -620,7 +639,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               <button
                 type="button"
                 onClick={handleReset}
-                className="text-xs text-slate-400 hover:text-slate-200 underline underline-offset-4"
+                className="text-xs text-[#A69B8A] hover:text-[#F2ECE1] underline underline-offset-4"
               >
                 {isFa ? "انصراف و بازگشت به صفحه ورود" : "Cancel & Return to Login"}
               </button>
@@ -628,11 +647,11 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           ) : (
             /* Stage 2B: Enter 6-digit Email OTP */
             <form onSubmit={handleOtpSubmit} className="space-y-4" data-testid="otp-form">
-              <div className="rounded-lg border border-emerald-500/40 bg-emerald-950/25 p-3 text-xs text-emerald-200 leading-relaxed flex items-center gap-2.5">
-                <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0" />
+              <div className="rounded-lg border border-[#2F9E7F]/45 bg-[#2F9E7F]/12 p-3 text-xs text-[#B8EBDC] leading-relaxed flex items-center gap-2.5">
+                <CheckCircle2 className="h-5 w-5 text-[#2F9E7F] shrink-0" />
                 <div>
                   <p className="font-semibold">{isFa ? "درخواست شما تایید شد!" : "Request Approved!"}</p>
-                  <p className="text-[11px] text-emerald-200/90">
+                  <p className="text-[11px] text-[#B8EBDC]/90">
                     {isFa
                       ? `کد ۶ رقمی دسترسی به ایمیل ${maskedEmail} ارسال شد.`
                       : `A 6-digit access code was sent to ${maskedEmail}.`}
@@ -641,7 +660,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               </div>
 
               <div className="space-y-1.5 text-center">
-                <label htmlFor="otp-input" className="block text-xs font-medium text-slate-300">
+                <label htmlFor="otp-input" className="block text-xs font-medium text-[#D6CCBD]">
                   {isFa ? "کد ۶ رقمی ارسال‌شده به ایمیل" : "Enter 6-Digit Email Code"}
                 </label>
                 <input
@@ -656,17 +675,17 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   placeholder="••••••"
                   required
                   autoFocus
-                  className="w-full text-center tracking-[0.4em] font-mono text-2xl font-bold rounded-lg border border-slate-700 bg-[#0B0F17] px-3.5 py-3 text-emerald-400 placeholder:text-slate-600 focus:border-emerald-400 focus:outline-none"
+                  className="w-full text-center tracking-[0.4em] font-mono text-2xl font-bold rounded-lg border border-[#2F2A24] bg-[#121110] px-3.5 py-3 text-[#2F9E7F] placeholder:text-[#574F45] focus:border-[#2F9E7F] focus:outline-none"
                 />
               </div>
 
               {error && (
-                <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-200 flex items-center gap-2">
-                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                <div role="alert" className="rounded-lg border border-[#C85A4E]/45 bg-[#C85A4E]/12 px-3 py-2 text-xs text-[#F5C2BC] flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-[#C85A4E]" />
                   <span>
                     {error}
                     {remainingAttempts !== null && (
-                      <span className="block mt-0.5 text-rose-300 font-mono">
+                      <span className="block mt-0.5 text-[#E8A097] font-mono">
                         {isFa ? `تلاش‌های مجاز باقی‌مانده: ${remainingAttempts}` : `Attempts left: ${remainingAttempts}`}
                       </span>
                     )}
@@ -678,7 +697,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 type="submit"
                 disabled={submitting || otpCode.length !== 6}
                 data-testid="otp-submit-btn"
-                className="w-full rounded-lg bg-emerald-500 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition-colors inline-flex items-center justify-center gap-2"
+                className="w-full rounded-lg bg-[#2F9E7F] py-2.5 text-sm font-semibold text-[#0F1714] hover:bg-[#3AB391] disabled:opacity-50 transition-colors inline-flex items-center justify-center gap-2"
               >
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                 <span>{isFa ? "تایید کد و ورود نهایی" : "Verify & Unlock Workspace"}</span>
@@ -688,7 +707,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 <button
                   type="button"
                   onClick={handleReset}
-                  className="text-xs text-slate-400 hover:text-slate-200 underline underline-offset-4"
+                  className="text-xs text-[#A69B8A] hover:text-[#F2ECE1] underline underline-offset-4"
                 >
                   {isFa ? "بازگشت به مرحله ورود" : "Back to Credentials"}
                 </button>
@@ -698,9 +717,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         </div>
 
         {/* Footer Security Badge */}
-        <div className="border-t border-slate-800/80 bg-[#0E141E] px-6 py-3 flex items-center justify-between text-[11px] text-slate-500">
+        <div className="border-t border-[#2F2A24] bg-[#161412] px-6 py-3 flex items-center justify-between text-[11px] text-[#847A6C]">
           <span>{isFa ? "نشست امن HttpOnly" : "HttpOnly encrypted session"}</span>
-          <span className="font-mono">
+          <span className={session?.storageBackend === "firestore" ? "font-mono" : ""}>
             {session?.storageBackend === "firestore"
               ? "Firestore"
               : isFa

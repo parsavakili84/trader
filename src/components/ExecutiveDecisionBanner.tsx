@@ -105,79 +105,79 @@ export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = (
   const theme = isBuy
     ? isLean
       ? {
-          border: "border-emerald-500/40",
-          bg: "bg-gradient-to-r from-emerald-950/25 via-[#0F1722] to-[#0D131D]",
-          glow: "shadow-[0_0_20px_rgba(16,185,129,0.08)]",
-          badgeBg: "bg-emerald-500/20 text-emerald-200 border-emerald-400/60 font-bold",
-          badgeSub: "border-emerald-500/40 bg-emerald-500/10 text-emerald-300",
-          textColor: "text-emerald-300",
-          icon: <TrendingUp className="h-7 w-7 text-emerald-400/90" />,
+          border: "border-[#2F9E7F]/40",
+          bg: "bg-gradient-to-r from-[#1A2923] via-[#1B1917] to-[#1A1816]",
+          glow: "",
+          badgeBg: "bg-[#2F9E7F]/20 text-[#8AE0C5] border-[#2F9E7F]/60 font-bold",
+          badgeSub: "border-[#2F9E7F]/40 bg-[#2F9E7F]/10 text-[#66D1B0]",
+          textColor: "text-[#4CC3A1]",
+          icon: <TrendingUp className="h-7 w-7 text-[#2F9E7F]" />,
         }
       : {
-          border: "border-emerald-500/60",
-          bg: "bg-gradient-to-r from-emerald-950/40 via-[#101923] to-[#0D131D]",
-          glow: "shadow-[0_0_25px_rgba(16,185,129,0.15)]",
-          badgeBg: "bg-emerald-500 text-slate-950 border-emerald-400 font-extrabold",
-          badgeSub: "border-emerald-500/60 bg-emerald-500/20 text-emerald-300",
-          textColor: "text-emerald-400",
-          icon: <TrendingUp className="h-7 w-7 text-emerald-300" />,
+          border: "border-[#2F9E7F]/65",
+          bg: "bg-gradient-to-r from-[#192F27] via-[#1B1A17] to-[#1A1816]",
+          glow: "",
+          badgeBg: "bg-[#2F9E7F] text-[#0F1714] border-[#4CC3A1] font-extrabold",
+          badgeSub: "border-[#2F9E7F]/60 bg-[#2F9E7F]/20 text-[#66D1B0]",
+          textColor: "text-[#2F9E7F]",
+          icon: <TrendingUp className="h-7 w-7 text-[#4CC3A1]" />,
         }
     : isSell
       ? isLean
         ? {
-            border: "border-rose-500/40",
-            bg: "bg-gradient-to-r from-rose-950/25 via-[#17111A] to-[#0D131D]",
-            glow: "shadow-[0_0_20px_rgba(244,63,94,0.08)]",
-            badgeBg: "bg-rose-500/20 text-rose-200 border-rose-400/60 font-bold",
-            badgeSub: "border-rose-500/40 bg-rose-500/10 text-rose-300",
-            textColor: "text-rose-300",
-            icon: <TrendingDown className="h-7 w-7 text-rose-400/90" />,
+            border: "border-[#C85A4E]/45",
+            bg: "bg-gradient-to-r from-[#291A18] via-[#1C1917] to-[#1A1816]",
+            glow: "",
+            badgeBg: "bg-[#C85A4E]/20 text-[#F2B1A9] border-[#C85A4E]/60 font-bold",
+            badgeSub: "border-[#C85A4E]/40 bg-[#C85A4E]/10 text-[#E68A80]",
+            textColor: "text-[#E07A6E]",
+            icon: <TrendingDown className="h-7 w-7 text-[#C85A4E]" />,
           }
         : {
-            border: "border-rose-500/60",
-            bg: "bg-gradient-to-r from-rose-950/40 via-[#191118] to-[#0D131D]",
-            glow: "shadow-[0_0_25px_rgba(244,63,94,0.15)]",
-            badgeBg: "bg-rose-500 text-slate-950 border-rose-400 font-extrabold",
-            badgeSub: "border-rose-500/60 bg-rose-500/20 text-rose-300",
-            textColor: "text-rose-400",
-            icon: <TrendingDown className="h-7 w-7 text-rose-300" />,
+            border: "border-[#C85A4E]/65",
+            bg: "bg-gradient-to-r from-[#311A17] via-[#1D1917] to-[#1A1816]",
+            glow: "",
+            badgeBg: "bg-[#C85A4E] text-[#140E0D] border-[#E07A6E] font-extrabold",
+            badgeSub: "border-[#C85A4E]/60 bg-[#C85A4E]/20 text-[#E68A80]",
+            textColor: "text-[#E07A6E]",
+            icon: <TrendingDown className="h-7 w-7 text-[#E07A6E]" />,
           }
       : {
-          border: "border-amber-500/50",
-          bg: "bg-gradient-to-r from-amber-950/30 via-[#17151D] to-[#0D131D]",
-          glow: "shadow-[0_0_25px_rgba(245,158,11,0.12)]",
-          badgeBg: "bg-amber-400 text-slate-950 border-amber-300 font-extrabold",
-          badgeSub: "border-amber-500/60 bg-amber-500/20 text-amber-300",
-          textColor: "text-amber-300",
-          icon: <PauseCircle className="h-7 w-7 text-amber-300" />,
+          border: "border-[#D4A44A]/45",
+          bg: "bg-gradient-to-r from-[#262016] via-[#1C1A17] to-[#1A1816]",
+          glow: "",
+          badgeBg: "bg-[#D4A44A] text-[#141210] border-[#E2B862] font-extrabold",
+          badgeSub: "border-[#D4A44A]/50 bg-[#D4A44A]/15 text-[#E2B862]",
+          textColor: "text-[#E2B862]",
+          icon: <PauseCircle className="h-7 w-7 text-[#D4A44A]" />,
         };
 
   return (
     <section
       data-testid="executive-decision-banner"
-      className={`rounded-xl border ${theme.border} ${theme.bg} ${theme.glow} p-4 sm:p-5 text-slate-100 transition-all`}
+      className={`rounded-xl border ${theme.border} ${theme.bg} p-4 sm:p-5 text-[#F2ECE1] transition-colors`}
     >
       {/* 1. Header Label Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800/80">
-        <div className="flex items-center gap-2">
-          <div className="p-1 rounded bg-amber-500/10 border border-amber-500/30">
-            <Sparkles className="h-4 w-4 text-amber-400" />
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#2F2A24]">
+        <div className="flex items-center gap-2.5">
+          <div className="p-1.5 rounded bg-[#D4A44A]/12 border border-[#D4A44A]/35">
+            <Sparkles className="h-4 w-4 text-[#D4A44A]" />
           </div>
           <div>
-            <h2 className="text-xs sm:text-sm font-bold tracking-tight text-slate-100 flex flex-wrap items-center gap-1.5">
+            <h2 className="font-display text-base sm:text-lg text-[#F2ECE1] flex flex-wrap items-center gap-2">
               <span>
                 {isFa
-                  ? "نتیجه و تصمیم نهایی سیستم (برآیند کل تحلیل‌ها و مدل‌ها)"
-                  : "Executive Decision & Final Multi-Engine Verdict"}
+                  ? "نتیجه و تصمیم نهایی سیستم"
+                  : "Executive Decision & Multi-Engine Verdict"}
               </span>
-              <span dir="ltr" className="font-mono text-amber-300 text-xs font-semibold">
+              <span dir="ltr" className="font-mono text-[#D4A44A] text-xs font-semibold">
                 [{snapshot.symbol} · {snapshot.timeframe.toUpperCase()}]
               </span>
             </h2>
-            <p className="text-[10.5px] text-slate-400">
+            <p className="text-[11px] text-[#A69B8A]">
               {isFa
-                ? "سنتز نهایی اوردربلاک 1H، اسکنر IFVG، هوش مصنوعی (بر اساس تجربه)، کلان و RL"
-                : "Deterministic synthesis: Mirza 1H OB, IFVG V2, Experience-Gated ML/RL & Macro News"}
+                ? "برآیند کل تحلیل‌های ساختار بازار، یادگیری ماشین، اخبار کلان و RL"
+                : "Deterministic synthesis: Structure, IFVG, Experience-Gated ML/RL & Macro"}
             </p>
           </div>
         </div>
@@ -186,17 +186,17 @@ export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = (
           <span
             data-testid="banner-tehran-clock"
             dir="ltr"
-            className="text-[10.5px] text-slate-400 tabular-nums whitespace-nowrap"
+            className="text-[10.5px] text-[#A69B8A] tabular-nums whitespace-nowrap"
           >
             {isFa ? tehranClock.combinedFa : tehranClock.combinedEn}
           </span>
-          <span className="hidden sm:inline text-slate-700" aria-hidden="true">|</span>
-          <span className="text-[11px] font-sans text-slate-400">
+          <span className="hidden sm:inline text-[#4D453B]" aria-hidden="true">|</span>
+          <span className="text-[11px] font-sans text-[#A69B8A]">
             {isFa ? "همگرایی:" : "Score:"}
           </span>
           <span
             dir="ltr"
-            className="rounded bg-slate-800 px-2 py-0.5 text-xs font-bold text-sky-300 border border-slate-700 tabular-nums"
+            className="rounded bg-[#221F1C] px-2 py-0.5 text-xs font-bold text-[#D4A44A] border border-[#2F2A24] tabular-nums"
           >
             {verdict.confidenceScore}/100
           </span>
@@ -207,14 +207,14 @@ export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = (
       <div className="py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
         {/* Decision Action Card */}
         <div className="lg:col-span-5 flex items-start gap-3.5">
-          <div className="p-2.5 rounded-lg border border-slate-800 bg-[#0A0E15] shrink-0">
+          <div className="p-2.5 rounded-lg border border-[#2F2A24] bg-[#121110] shrink-0">
             {theme.icon}
           </div>
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span
                 data-testid="executive-action-badge"
-                className={`rounded-md px-3 py-1 text-sm sm:text-base tracking-wide border shadow-xs whitespace-nowrap ${theme.badgeBg}`}
+                className={`rounded-md px-3 py-1 text-sm sm:text-base tracking-wide border whitespace-nowrap ${theme.badgeBg}`}
               >
                 {isFa ? verdict.badgeLabelFa : verdict.badgeLabelEn}
               </span>
@@ -225,10 +225,10 @@ export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = (
                 {verdict.strength}
               </span>
             </div>
-            <h3 className="text-sm font-semibold text-slate-200 pt-0.5">
+            <h3 className="text-sm font-semibold text-[#F2ECE1] pt-0.5">
               {isFa ? verdict.headlineFa : verdict.headlineEn}
             </h3>
-            <p className="text-xs text-slate-300 leading-relaxed pt-0.5">
+            <p className="text-xs text-[#D6CCBD] leading-relaxed pt-0.5">
               {isFa ? verdict.summaryFa : verdict.summaryEn}
             </p>
           </div>
@@ -237,8 +237,8 @@ export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = (
         {/* Key Decision Metrics (Action, Sizing, Entry POI, Invalidation SL) */}
         <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-[0.9fr_0.85fr_1.4fr_0.9fr] gap-2 font-mono tabular-nums text-xs">
           {/* Operational Action */}
-          <div className="rounded-lg border border-slate-800/90 bg-[#0B0F17] p-2.5 space-y-1 min-w-0">
-            <div className="text-[10px] font-sans text-slate-400">
+          <div className="rounded-lg border border-[#2F2A24] bg-[#121110] p-2.5 space-y-1 min-w-0">
+            <div className="text-[10px] font-sans text-[#A69B8A]">
               {isFa ? "توصیه نهایی" : "Final Action"}
             </div>
             <div className={`text-sm font-bold whitespace-nowrap ${theme.textColor}`}>
@@ -258,11 +258,11 @@ export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = (
                     : "LEAN SELL"
                   : verdict.action}
             </div>
-            <div className="text-[9.5px] font-sans text-slate-500 leading-snug">
+            <div className="text-[9.5px] font-sans text-[#847A6C] leading-snug">
               {isHold
                 ? isFa
-                  ? "فقط در ریسک بیرونی"
-                  : "External hazard only"
+                  ? "صبر تا موقعیت مطمئن"
+                  : "Wait for clean setup"
                 : isLean
                   ? isFa
                     ? "ورود دفاعی با حد ضرر"
@@ -274,19 +274,17 @@ export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = (
           </div>
 
           {/* Position Sizing & Risk */}
-          <div className="rounded-lg border border-slate-800/90 bg-[#0B0F17] p-2.5 space-y-1 min-w-0">
-            <div className="text-[10px] font-sans text-slate-400 flex items-center justify-between gap-1">
+          <div className="rounded-lg border border-[#2F2A24] bg-[#121110] p-2.5 space-y-1 min-w-0">
+            <div className="text-[10px] font-sans text-[#A69B8A] flex items-center justify-between gap-1">
               <span>{isFa ? "حجم پیشنهادی" : "Position Size"}</span>
-              <Sliders className="h-3 w-3 text-sky-400 shrink-0" />
+              <Sliders className="h-3 w-3 text-[#D4A44A] shrink-0" />
             </div>
-            <div dir="ltr" className="text-sm font-bold text-sky-300 text-start whitespace-nowrap">
+            <div dir="ltr" className="text-sm font-bold text-[#D4A44A] text-start whitespace-nowrap">
               {verdict.sizeMultiplier > 0
                 ? `${verdict.sizeMultiplier.toFixed(2)}x`
-                : isFa
-                  ? "0.00x"
-                  : "0.00x"}
+                : "0.00x"}
             </div>
-            <div className="text-[9.5px] font-sans text-slate-500 leading-snug">
+            <div className="text-[9.5px] font-sans text-[#847A6C] leading-snug">
               {verdict.recommendedRiskPct > 0
                 ? isFa
                   ? `${verdict.recommendedRiskPct}٪ ریسک حساب`
@@ -298,18 +296,18 @@ export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = (
           </div>
 
           {/* Entry POI */}
-          <div className="rounded-lg border border-slate-800/90 bg-[#0B0F17] p-2.5 space-y-1 min-w-0">
-            <div className="text-[10px] font-sans text-slate-400 flex items-center justify-between gap-1">
+          <div className="rounded-lg border border-[#2F2A24] bg-[#121110] p-2.5 space-y-1 min-w-0">
+            <div className="text-[10px] font-sans text-[#A69B8A] flex items-center justify-between gap-1">
               <span>{isFa ? "محدوده ورود" : "Entry POI"}</span>
-              <Target className="h-3 w-3 text-emerald-400 shrink-0" />
+              <Target className="h-3 w-3 text-[#2F9E7F] shrink-0" />
             </div>
             <div
               dir="ltr"
-              className="text-[11px] font-semibold text-slate-100 leading-tight whitespace-nowrap text-start"
+              className="text-[11px] font-semibold text-[#F2ECE1] leading-tight whitespace-nowrap text-start"
             >
               {verdict.entryZoneText}
             </div>
-            <div className="text-[9.5px] font-sans text-slate-500 leading-snug">
+            <div className="text-[9.5px] font-sans text-[#847A6C] leading-snug">
               {isHold
                 ? isFa
                   ? "تا رفع ریسک بیرونی"
@@ -321,18 +319,18 @@ export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = (
           </div>
 
           {/* Invalidation SL */}
-          <div className="rounded-lg border border-slate-800/90 bg-[#0B0F17] p-2.5 space-y-1 min-w-0">
-            <div className="text-[10px] font-sans text-slate-400 flex items-center justify-between gap-1">
+          <div className="rounded-lg border border-[#2F2A24] bg-[#121110] p-2.5 space-y-1 min-w-0">
+            <div className="text-[10px] font-sans text-[#A69B8A] flex items-center justify-between gap-1">
               <span>{isFa ? "حد ابطال (SL)" : "Invalidation SL"}</span>
-              <ShieldCheck className="h-3 w-3 text-rose-400 shrink-0" />
+              <ShieldCheck className="h-3 w-3 text-[#C85A4E] shrink-0" />
             </div>
             <div
               dir="ltr"
-              className="text-sm font-semibold text-rose-300 leading-tight text-start whitespace-nowrap"
+              className="text-sm font-semibold text-[#E07A6E] leading-tight text-start whitespace-nowrap"
             >
               {verdict.invalidationText}
             </div>
-            <div className="text-[9.5px] font-sans text-slate-500 leading-snug">
+            <div className="text-[9.5px] font-sans text-[#847A6C] leading-snug">
               {isHold
                 ? isFa
                   ? "توقف موقت"
@@ -346,13 +344,13 @@ export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = (
       </div>
 
       {/* 3. 5-Pillar Consensus Strip */}
-      <div className="pt-2 border-t border-slate-800/70">
-        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-400 pb-1.5 font-sans">
-          <span className="font-semibold text-slate-300 flex items-center gap-1.5">
-            <Layers className="h-3.5 w-3.5 text-sky-400" />
+      <div className="pt-2.5 border-t border-[#2F2A24]">
+        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-[#A69B8A] pb-2 font-sans">
+          <span className="font-semibold text-[#D6CCBD] flex items-center gap-1.5">
+            <Layers className="h-3.5 w-3.5 text-[#D4A44A]" />
             {isFa ? "اجماع وضعیت ارکان پنج‌گانه سیستم:" : "5-Pillar System Consensus Breakdown:"}
           </span>
-          <span className="text-[10px] font-mono text-slate-500">
+          <span className="text-[10px] font-mono text-[#847A6C]">
             {isFa
               ? "بررسی هم‌زمان تکنیکال، مدل‌های یادگیری عمیق، رویدادهای فاندامنتال و RL"
               : "Multi-layered causal validation"}
@@ -363,19 +361,19 @@ export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = (
           {verdict.pillarsConsensus.map((p) => {
             const badgeColor =
               p.state === "BULLISH"
-                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                ? "border-[#2F9E7F]/45 bg-[#2F9E7F]/12 text-[#66D1B0]"
                 : p.state === "BEARISH"
-                  ? "border-rose-500/40 bg-rose-500/10 text-rose-300"
+                  ? "border-[#C85A4E]/45 bg-[#C85A4E]/12 text-[#E68A80]"
                   : p.state === "WARNING"
-                    ? "border-amber-500/40 bg-amber-500/10 text-amber-200"
-                    : "border-slate-800 bg-slate-900/60 text-slate-300";
+                    ? "border-[#D18A3B]/45 bg-[#D18A3B]/12 text-[#E2B862]"
+                    : "border-[#2F2A24] bg-[#221F1C] text-[#D6CCBD]";
 
             return (
               <div
                 key={p.id}
-                className="rounded border border-slate-800 bg-[#0D131D] p-2 space-y-0.5"
+                className="rounded border border-[#2F2A24] bg-[#141210] p-2 space-y-0.5"
               >
-                <div className="text-[10px] font-sans text-slate-400 truncate">
+                <div className="text-[10px] font-sans text-[#A69B8A] truncate">
                   {isFa ? p.nameFa : p.nameEn}
                 </div>
                 <div className="flex items-center justify-between">
@@ -383,7 +381,7 @@ export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = (
                     {isFa ? p.scoreTextFa : p.scoreTextEn}
                   </span>
                 </div>
-                <div className="text-[9.5px] text-slate-500 font-sans truncate pt-0.5">
+                <div className="text-[9.5px] text-[#847A6C] font-sans truncate pt-0.5">
                   {isFa ? p.detailFa : p.detailEn}
                 </div>
               </div>
@@ -393,26 +391,26 @@ export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = (
       </div>
 
       {/* 4. Top Reversal / Invalidation Watch Callout */}
-      <div className="mt-2.5 rounded-lg border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-slate-300">
-          <Info className="h-4 w-4 text-sky-400 shrink-0" />
-          <span className="font-semibold text-slate-200">
+      <div className="mt-2.5 rounded-lg border border-[#2F2A24] bg-[#121110] px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-[#D6CCBD]">
+          <Info className="h-4 w-4 text-[#D4A44A] shrink-0" />
+          <span className="font-semibold text-[#F2ECE1]">
             {isFa ? "شرط اصلی لغو یا تغییر این تصمیم:" : "Top Reversal / Invalidation Condition:"}
           </span>
-          <span className="text-slate-300">
+          <span className="text-[#D6CCBD]">
             {isFa ? verdict.topConditionToWatchFa : verdict.topConditionToWatchEn}
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] font-mono text-slate-400">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] font-mono text-[#A69B8A]">
           {!isHold && (
-            <span dir="ltr" className="text-sky-300 font-semibold tabular-nums">
+            <span dir="ltr" className="text-[#D4A44A] font-semibold tabular-nums">
               {verdict.targetsText}
             </span>
           )}
           <span className="flex items-center gap-1.5">
             <span>{isFa ? "تریلینگ:" : "Trailing:"}</span>
-            <span dir="ltr" className="text-emerald-300 font-semibold tabular-nums">
+            <span dir="ltr" className="text-[#2F9E7F] font-semibold tabular-nums">
               {isFa ? verdict.trailingStopTextFa : verdict.trailingStopText}
             </span>
           </span>
@@ -423,11 +421,11 @@ export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = (
       {arenaChampion && (
         <div
           data-testid="arena-champion-advisory-badge"
-          className="mt-2 rounded-lg border border-sky-500/25 bg-sky-950/15 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2"
+          className="mt-2 rounded-lg border border-[#D4A44A]/30 bg-[#D4A44A]/8 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2"
         >
-          <div className="flex flex-wrap items-center gap-2 text-slate-200 min-w-0">
-            <Sparkles className="h-3.5 w-3.5 text-sky-400 shrink-0" />
-            <span className="font-semibold text-sky-200">
+          <div className="flex flex-wrap items-center gap-2 text-[#F2ECE1] min-w-0">
+            <Sparkles className="h-3.5 w-3.5 text-[#D4A44A] shrink-0" />
+            <span className="font-semibold text-[#E2B862]">
               {isFa
                 ? `قهرمان آرنا (نسل #${arenaChampion.generation} · ${arenaChampion.agentNameFa}):`
                 : `Arena Champion (Gen #${arenaChampion.generation} · ${arenaChampion.agentName}):`}
@@ -436,26 +434,26 @@ export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = (
               <span dir="ltr" className="font-mono tabular-nums text-[11px] flex flex-wrap items-center gap-1.5">
                 <span
                   className={`font-semibold ${
-                    arenaChampion.activePosition.side === "LONG" ? "text-emerald-300" : "text-rose-300"
+                    arenaChampion.activePosition.side === "LONG" ? "text-[#4CC3A1]" : "text-[#E07A6E]"
                   }`}
                 >
                   {arenaChampion.activePosition.side} {arenaChampion.activePosition.symbol}
                 </span>
-                <span className="text-slate-400">
+                <span className="text-[#A69B8A]">
                   @ {arenaChampion.activePosition.entryPrice.toLocaleString("en-US", { maximumFractionDigits: 5 })}
                 </span>
                 <span
                   className={
-                    arenaChampion.activePosition.unrealizedR >= 0 ? "text-emerald-400" : "text-rose-400"
+                    arenaChampion.activePosition.unrealizedR >= 0 ? "text-[#2F9E7F]" : "text-[#C85A4E]"
                   }
                 >
                   {arenaChampion.activePosition.unrealizedR >= 0 ? "+" : ""}
                   {arenaChampion.activePosition.unrealizedR.toFixed(2)}R
                 </span>
-                <span className="text-slate-500">· {arenaChampion.activePosition.leverage}x</span>
+                <span className="text-[#847A6C]">· {arenaChampion.activePosition.leverage}x</span>
               </span>
             ) : (
-              <span dir="ltr" className="font-mono text-[11px] text-slate-300">
+              <span dir="ltr" className="font-mono text-[11px] text-[#D6CCBD]">
                 {arenaChampion.lastAction ?? "FLAT"}
                 {arenaChampion.ruinRiskPct !== null ? ` · Ruin ${arenaChampion.ruinRiskPct.toFixed(0)}%` : ""}
               </span>
@@ -464,8 +462,8 @@ export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = (
               <span
                 className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
                   arenaChampion.agreesWithVerdict
-                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-                    : "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                    ? "border-[#2F9E7F]/45 bg-[#2F9E7F]/12 text-[#66D1B0]"
+                    : "border-[#D18A3B]/45 bg-[#D18A3B]/12 text-[#E2B862]"
                 }`}
               >
                 {arenaChampion.agreesWithVerdict
@@ -484,7 +482,7 @@ export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = (
               <button
                 type="button"
                 onClick={() => onInspectChampionPosition(arenaChampion.activePosition!)}
-                className="rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-200 hover:bg-sky-500/20 transition-colors whitespace-nowrap"
+                className="rounded border border-[#D4A44A]/45 bg-[#D4A44A]/12 px-2 py-0.5 text-[11px] font-medium text-[#E2B862] hover:bg-[#D4A44A]/22 transition-colors whitespace-nowrap"
               >
                 {isFa ? "نمایش روی چارت" : "Plot on Chart"}
               </button>
@@ -493,7 +491,7 @@ export const ExecutiveDecisionBanner: React.FC<ExecutiveDecisionBannerProps> = (
               <button
                 type="button"
                 onClick={onOpenArena}
-                className="rounded border border-slate-700 bg-[#0D131D] px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:border-slate-500 hover:text-white transition-colors whitespace-nowrap"
+                className="rounded border border-[#2F2A24] bg-[#1A1816] px-2 py-0.5 text-[11px] font-medium text-[#D6CCBD] hover:border-[#D4A44A]/50 hover:text-[#F2ECE1] transition-colors whitespace-nowrap"
               >
                 {isFa ? "ورود به آرنا" : "Open Arena"}
               </button>

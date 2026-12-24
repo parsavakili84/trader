@@ -88,20 +88,28 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
       aria-labelledby="setup-wizard-title"
       data-testid="setup-wizard"
     >
-      <div className="w-full max-w-2xl rounded-lg border border-slate-800 bg-[#111722] shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+      <div className="w-full max-w-2xl rounded-xl border border-[#2F2A24] bg-[#1A1816] shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between border-b border-[#2F2A24] bg-[#161412] px-6 py-4">
           <div className="flex items-center gap-2.5">
             {isFirstRun ? (
-              <ShieldCheck className="h-5 w-5 text-emerald-400" />
+              <ShieldCheck className="h-5 w-5 text-[#2F9E7F]" />
             ) : (
-              <Sliders className="h-5 w-5 text-sky-400" />
+              <Sliders className="h-5 w-5 text-[#D4A44A]" />
             )}
             <div>
-              <h2 id="setup-wizard-title" className="text-base font-semibold text-slate-100">
-                {isFirstRun ? "Welcome to Market Radar — Quick Setup" : "Market Radar Settings"}
+              <h2 id="setup-wizard-title" className="font-display text-lg font-bold text-[#F2ECE1]">
+                {lang === "fa"
+                  ? isFirstRun
+                    ? "راه‌اندازی سریع رادار مارکت"
+                    : "تنظیمات رادار مارکت"
+                  : isFirstRun
+                    ? "Welcome to Radar Market — Quick Setup"
+                    : "Radar Market Settings"}
               </h2>
-              <p className="text-xs text-slate-400">
-                Strictly Read-Only multi-asset market structure & research scanner.
+              <p className="text-xs text-[#847A6C]">
+                {lang === "fa"
+                  ? "اسکنر پژوهشی ساختار بازار بدون اتصال به بروکر و بدون معامله واقعی"
+                  : "Strictly Read-Only multi-asset market structure & research scanner."}
               </p>
             </div>
           </div>
@@ -110,7 +118,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close settings"
-              className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 transition-colors"
+              className="rounded-md p-1.5 text-[#847A6C] hover:bg-[#221F1C] hover:text-[#F2ECE1] transition-colors"
             >
               <X className="h-4 w-4" />
             </button>
@@ -118,15 +126,15 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
         </div>
 
         {isAdmin && !isFirstRun && (
-          <div className="flex items-center gap-2 border-b border-slate-800 bg-[#0D131D] px-6 py-2">
+          <div className="flex items-center gap-2 border-b border-[#2F2A24] bg-[#141210] px-6 py-2">
             <button
               type="button"
               onClick={() => setModalTab("settings")}
               data-testid="settings-tab-general"
               className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 modalTab === "settings"
-                  ? "bg-slate-800 text-sky-300"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-[#221F1C] text-[#D4A44A] border border-[#D4A44A]/35"
+                  : "text-[#847A6C] hover:text-[#F2ECE1]"
               }`}
             >
               <Sliders className="h-3.5 w-3.5" />
@@ -138,8 +146,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
               data-testid="settings-tab-users"
               className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 modalTab === "users"
-                  ? "bg-slate-800 text-amber-300"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-[#221F1C] text-[#D4A44A] border border-[#D4A44A]/35"
+                  : "text-[#847A6C] hover:text-[#F2ECE1]"
               }`}
             >
               <Users className="h-3.5 w-3.5" />
@@ -155,17 +163,19 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
         ) : (
         <form onSubmit={handleSave} className="max-h-[80vh] overflow-y-auto px-6 py-5 space-y-5">
           {/* Read-only commitment */}
-          <div className="rounded-md border border-emerald-500/25 bg-emerald-950/20 px-4 py-3 text-xs leading-relaxed text-slate-200">
-            <span className="font-semibold text-emerald-300">Read-Only Safety Commitment:</span>{" "}
-            Market Radar never places trades, never connects to brokerage accounts, and never asks for
-            private exchange API keys. All indicators, market regimes, and outcome metrics are computed
-            deterministically from public OHLCV data (with automatic offline multi-regime demo fallback).
+          <div className="rounded-md border border-[#2F9E7F]/30 bg-[#2F9E7F]/10 px-4 py-3 text-xs leading-relaxed text-[#E7E0D3]">
+            <span className="font-semibold text-[#6FD4B8]">
+              {lang === "fa" ? "تعهد ایمنی و شبیه‌سازی:" : "Read-Only Safety Commitment:"}
+            </span>{" "}
+            {lang === "fa"
+              ? "رادار مارکت هیچ سفارش مالی واقعی ثبت نمی‌کند، به حساب صرافی یا بروکر متصل نمی‌شود و هرگز کلید API خصوصی نمی‌خواهد."
+              : "Radar Market never places real trades, never connects to brokerage accounts, and never asks for private exchange API keys. All indicators, market regimes, and outcome metrics are computed deterministically from public OHLCV data."}
           </div>
 
           {/* Step 1: Watchlist */}
           <div className="space-y-2.5">
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
-              1. Watchlist
+            <label className="block text-xs font-semibold uppercase tracking-wider text-[#847A6C]">
+              {lang === "fa" ? "۱. فهرست پیگیری (Watchlist)" : "1. Watchlist"}
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
               <button
@@ -174,15 +184,15 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                 onClick={() => setWatchlistPreset("gold_focus")}
                 className={`rounded-md border px-3 py-2.5 text-left transition-colors ${
                   watchlistPreset === "gold_focus"
-                    ? "border-amber-400 bg-amber-500/10 text-slate-100"
-                    : "border-slate-800 bg-[#0D131D] text-slate-300 hover:border-slate-700"
+                    ? "border-[#D4A44A] bg-[#D4A44A]/12 text-[#F2ECE1]"
+                    : "border-[#2F2A24] bg-[#141210] text-[#A69B8A] hover:border-[#3D362E]"
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium text-amber-200">Gold Focus</span>
-                  {watchlistPreset === "gold_focus" && <Check className="h-4 w-4 text-amber-400" />}
+                  <span className="text-sm font-medium text-[#E2B862]">Gold Focus</span>
+                  {watchlistPreset === "gold_focus" && <Check className="h-4 w-4 text-[#D4A44A]" />}
                 </div>
-                <span className="mt-0.5 block text-[11px] text-slate-400 font-mono">
+                <span className="mt-0.5 block text-[11px] text-[#847A6C] font-mono">
                   XAUUSD · PAXG · XAUT
                 </span>
               </button>
@@ -197,17 +207,17 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                 }}
                 className={`rounded-md border px-3 py-2.5 text-left transition-colors ${
                   watchlistPreset === "custom" && customSubPreset === "forex_majors"
-                    ? "border-emerald-400 bg-emerald-500/10 text-slate-100"
-                    : "border-slate-800 bg-[#0D131D] text-slate-300 hover:border-slate-700"
+                    ? "border-[#2F9E7F] bg-[#2F9E7F]/12 text-[#F2ECE1]"
+                    : "border-[#2F2A24] bg-[#141210] text-[#A69B8A] hover:border-[#3D362E]"
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium text-emerald-200">Forex Majors</span>
+                  <span className="text-sm font-medium text-[#6FD4B8]">Forex Majors</span>
                   {watchlistPreset === "custom" && customSubPreset === "forex_majors" && (
-                    <Check className="h-4 w-4 text-emerald-400" />
+                    <Check className="h-4 w-4 text-[#2F9E7F]" />
                   )}
                 </div>
-                <span className="mt-0.5 block text-[11px] text-slate-400 font-mono">
+                <span className="mt-0.5 block text-[11px] text-[#847A6C] font-mono">
                   EURUSD · GBP · JPY
                 </span>
               </button>
@@ -218,15 +228,15 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                 onClick={() => setWatchlistPreset("crypto_majors")}
                 className={`rounded-md border px-3 py-2.5 text-left transition-colors ${
                   watchlistPreset === "crypto_majors"
-                    ? "border-sky-500 bg-sky-500/10 text-slate-100"
-                    : "border-slate-800 bg-[#0D131D] text-slate-300 hover:border-slate-700"
+                    ? "border-[#D4A44A] bg-[#D4A44A]/12 text-[#F2ECE1]"
+                    : "border-[#2F2A24] bg-[#141210] text-[#A69B8A] hover:border-[#3D362E]"
                 }`}
               >
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium">Crypto Majors</span>
-                  {watchlistPreset === "crypto_majors" && <Check className="h-4 w-4 text-sky-400" />}
+                  {watchlistPreset === "crypto_majors" && <Check className="h-4 w-4 text-[#D4A44A]" />}
                 </div>
-                <span className="mt-0.5 block text-[11px] text-slate-400 font-mono">
+                <span className="mt-0.5 block text-[11px] text-[#847A6C] font-mono">
                   BTC · ETH · SOL
                 </span>
               </button>
@@ -252,17 +262,17 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                 }}
                 className={`rounded-md border px-3 py-2.5 text-left transition-colors ${
                   watchlistPreset === "custom" && customSubPreset !== "forex_majors"
-                    ? "border-sky-500 bg-sky-500/10 text-slate-100"
-                    : "border-slate-800 bg-[#0D131D] text-slate-300 hover:border-slate-700"
+                    ? "border-[#D4A44A] bg-[#D4A44A]/12 text-[#F2ECE1]"
+                    : "border-[#2F2A24] bg-[#141210] text-[#A69B8A] hover:border-[#3D362E]"
                 }`}
               >
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium">All-In-One / Custom</span>
                   {watchlistPreset === "custom" && customSubPreset !== "forex_majors" && (
-                    <Check className="h-4 w-4 text-sky-400" />
+                    <Check className="h-4 w-4 text-[#D4A44A]" />
                   )}
                 </div>
-                <span className="mt-0.5 block text-[11px] text-slate-400 font-mono">
+                <span className="mt-0.5 block text-[11px] text-[#847A6C] font-mono">
                   XAU · EURUSD · BTC
                 </span>
               </button>
@@ -280,9 +290,9 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                   placeholder="XAUUSD, EURUSD, GBPUSD, BTCUSDT, ETHUSDT"
                   aria-label="Custom watchlist symbols"
                   data-testid="custom-symbols-input"
-                  className="w-full rounded-md border border-slate-700 bg-[#0B0F14] px-3 py-2 text-sm font-mono text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+                  className="w-full rounded-md border border-[#2F2A24] bg-[#121110] px-3 py-2 text-sm font-mono text-[#F2ECE1] placeholder:text-[#847A6C] focus:border-[#D4A44A] focus:outline-none"
                 />
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-[#847A6C]">
                   Supported feeds: Gold/Silver (XAUUSD, PAXGUSDT, XAUTUSDT, XAGUSD), Forex (EURUSD, GBPUSD, USDJPY, AUDUSD, USDCHF, USDCAD), Crypto (BTCUSDT, ETHUSDT, SOLUSDT, etc.).
                 </p>
               </div>
@@ -291,8 +301,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
 
           {/* Step 2: Public Venue Priority */}
           <div className="space-y-2.5">
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
-              2. Public Data Venue Priority (No API Key Needed)
+            <label className="block text-xs font-semibold uppercase tracking-wider text-[#847A6C]">
+              {lang === "fa" ? "۲. اولویت منبع داده عمومی (بدون کلید API)" : "2. Public Data Venue Priority (No API Key Needed)"}
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
@@ -300,15 +310,15 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                 onClick={() => setPrimaryVenue("binance")}
                 className={`rounded-md border px-3.5 py-2.5 text-left transition-colors ${
                   primaryVenue === "binance"
-                    ? "border-sky-500 bg-sky-500/10 text-slate-100"
-                    : "border-slate-800 bg-[#0D131D] text-slate-300 hover:border-slate-700"
+                    ? "border-[#D4A44A] bg-[#D4A44A]/12 text-[#F2ECE1]"
+                    : "border-[#2F2A24] bg-[#141210] text-[#A69B8A] hover:border-[#3D362E]"
                 }`}
               >
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium">Binance Primary</span>
-                  {primaryVenue === "binance" && <Check className="h-4 w-4 text-sky-400" />}
+                  {primaryVenue === "binance" && <Check className="h-4 w-4 text-[#D4A44A]" />}
                 </div>
-                <span className="mt-0.5 block text-xs text-slate-400">
+                <span className="mt-0.5 block text-xs text-[#847A6C]">
                   Public REST · Bybit automatic backup
                 </span>
               </button>
@@ -318,15 +328,15 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                 onClick={() => setPrimaryVenue("bybit")}
                 className={`rounded-md border px-3.5 py-2.5 text-left transition-colors ${
                   primaryVenue === "bybit"
-                    ? "border-sky-500 bg-sky-500/10 text-slate-100"
-                    : "border-slate-800 bg-[#0D131D] text-slate-300 hover:border-slate-700"
+                    ? "border-[#D4A44A] bg-[#D4A44A]/12 text-[#F2ECE1]"
+                    : "border-[#2F2A24] bg-[#141210] text-[#A69B8A] hover:border-[#3D362E]"
                 }`}
               >
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium">Bybit Primary</span>
-                  {primaryVenue === "bybit" && <Check className="h-4 w-4 text-sky-400" />}
+                  {primaryVenue === "bybit" && <Check className="h-4 w-4 text-[#D4A44A]" />}
                 </div>
-                <span className="mt-0.5 block text-xs text-slate-400">
+                <span className="mt-0.5 block text-xs text-[#847A6C]">
                   Public REST · Binance automatic backup
                 </span>
               </button>
@@ -335,8 +345,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
 
           {/* Step 3: Timeframe Profile */}
           <div className="space-y-2.5">
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
-              3. Timeframe Profile
+            <label className="block text-xs font-semibold uppercase tracking-wider text-[#847A6C]">
+              {lang === "fa" ? "۳. پروفایل تایم‌فریم" : "3. Timeframe Profile"}
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {(Object.keys(PROFILE_TIMEFRAMES) as TimeframeProfileId[]).map((pid) => {
@@ -349,12 +359,12 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                     onClick={() => setTimeframeProfile(pid)}
                     className={`rounded-md border px-3 py-2.5 text-left transition-colors ${
                       active
-                        ? "border-sky-500 bg-sky-500/10 text-slate-100"
-                        : "border-slate-800 bg-[#0D131D] text-slate-300 hover:border-slate-700"
+                        ? "border-[#D4A44A] bg-[#D4A44A]/12 text-[#F2ECE1]"
+                        : "border-[#2F2A24] bg-[#141210] text-[#A69B8A] hover:border-[#3D362E]"
                     }`}
                   >
                     <span className="block text-sm font-medium capitalize">{pid}</span>
-                    <span className="mt-0.5 block text-xs text-slate-400 font-mono">
+                    <span className="mt-0.5 block text-xs text-[#847A6C] font-mono">
                       {info.timeframes.map((t) => t.toUpperCase()).join(" / ")}
                     </span>
                   </button>
@@ -365,8 +375,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
 
           {/* Step 4: Auto-Scan Interval */}
           <div className="space-y-2.5">
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
-              4. Auto-Scan Interval
+            <label className="block text-xs font-semibold uppercase tracking-wider text-[#847A6C]">
+              {lang === "fa" ? "۴. بازه اسکن خودکار" : "4. Auto-Scan Interval"}
             </label>
             <div className="grid grid-cols-3 gap-2.5">
               {SCAN_INTERVAL_OPTIONS.map((opt) => {
@@ -378,8 +388,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                     onClick={() => setScanIntervalSec(opt.value)}
                     className={`rounded-md border px-3 py-2 text-center text-sm font-medium transition-colors ${
                       active
-                        ? "border-sky-500 bg-sky-500/10 text-slate-100"
-                        : "border-slate-800 bg-[#0D131D] text-slate-300 hover:border-slate-700"
+                        ? "border-[#D4A44A] bg-[#D4A44A]/12 text-[#F2ECE1]"
+                        : "border-[#2F2A24] bg-[#141210] text-[#A69B8A] hover:border-[#3D362E]"
                     }`}
                   >
                     {opt.label}
@@ -390,21 +400,21 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
           </div>
 
           {/* Actions */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#2F2A24] pt-4">
             <button
               type="button"
               onClick={onSkip}
               data-testid="wizard-skip-btn"
-              className="rounded-md border border-slate-700 px-4 py-2 text-sm text-slate-300 hover:bg-slate-800 hover:text-slate-100 transition-colors"
+              className="rounded-md border border-[#2F2A24] px-4 py-2 text-sm text-[#A69B8A] hover:bg-[#221F1C] hover:text-[#F2ECE1] transition-colors"
             >
-              {isFirstRun ? "Skip & Use Defaults" : "Cancel"}
+              {lang === "fa" ? (isFirstRun ? "رد شدن با پیش‌فرض" : "انصراف") : isFirstRun ? "Skip & Use Defaults" : "Cancel"}
             </button>
             <button
               type="submit"
               data-testid="wizard-finish-btn"
-              className="rounded-md bg-sky-500 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400 transition-colors"
+              className="rounded-md bg-[#D4A44A] px-5 py-2 text-sm font-semibold text-[#121110] hover:bg-[#E2B862] transition-colors"
             >
-              {isFirstRun ? "Finish & Start Scanning" : "Save Settings"}
+              {lang === "fa" ? (isFirstRun ? "شروع اسکن" : "ذخیره تنظیمات") : isFirstRun ? "Finish & Start Scanning" : "Save Settings"}
             </button>
           </div>
         </form>

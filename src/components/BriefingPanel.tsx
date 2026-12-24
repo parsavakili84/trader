@@ -135,18 +135,18 @@ export const BriefingPanel: React.FC<BriefingPanelProps> = ({
   };
 
   return (
-    <section className="rounded-lg border border-slate-800 bg-[#111722] p-4 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80">
+    <section className="rounded-xl border border-[#2F2A24] bg-[#1A1816] p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#2F2A24]">
         <div className="flex items-center gap-2">
           {briefing.source === "gemini" ? (
-            <Sparkles className="h-4 w-4 text-sky-400" />
+            <Sparkles className="h-4 w-4 text-[#D4A44A]" />
           ) : (
-            <FileText className="h-4 w-4 text-slate-400" />
+            <FileText className="h-4 w-4 text-[#847A6C]" />
           )}
-          <h3 className="text-sm font-semibold text-slate-100">
+          <h3 className="text-sm font-semibold text-[#F2ECE1]">
             Research Briefing &amp; Contradiction Check
           </h3>
-          <span className="text-xs text-slate-400">
+          <span className="text-xs text-[#847A6C]">
             · {briefing.source === "gemini" ? `Gemini (${briefing.model})` : "Deterministic Template"}
           </span>
         </div>
@@ -156,41 +156,41 @@ export const BriefingPanel: React.FC<BriefingPanelProps> = ({
           onClick={handleRunGeminiCheck}
           disabled={loading}
           data-testid="run-briefing-btn"
-          className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0D131D] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-500/60 hover:text-sky-200 disabled:opacity-50 transition-colors"
+          className="inline-flex items-center gap-1.5 rounded-md border border-[#2F2A24] bg-[#141210] px-3 py-1.5 text-xs font-medium text-[#F2ECE1] hover:border-[#D4A44A]/60 hover:text-[#E2B862] disabled:opacity-50 transition-colors"
         >
           {loading ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : (
-            <Sparkles className="h-3.5 w-3.5 text-sky-400" />
+            <Sparkles className="h-3.5 w-3.5 text-[#D4A44A]" />
           )}
           {loading ? "Checking Snapshot..." : "Run Gemini Contradiction Check"}
         </button>
       </div>
 
       {briefing.notice && (
-        <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-950/20 px-3 py-2 text-xs text-amber-200">
-          <AlertCircle className="h-3.5 w-3.5 mt-0.5 shrink-0 text-amber-400" />
+        <div className="flex items-start gap-2 rounded-md border border-[#D18A3B]/35 bg-[#D18A3B]/10 px-3 py-2 text-xs text-[#E5B87A]">
+          <AlertCircle className="h-3.5 w-3.5 mt-0.5 shrink-0 text-[#D18A3B]" />
           <span>{briefing.notice}</span>
         </div>
       )}
 
-      <p className="text-xs leading-relaxed text-slate-200">{briefing.summary}</p>
+      <p className="text-xs leading-relaxed text-[#E7E0D3]">{briefing.summary}</p>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1 text-xs">
         <div>
-          <h4 className="font-semibold text-amber-300 mb-1.5">Contradiction Audit</h4>
-          <ul className="space-y-1 text-slate-300 list-disc pl-4">
+          <h4 className="font-semibold text-[#E2B862] mb-1.5">Contradiction Audit</h4>
+          <ul className="space-y-1 text-[#A69B8A] list-disc pl-4">
             {briefing.contradictions.map((c, idx) => (
               <li key={idx}>{c}</li>
             ))}
           </ul>
         </div>
         <div>
-          <h4 className="font-semibold text-slate-200 mb-1.5 flex items-center gap-1.5">
-            <CheckSquare className="h-3.5 w-3.5 text-emerald-400" />
+          <h4 className="font-semibold text-[#F2ECE1] mb-1.5 flex items-center gap-1.5">
+            <CheckSquare className="h-3.5 w-3.5 text-[#2F9E7F]" />
             Read-Only Research Checklist
           </h4>
-          <ul className="space-y-1 text-slate-300 list-disc pl-4">
+          <ul className="space-y-1 text-[#A69B8A] list-disc pl-4">
             {briefing.checklist.map((item, idx) => (
               <li key={idx}>{item}</li>
             ))}

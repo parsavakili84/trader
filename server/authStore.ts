@@ -174,6 +174,38 @@ function toPublicLoginRequest(rec: StoredLoginRequest): PublicLoginRequest {
   };
 }
 
+export function resolveProjectConfigFromEnv(
+  env: Record<string, string | undefined>,
+  fallbackConfig: { projectId?: string; firestoreDatabaseId?: string } | null | undefined
+): { projectId: string; databaseId?: string } {
+  const envProject =
+    env.FIREBASE_PROJECT_ID?.trim() ||
+    env.GOOGLE_CLOUD_PROJECT?.trim();
+  const envDb = env.FIRESTORE_DATABASE_ID?.trim();
+  if (envProject) {
+    return {
+      projectId: envProject,
+      databaseId:
+        envDb ||
+        (envProject === fallbackConfig?.projectId
+          ? fallbackConfig?.firestoreDatabaseId
+          : undefined),
+    };
+  }
+  return {
+    projectId: fallbackConfig?.projectId ?? "",
+    databaseId: envDb || fallbackConfig?.firestoreDatabaseId,
+  };
+}
+
+export function parseServiceAccountJson(rawJson: string): Record<string, unknown> {
+  const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+  if (typeof parsed.private_key === "string") {
+    parsed.private_key = parsed.private_key.replace(/\\n/g, "\n");
+  }
+  return parsed;
+}
+
 export class AuthAndSyncStore {
   private db: FirestoreLike | null = null;
   private initPromise: Promise<void> | null = null;
@@ -262,17 +294,7 @@ export class AuthAndSyncStore {
   private resolveProjectConfig(): { projectId: string; databaseId?: string } {
     // Prefer explicit env so Render can point at its own project/DB without
     // baking credentials into the tracked firebase-applet-config.json.
-    const envProject =
-      process.env.FIREBASE_PROJECT_ID?.trim() ||
-      process.env.GOOGLE_CLOUD_PROJECT?.trim();
-    const envDb = process.env.FIRESTORE_DATABASE_ID?.trim();
-    if (envProject) {
-      return { projectId: envProject, databaseId: envDb || undefined };
-    }
-    return {
-      projectId: firebaseConfig?.projectId ?? "",
-      databaseId: firebaseConfig?.firestoreDatabaseId,
-    };
+    return resolveProjectConfigFromEnv(process.env, firebaseConfig);
   }
 
   async ensureInitialized(): Promise<void> {
@@ -289,20 +311,21 @@ export class AuthAndSyncStore {
       try {
         const appMod = await import("firebase-admin/app");
         const fsMod = await import("firebase-admin/firestore");
-        const gacJson = process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON?.trim();
+        const gacJson =
+          process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON?.trim() ||
+          process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
         const gacPath = process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim();
         let cred: import("firebase-admin/app").Credential | undefined;
         if (gacJson) {
           // Inline service-account JSON secret: parse first, then restore an
           // escaped private key (stored as literal "\n") to real newlines.
-          const parsed = JSON.parse(gacJson) as { private_key?: unknown };
-          if (typeof parsed.private_key === "string") {
-            parsed.private_key = parsed.private_key.replace(/\\n/g, "\n");
-          }
+          const parsed = parseServiceAccountJson(gacJson);
           cred = appMod.cert(parsed as import("firebase-admin/app").ServiceAccount);
         } else if (gacPath) {
-          // Standard ADC service-account file path (e.g. mounted secret on Render).
-          cred = appMod.cert(gacPath);
+          // Standard ADC service-account file path (e.g. /etc/secrets/firebase-key.json) or inline JSON.
+          cred = gacPath.startsWith("{")
+            ? appMod.cert(parseServiceAccountJson(gacPath) as import("firebase-admin/app").ServiceAccount)
+            : appMod.cert(gacPath);
         }
         const app = appMod.getApps().length
           ? appMod.getApp()
@@ -323,10 +346,6 @@ export class AuthAndSyncStore {
         this.backendMode = "firestore";
         this.storageNotice = null;
       } catch (err) {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        if (errMsg.includes("No document to update")) {
-          return await localOp();
-        }
         this.markFallback(err);
       }
     })();
@@ -351,6 +370,10 @@ export class AuthAndSyncStore {
       try {
         return await firestoreOp(this.db);
       } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        if (errMsg.includes("No document to update")) {
+          return await localOp();
+        }
         this.markFallback(err);
       }
     }

@@ -49,13 +49,13 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
 
   return (
     <section
-      className="rounded-lg border border-slate-800 bg-[#111722] p-4 space-y-3"
+      className="rounded-xl border border-[#2F2A24] bg-[#1A1816] p-4 space-y-3"
       data-testid="notification-center"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#2F2A24]">
         <div className="flex items-center gap-2">
-          <Bell className="h-4 w-4 text-sky-400" />
-          <h3 className="text-sm font-semibold text-slate-100">
+          <Bell className="h-4 w-4 text-[#D4A44A]" />
+          <h3 className="text-sm font-semibold text-[#F2ECE1]">
             {isFa ? "مرکز نوتیفیکیشن هوشمند و هشدار ریزش طلا" : "Smart Alert & Bearish Notification Center"}
           </h3>
         </div>
@@ -67,8 +67,8 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
             data-testid="toggle-notifications-btn"
             className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
               notificationsEnabled
-                ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
-                : "border-slate-700 bg-[#0D131D] text-slate-400 hover:text-slate-200"
+                ? "border-[#2F9E7F]/50 bg-[#2F9E7F]/15 text-[#6FD4B8]"
+                : "border-[#2F2A24] bg-[#141210] text-[#847A6C] hover:text-[#F2ECE1]"
             }`}
           >
             {notificationsEnabled ? <Bell className="h-3.5 w-3.5" /> : <BellOff className="h-3.5 w-3.5" />}
@@ -87,8 +87,8 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
             data-testid="toggle-sound-btn"
             className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
               soundEnabled
-                ? "border-sky-500/50 bg-sky-500/15 text-sky-200"
-                : "border-slate-700 bg-[#0D131D] text-slate-400 hover:text-slate-200"
+                ? "border-[#D4A44A]/50 bg-[#D4A44A]/15 text-[#E2B862]"
+                : "border-[#2F2A24] bg-[#141210] text-[#847A6C] hover:text-[#F2ECE1]"
             }`}
           >
             {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
@@ -100,7 +100,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
               type="button"
               onClick={onOpenAudioCustomizer}
               data-testid="open-audio-customizer-btn"
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0D131D] px-2.5 py-1 text-xs text-slate-200 hover:border-amber-500/60 hover:text-amber-200 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#2F2A24] bg-[#141210] px-2.5 py-1 text-xs text-[#F2ECE1] hover:border-[#D4A44A]/60 hover:text-[#E2B862] transition-colors"
             >
               <Sliders className="h-3 w-3" />
               {isFa ? "تنظیم صدا" : "Tones"}
@@ -111,7 +111,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
             type="button"
             onClick={onTestAlert}
             data-testid="test-notification-btn"
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0D131D] px-2.5 py-1 text-xs text-slate-200 hover:border-sky-500/60 hover:text-sky-200 transition-colors"
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#2F2A24] bg-[#141210] px-2.5 py-1 text-xs text-[#F2ECE1] hover:border-[#D4A44A]/60 hover:text-[#E2B862] transition-colors"
           >
             <Send className="h-3 w-3" />
             {isFa ? "تست هشدار" : "Test Alert"}
@@ -120,8 +120,8 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
       </div>
 
       {/* Smart Anti-Spam Notification Controls */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-md border border-slate-800 bg-[#0D131D] p-2.5 text-[11px]">
-        <label className="flex items-center justify-between gap-2 text-slate-300">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-md border border-[#2F2A24] bg-[#141210] p-2.5 text-[11px]">
+        <label className="flex items-center justify-between gap-2 text-[#A69B8A]">
           <span>{isFa ? "حداقل سطح هشدار:" : "Minimum Tier:"}</span>
           <select
             value={settings.minTier}
@@ -132,14 +132,14 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
               })
             }
             data-testid="notif-min-tier-select"
-            className="rounded border border-slate-700 bg-[#111722] px-1.5 py-0.5 font-mono text-[11px] text-slate-200"
+            className="rounded border border-[#2F2A24] bg-[#1A1816] px-1.5 py-0.5 font-mono text-[11px] text-[#F2ECE1]"
           >
             <option value="TIER_1_AND_2">TIER 1 + TIER 2</option>
             <option value="TIER_1_ONLY">TIER 1 ONLY</option>
           </select>
         </label>
 
-        <label className="flex items-center justify-between gap-2 text-slate-300">
+        <label className="flex items-center justify-between gap-2 text-[#A69B8A]">
           <span>{isFa ? "فیلتر سشن:" : "Session Filter:"}</span>
           <select
             value={settings.sessionFilter}
@@ -150,14 +150,14 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
               })
             }
             data-testid="notif-session-select"
-            className="rounded border border-slate-700 bg-[#111722] px-1.5 py-0.5 font-mono text-[11px] text-slate-200"
+            className="rounded border border-[#2F2A24] bg-[#1A1816] px-1.5 py-0.5 font-mono text-[11px] text-[#F2ECE1]"
           >
             <option value="LONDON_NY_ONLY">{isFa ? "فقط لندن / نیویورک" : "London / NY Only"}</option>
             <option value="ALL_HOURS">{isFa ? "۲۴ ساعته (همه ساعات)" : "24/7 All Hours"}</option>
           </select>
         </label>
 
-        <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
+        <label className="flex items-center gap-2 text-[#A69B8A] cursor-pointer">
           <input
             type="checkbox"
             checked={settings.bearishReversalOverride}
@@ -168,7 +168,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
               })
             }
             data-testid="notif-bearish-override"
-            className="accent-rose-500"
+            className="accent-[#C85A4E]"
           />
           <span>
             {isFa
@@ -177,14 +177,14 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
           </span>
         </label>
 
-        <div dir="ltr" className="text-slate-400 font-mono tabular-nums flex items-center justify-end">
+        <div dir="ltr" className="text-[#847A6C] font-mono tabular-nums flex items-center justify-end">
           Cooldown: {settings.cooldownMinutes}m / zone · {permissionState === "denied" ? "In-App + Sound" : `Browser: ${permissionState}`}
         </div>
       </div>
 
       <div className="space-y-2 max-h-44 overflow-y-auto">
         {items.length === 0 ? (
-          <div className="rounded-md border border-slate-800 bg-[#0D131D] px-3 py-2 text-xs text-slate-400">
+          <div className="rounded-md border border-[#2F2A24] bg-[#141210] px-3 py-2 text-xs text-[#847A6C]">
             {isFa
               ? "هنوز هشداری با فیلتر فعلی ثبت نشده است. با «تست هشدار» می‌توانید صدا و نوتیفیکیشن را آزمایش کنید."
               : "No notifications dispatched yet under active tier/cooldown filters."}
@@ -197,16 +197,16 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                 key={n.id}
                 className={`rounded-md border px-3 py-2 text-xs ${
                   isBear
-                    ? "border-rose-500/40 bg-rose-950/20 text-rose-100"
-                    : "border-emerald-500/30 bg-emerald-950/15 text-emerald-100"
+                    ? "border-[#C85A4E]/45 bg-[#C85A4E]/12 text-[#F5D2CD]"
+                    : "border-[#2F9E7F]/35 bg-[#2F9E7F]/10 text-[#C7F0E4]"
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 font-semibold">
                   <span className="inline-flex items-center gap-1.5">
                     {isBear ? (
-                      <AlertTriangle className="h-3.5 w-3.5 text-rose-400" />
+                      <AlertTriangle className="h-3.5 w-3.5 text-[#C85A4E]" />
                     ) : (
-                      <TrendingUp className="h-3.5 w-3.5 text-emerald-400" />
+                      <TrendingUp className="h-3.5 w-3.5 text-[#2F9E7F]" />
                     )}
                     {n.title}
                   </span>

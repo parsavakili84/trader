@@ -1,20 +1,25 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
-  Radar,
   RefreshCw,
   Pause,
   Play,
   Settings,
   Radio,
   Database,
-  ShieldAlert,
   Info,
   Languages,
   ChevronDown,
   ChevronUp,
   LogOut,
-  ShieldCheck,
+  SlidersHorizontal,
+  X,
+  Menu,
+  LayoutDashboard,
+  Bot,
+  Trophy,
+  Wrench,
 } from "lucide-react";
+import { RadarBrandMark } from "./components/RadarBrandMark";
 import {
   DEFAULT_USER_CONFIG,
   PROFILE_TIMEFRAMES,
@@ -150,6 +155,17 @@ import { WatchlistRadarStrip } from "./components/WatchlistRadarStrip";
 import { MultiAssetQuantPanel } from "./components/MultiAssetQuantPanel";
 import { TradingArenaView } from "./components/TradingArenaView";
 import { AatDashboardView } from "./components/AatDashboardView";
+import { AdvancedTechDrawer } from "./components/AdvancedTechDrawer";
+import { fetchAatStatus } from "./lib/aatApi";
+import type { AatStatusPayload } from "./aat/types";
+import {
+  labelRegime,
+  loadInitialUiMode,
+  loadWelcomeDismissed,
+  saveUiMode,
+  saveWelcomeDismissed,
+  type UiMode,
+} from "./lib/uxLabels";
 import { fetchArenaState } from "./lib/arenaApi";
 import type { ArenaChampionAdvisoryInfo } from "./components/ExecutiveDecisionBanner";
 import type { ArenaPosition, ArenaStatePayload } from "./quant/arenaTypes";
@@ -210,7 +226,7 @@ function loadNotifSettings(): NotificationSettings {
 }
 
 function loadInitialLang(): "en" | "fa" {
-  if (typeof window === "undefined") return "en";
+  if (typeof window === "undefined") return "fa";
   try {
     const qsLang = new URLSearchParams(window.location.search).get("lang");
     if (qsLang === "fa" || qsLang === "en") return qsLang;
@@ -219,7 +235,7 @@ function loadInitialLang(): "en" | "fa" {
   } catch {
     // ignore
   }
-  return "en";
+  return "fa";
 }
 
 function loadInitialWorkspaceTab(): WorkspaceTab {
@@ -339,6 +355,50 @@ export const App: React.FC = () => {
   // Overview collapsible section state (primary verdict + chart + primary alert first)
   const [showConfluenceDetails, setShowConfluenceDetails] = useState(false);
   const [showAltScenarios, setShowAltScenarios] = useState(false);
+  const [showQuantPanel, setShowQuantPanel] = useState(false);
+
+  // User-friendly UI mode (Simple by default + Advanced full tools + Slide-over Technical Drawer)
+  const [uiMode, setUiMode] = useState<UiMode>(() => loadInitialUiMode());
+  const [isTechDrawerOpen, setIsTechDrawerOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [welcomeDismissed, setWelcomeDismissed] = useState<boolean>(() => loadWelcomeDismissed());
+  const [cachedAatStatus, setCachedAatStatus] = useState<AatStatusPayload | null>(null);
+  const [aatDeskRequestNonce, setAatDeskRequestNonce] = useState(0);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileNavOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileNavOpen]);
+
+  const handleChangeUiMode = useCallback((next: UiMode) => {
+    setUiMode(next);
+    saveUiMode(next);
+  }, []);
+
+  const handleDismissWelcome = useCallback(() => {
+    setWelcomeDismissed(true);
+    saveWelcomeDismissed();
+  }, []);
+
+  // Lazy load AAT status when user opens Technical Drawer so diagnostics stay live without polling noise
+  useEffect(() => {
+    if (!isTechDrawerOpen) return;
+    let cancelled = false;
+    void fetchAatStatus()
+      .then((s) => {
+        if (!cancelled) setCachedAatStatus(s);
+      })
+      .catch(() => {
+        // leave previous cached value
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isTechDrawerOpen]);
 
   // Dual-Stage Auth (Passcode + Direct Google OAuth, Zero Firebase Auth), Model Memory & Training state
   const [authSession, setAuthSession] = useState<AuthSessionState | null>(null);
@@ -1666,63 +1726,81 @@ export const App: React.FC = () => {
   const symbolLabel = SYMBOL_LABELS[selectedSymbol] ?? "Read-Only Market Symbol";
   const isFa = lang === "fa";
 
-  const workspaceTabs: Array<{
-    id: WorkspaceTab;
+  const isAdvanced = uiMode === "advanced";
+  const isToolsTabActive =
+    activeTab === "ai_history" || activeTab === "smc_macro" || activeTab === "research";
+  const regimeInfo = labelRegime(snapshot?.regime.current, lang);
+
+  const topNavItems: Array<{
+    key: "overview" | "aat" | "arena" | "tools";
     testId: string;
-    shortEn: string;
-    fullEn: string;
-    shortFa: string;
-    fullFa: string;
+    active: boolean;
+    labelFa: string;
+    labelEn: string;
+    descFa: string;
+    descEn: string;
+    icon: React.ReactNode;
+    onClick: () => void;
   }> = [
     {
-      id: "overview",
+      key: "overview",
       testId: "tab-overview",
-      shortEn: "Overview",
-      fullEn: "Overview & Chart",
-      shortFa: "چارت",
-      fullFa: "نمای کلی و چارت",
+      active: activeTab === "overview",
+      labelFa: "نمای کلی",
+      labelEn: "Overview",
+      descFa: "قیمت، نمودار و تصمیم",
+      descEn: "Price, chart & verdict",
+      icon: <LayoutDashboard className="h-4 w-4 shrink-0" />,
+      onClick: () => {
+        setActiveTab("overview");
+        setMobileNavOpen(false);
+      },
     },
     {
-      id: "aat",
+      key: "aat",
       testId: "tab-aat",
-      shortEn: "AAT",
-      fullEn: "AAT Agent",
-      shortFa: "ایجنت AAT",
-      fullFa: "ایجنت خودکار AAT",
+      active: activeTab === "aat",
+      labelFa: "ربات مجازی",
+      labelEn: "AAT Bot",
+      descFa: "معامله‌گر خودکار اسپات",
+      descEn: "Autonomous paper spot",
+      icon: <Bot className="h-4 w-4 shrink-0" />,
+      onClick: () => {
+        setActiveTab("aat");
+        setMobileNavOpen(false);
+      },
     },
     {
-      id: "arena",
+      key: "arena",
       testId: "tab-arena",
-      shortEn: "Arena",
-      fullEn: "AI Arena",
-      shortFa: "آرنا",
-      fullFa: "آرنای هوش مصنوعی",
+      active: activeTab === "arena",
+      labelFa: "آرنا",
+      labelEn: "Arena",
+      descFa: "رقابت ۴ مدل هوش مصنوعی",
+      descEn: "4-model AI competition",
+      icon: <Trophy className="h-4 w-4 shrink-0" />,
+      onClick: () => {
+        setActiveTab("arena");
+        setMobileNavOpen(false);
+      },
     },
     {
-      id: "ai_history",
-      testId: "tab-ai-history",
-      shortEn: "AI",
-      fullEn: "AI & History",
-      shortFa: "هوش مصنوعی",
-      fullFa: "هوش مصنوعی و تاریخچه",
-    },
-    {
-      id: "smc_macro",
-      testId: "tab-smc-macro",
-      shortEn: "SMC",
-      fullEn: "SMC & Macro",
-      shortFa: "ساختار",
-      fullFa: "ساختار و کلان",
-    },
-    {
-      id: "research",
-      testId: "tab-research",
-      shortEn: "Audit",
-      fullEn: "Research & Audit",
-      shortFa: "پژوهش",
-      fullFa: "پژوهش و ممیزی",
+      key: "tools",
+      testId: "tab-tools",
+      active: isToolsTabActive,
+      labelFa: "تحلیل و ابزارها",
+      labelEn: "Tools",
+      descFa: "ساختار، آموزش و گزارش",
+      descEn: "SMC, AI & signal audit",
+      icon: <Wrench className="h-4 w-4 shrink-0" />,
+      onClick: () => {
+        if (!isToolsTabActive) setActiveTab("smc_macro");
+        setMobileNavOpen(false);
+      },
     },
   ];
+
+  const activeNavItem = topNavItems.find((i) => i.active) ?? topNavItems[0];
 
   if (authChecking || !isAuthenticated) {
     return (
@@ -1736,194 +1814,257 @@ export const App: React.FC = () => {
     );
   }
 
+  const renderSidebarContent = () => (
+    <>
+      <div className="space-y-5">
+        {/* Custom Radar Market Brand Lockup */}
+        <div className="flex items-center justify-between px-4 pt-5 pb-4 border-b border-[#2F2A24]">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("overview");
+              setMobileNavOpen(false);
+            }}
+            className="text-start focus:outline-none"
+          >
+            <RadarBrandMark lang={lang} size="md" showSubtitle />
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(false)}
+            className="lg:hidden rounded-md p-1.5 text-[#A69B8A] hover:bg-[#221F1C] hover:text-[#F2ECE1]"
+            aria-label={isFa ? "بستن منو" : "Close menu"}
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* 4 Clean Vertical Nav Items */}
+        <nav
+          className="px-2.5 space-y-1"
+          aria-label={isFa ? "بخش‌های اصلی" : "Main sections"}
+        >
+          {topNavItems.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              onClick={item.onClick}
+              data-testid={item.testId}
+              aria-current={item.active ? "page" : undefined}
+              className={`w-full flex items-center gap-3 rounded-md px-3 py-2.5 text-start transition-colors border-s-2 ${
+                item.active
+                  ? "border-[#D4A44A] bg-[#221F1C] text-[#F2ECE1]"
+                  : "border-transparent text-[#A69B8A] hover:bg-[#1E1B18] hover:text-[#F2ECE1]"
+              }`}
+            >
+              <span className={item.active ? "text-[#D4A44A]" : "text-[#847A6C]"}>
+                {item.icon}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13px] font-medium whitespace-nowrap truncate">
+                  {isFa ? item.labelFa : item.labelEn}
+                </span>
+                <span className="block text-[10.5px] text-[#847A6C] whitespace-nowrap truncate">
+                  {isFa ? item.descFa : item.descEn}
+                </span>
+              </span>
+            </button>
+          ))}
+        </nav>
+      </div>
+
+      {/* Bottom Compact Utilities */}
+      <div className="border-t border-[#2F2A24] p-3 space-y-2.5 bg-[#141210]/60">
+        {/* Simple vs Advanced Segmented Control */}
+        <div
+          className="grid grid-cols-2 gap-1 rounded-md border border-[#2F2A24] bg-[#121110] p-0.5"
+          role="group"
+          aria-label={isFa ? "حالت نمایش" : "Display mode"}
+        >
+          <button
+            type="button"
+            onClick={() => handleChangeUiMode("simple")}
+            data-testid="ui-mode-simple-btn"
+            className={`rounded-sm px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+              uiMode === "simple"
+                ? "bg-[#D4A44A] text-[#141210]"
+                : "text-[#A69B8A] hover:text-[#F2ECE1]"
+            }`}
+          >
+            {isFa ? "ساده" : "Simple"}
+          </button>
+          <button
+            type="button"
+            onClick={() => handleChangeUiMode("advanced")}
+            data-testid="ui-mode-advanced-btn"
+            className={`rounded-sm px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+              uiMode === "advanced"
+                ? "bg-[#D4A44A] text-[#141210]"
+                : "text-[#A69B8A] hover:text-[#F2ECE1]"
+            }`}
+          >
+            {isFa ? "پیشرفته" : "Advanced"}
+          </button>
+        </div>
+
+        {/* Slide-over Technical Details Drawer Trigger */}
+        <button
+          type="button"
+          onClick={() => {
+            setIsTechDrawerOpen(true);
+            setMobileNavOpen(false);
+          }}
+          data-testid="open-tech-drawer-btn"
+          className="w-full inline-flex items-center justify-between rounded-md border border-[#2F2A24] bg-[#1F1C18] px-3 py-2 text-xs font-medium text-[#F2ECE1] hover:border-[#D4A44A]/60 hover:text-[#E2B862] whitespace-nowrap transition-colors"
+        >
+          <span className="inline-flex items-center gap-2">
+            <SlidersHorizontal className="h-3.5 w-3.5 text-[#D4A44A]" />
+            <span>{isFa ? "جزئیات فنی" : "Tech Details"}</span>
+          </span>
+          <span className="text-[10px] text-[#847A6C] font-mono">···</span>
+        </button>
+
+        {/* Compact Row: Language, Settings, Lock */}
+        <div className="flex items-center justify-between gap-1.5">
+          <button
+            type="button"
+            onClick={() => setLang((l) => (l === "en" ? "fa" : "en"))}
+            data-testid="lang-toggle-btn"
+            title={isFa ? "تغییر زبان به انگلیسی" : "Switch language to Persian"}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-md border border-[#2F2A24] bg-[#1A1816] px-2.5 py-1.5 text-xs text-[#D6CCBD] hover:border-[#D4A44A]/50 hover:text-[#F2ECE1] whitespace-nowrap transition-colors"
+          >
+            <Languages className="h-3.5 w-3.5 text-[#D4A44A]" />
+            <span>{lang === "fa" ? "EN" : "فارسی"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowSettings(true);
+              setMobileNavOpen(false);
+            }}
+            data-testid="settings-btn"
+            title={isFa ? "تنظیمات نمادها و نمایش" : "Settings"}
+            aria-label={isFa ? "تنظیمات" : "Settings"}
+            className="inline-flex items-center justify-center rounded-md border border-[#2F2A24] bg-[#1A1816] p-1.5 text-[#A69B8A] hover:border-[#D4A44A]/50 hover:text-[#F2ECE1] transition-colors"
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            disabled={authBusy}
+            data-testid="header-lock-btn"
+            title={isFa ? "خروج و قفل برنامه" : "Sign out & lock"}
+            aria-label={isFa ? "خروج و قفل برنامه" : "Sign out & lock"}
+            className="inline-flex items-center justify-center rounded-md border border-[#2F2A24] bg-[#1A1816] p-1.5 text-[#A69B8A] hover:border-[#C85A4E]/60 hover:bg-[#C85A4E]/15 hover:text-[#F5C2BC] disabled:opacity-50 transition-colors"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+    </>
+  );
+
   return (
     <div
       dir={isFa ? "rtl" : "ltr"}
-      className="min-h-screen bg-[#0B0F14] text-slate-100 flex flex-col"
+      className="min-h-screen bg-[#121110] text-[#F2ECE1] flex"
     >
-      {/* 3-Zone Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#0D131D]/95 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6 h-14">
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="flex h-8 w-8 items-center justify-center rounded-md border border-amber-400/40 bg-amber-500/10 text-amber-400">
-              <Radar className="h-4 w-4" />
-            </div>
-            <div className="leading-tight whitespace-nowrap">
-              <span className="text-sm font-semibold tracking-tight text-slate-100">
-                Market Radar
-              </span>
-              <span className="hidden 2xl:inline text-xs text-slate-400 mx-2">
-                {isFa ? "رادار تحلیل تکنیکال، کلان و ML طلا" : "Gold Technical, Macro & ML Monitor"}
-              </span>
-            </div>
-          </div>
+      {/* Fixed Compact Desktop Sidebar (Right in RTL Persian, Left in LTR English) */}
+      <aside
+        data-testid="app-sidebar"
+        className="hidden lg:flex w-[240px] shrink-0 flex-col justify-between sticky top-0 h-screen border-e border-[#2F2A24] bg-[#161412] z-30"
+      >
+        {renderSidebarContent()}
+      </aside>
 
-          <nav
-            className="flex items-center gap-1 overflow-x-auto"
-            aria-label={isFa ? "بخش‌های کاری" : "Workspace sections"}
-          >
-            {workspaceTabs.map((t) => {
-              const active = activeTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setActiveTab(t.id)}
-                  data-testid={t.testId}
-                  aria-current={active ? "page" : undefined}
-                  className={`rounded-md px-2.5 sm:px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                    active
-                      ? "bg-slate-800 text-sky-300"
-                      : "text-slate-400 hover:bg-slate-800/50 hover:text-slate-200"
-                  }`}
-                >
-                  <span className="md:hidden">{isFa ? t.shortFa : t.shortEn}</span>
-                  <span className="hidden md:inline">{isFa ? t.fullFa : t.fullEn}</span>
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {authUser && (
-              <div className="hidden lg:flex items-center gap-2 rounded-md border border-slate-800 bg-[#111722] px-2.5 py-1 text-[11px] text-slate-300">
-                <ShieldCheck className={`h-3.5 w-3.5 shrink-0 ${isAdmin ? "text-amber-400" : "text-emerald-400"}`} />
-                <span className="max-w-[130px] truncate">{authUser.displayName || authUser.username}</span>
-                <span className="text-[10px] font-mono uppercase text-slate-400">
-                  {isAdmin ? "Admin" : "Member"}
-                </span>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => void handleSignOut()}
-              disabled={authBusy}
-              data-testid="header-lock-btn"
-              title={isFa ? "خروج و قفل سایت" : "Sign out & lock"}
-              aria-label={isFa ? "خروج و قفل سایت" : "Sign out & lock"}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-[#111722] px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-rose-500/60 hover:text-rose-200 disabled:opacity-50 transition-colors"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">{isFa ? "قفل" : "Lock"}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                void runScan();
-                void loadMacro();
-                void loadSiblingMtfBars();
-                void runWatchlistScan();
-              }}
-              disabled={scanning}
-              data-testid="scan-now-btn"
-              className="inline-flex items-center gap-1.5 rounded-md bg-sky-500 px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold text-slate-950 whitespace-nowrap shrink-0 hover:bg-sky-400 disabled:opacity-60 transition-colors"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} />
-              <span className="hidden sm:inline">
-                {scanning
-                  ? isFa
-                    ? "در حال اسکن..."
-                    : "Scanning..."
-                  : isFa
-                    ? "اسکن فوری"
-                    : "Scan Now"}
-              </span>
-              <span className="sm:hidden">{isFa ? "اسکن" : "Scan"}</span>
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Calm Read-Only Disclaimer Strip */}
-      <div className="border-b border-slate-800/80 bg-[#0F1520]">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-2 text-xs text-slate-400">
-          <div className="flex items-center gap-2">
-            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-            <span>
-              {isFa
-                ? "شاخص‌های پژوهشی و فقط-خواندنی — توصیه مالی یا تضمین سود نیست."
-                : "Hypothetical read-only research metrics — not financial advice or guaranteed profit."}
-            </span>
-          </div>
-          <span className="hidden md:inline text-[11px] text-slate-500">
-            {isFa
-              ? "بدون اجرای سفارش · بدون کلید API خصوصی"
-              : "Zero order execution · Zero private API keys"}
-          </span>
-        </div>
-      </div>
-
-      {/* Main Content */}
-      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 sm:px-6 py-4 space-y-4">
-        {/* Persistent Market Price & Controls Header (visible across all workspace tabs) */}
-        <section
-          aria-label={isFa ? "نوار قیمت و کنترل‌های بازار" : "Persistent market price and controls"}
-          data-testid="persistent-price-header"
-          className="rounded-lg border border-slate-800 bg-[#111722] px-4 py-3 space-y-2.5"
+      {/* Mobile Slide-Over Sidebar Drawer */}
+      {mobileNavOpen && (
+        <div
+          className="fixed inset-0 z-50 flex lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label={isFa ? "منوی اصلی رادار مارکت" : "Radar Market navigation"}
         >
-          {/* Row 1: Symbols, Timeframes & Quick Controls */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div dir="ltr" className="flex items-center gap-1" role="group" aria-label="Watchlist symbols">
-                {config.symbols.map((sym) => {
-                  const isGold = sym === "XAUUSD" || sym.startsWith("PAXG") || sym.startsWith("XAUT");
-                  return (
-                    <button
-                      key={sym}
-                      type="button"
-                      onClick={() => setSelectedSymbol(sym)}
-                      data-testid={`symbol-btn-${sym}`}
-                      className={`rounded-md border px-2.5 py-1 text-xs font-mono font-medium whitespace-nowrap shrink-0 transition-colors ${
-                        selectedSymbol === sym
-                          ? isGold
-                            ? "border-amber-400 bg-amber-500/15 text-amber-200"
-                            : "border-sky-500 bg-sky-500/15 text-sky-200"
-                          : "border-slate-800 bg-[#0D131D] text-slate-400 hover:border-slate-700 hover:text-slate-200"
-                      }`}
-                    >
-                      {sym}
-                    </button>
-                  );
-                })}
-              </div>
+          <aside className="relative flex h-full w-[260px] flex-col justify-between border-e border-[#2F2A24] bg-[#161412] shadow-2xl z-10">
+            {renderSidebarContent()}
+          </aside>
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(false)}
+            aria-label={isFa ? "بستن منو" : "Close menu"}
+            className="flex-1 bg-black/65 backdrop-blur-[1px]"
+          />
+        </div>
+      )}
 
-              <span className="hidden sm:inline text-slate-700">|</span>
+      {/* Main Column */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Slim Single-Row Workspace Header */}
+        <header className="sticky top-0 z-20 border-b border-[#2F2A24] bg-[#141210]/95 backdrop-blur-xs">
+          <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6 h-14">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(true)}
+                data-testid="mobile-menu-btn"
+                aria-label={isFa ? "باز کردن منو" : "Open menu"}
+                className="lg:hidden rounded-md border border-[#2F2A24] bg-[#1A1816] p-1.5 text-[#F2ECE1] hover:border-[#D4A44A]/60"
+              >
+                <Menu className="h-4 w-4" />
+              </button>
 
-              <div dir="ltr" className="flex items-center gap-1" role="group" aria-label="Timeframe selector">
-                {profileInfo.timeframes.map((tf) => (
-                  <button
-                    key={tf}
-                    type="button"
-                    onClick={() => setSelectedTimeframe(tf)}
-                    data-testid={`tf-btn-${tf}`}
-                    className={`rounded-md border px-2 py-1 text-xs font-mono uppercase whitespace-nowrap shrink-0 transition-colors ${
-                      selectedTimeframe === tf
-                        ? "border-sky-500 bg-sky-500/15 text-sky-200"
-                        : "border-slate-800 bg-[#0D131D] text-slate-400 hover:border-slate-700 hover:text-slate-200"
+              <span className="lg:hidden font-display text-lg text-[#D4A44A] whitespace-nowrap">
+                {isFa ? "رادار مارکت" : "Radar Market"}
+              </span>
+
+              <span className="hidden lg:inline font-display text-xl text-[#F2ECE1] whitespace-nowrap">
+                {isFa ? activeNavItem.labelFa : activeNavItem.labelEn}
+              </span>
+
+              {snapshot && latestBar && (
+                <div className="hidden sm:flex items-center gap-2 text-xs text-[#A69B8A] border-s border-[#2F2A24] ps-3">
+                  <span dir="ltr" className="font-mono font-semibold text-[#D4A44A]">
+                    {snapshot.symbol}
+                  </span>
+                  <span dir="ltr" className="font-mono tabular-nums text-[#F2ECE1]">
+                    {classifyAssetClass(snapshot.symbol) === "FOREX" ? "" : "$"}
+                    {latestBar.close.toLocaleString("en-US", {
+                      minimumFractionDigits:
+                        latestBar.close >= 1000 ? 2 : latestBar.close >= 10 ? 3 : 5,
+                      maximumFractionDigits:
+                        latestBar.close >= 1000 ? 2 : latestBar.close >= 10 ? 3 : 5,
+                    })}
+                  </span>
+                  <span
+                    dir="ltr"
+                    className={`font-mono tabular-nums font-medium ${
+                      pctChange >= 0 ? "text-[#2F9E7F]" : "text-[#C85A4E]"
                     }`}
                   >
-                    {tf}
-                  </button>
-                ))}
-              </div>
+                    {pctChange >= 0 ? "+" : ""}
+                    {pctChange.toFixed(2)}%
+                  </span>
+                </div>
+              )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleToggleDataMode}
                 data-testid="data-mode-toggle"
                 title={
                   isFa
-                    ? "تغییر بین فید زنده بازار و داده‌های آزمایشی چند-رژیمی"
-                    : "Switch between Live public market feed and deterministic multi-regime Demo data"
+                    ? "تغییر بین داده زنده بازار و داده آزمایشی"
+                    : "Switch between Live feed and Demo data"
                 }
-                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                className={`inline-flex items-center gap-1 rounded-md border border-[#2F2A24] bg-[#1A1816] px-2.5 py-1.5 text-xs whitespace-nowrap shrink-0 transition-colors ${
                   snapshot?.dataSource === "live"
-                    ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
-                    : "border-amber-500/50 bg-amber-500/15 text-amber-300"
+                    ? "text-[#2F9E7F] hover:border-[#2F9E7F]/50"
+                    : "text-[#D18A3B] hover:border-[#D18A3B]/50"
                 }`}
               >
                 {snapshot?.dataSource === "live" ? (
@@ -1933,174 +2074,315 @@ export const App: React.FC = () => {
                 )}
                 <span>
                   {snapshot?.dataSource === "live"
-                    ? isFa
-                      ? "داده زنده"
-                      : "Live Feed"
-                    : isFa
-                      ? "داده دمو"
-                      : "Demo Data"}
+                    ? isFa ? "زنده" : "Live"
+                    : isFa ? "آزمایشی" : "Demo"}
                 </span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => setPaused((p) => !p)}
-                data-testid="pause-resume-btn"
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0D131D] px-2.5 py-1 text-xs text-slate-300 hover:border-slate-600 hover:text-white whitespace-nowrap shrink-0 transition-colors"
-              >
-                {paused ? (
-                  <Play className="h-3.5 w-3.5 text-emerald-400" />
-                ) : (
-                  <Pause className="h-3.5 w-3.5" />
-                )}
-                {paused ? (isFa ? "ادامه" : "Resume") : isFa ? "توقف" : "Pause"}
-              </button>
+              {isAdvanced && (
+                <button
+                  type="button"
+                  onClick={() => setPaused((p) => !p)}
+                  data-testid="pause-resume-btn"
+                  className="inline-flex items-center gap-1 rounded-md border border-[#2F2A24] bg-[#1A1816] px-2.5 py-1.5 text-xs text-[#D6CCBD] hover:border-[#D4A44A]/50 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  {paused ? (
+                    <Play className="h-3.5 w-3.5 text-[#2F9E7F]" />
+                  ) : (
+                    <Pause className="h-3.5 w-3.5 text-[#D4A44A]" />
+                  )}
+                  <span>{paused ? (isFa ? "ادامه" : "Resume") : isFa ? "توقف" : "Pause"}</span>
+                </button>
+              )}
 
+              {/* Single Primary Brass-Gold Action */}
               <button
                 type="button"
-                onClick={() => setLang((l) => (l === "en" ? "fa" : "en"))}
-                data-testid="lang-toggle-btn"
-                title="Toggle English / Persian (فارسی)"
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0D131D] px-2.5 py-1 text-xs text-slate-200 hover:border-amber-400/60 hover:text-amber-200 whitespace-nowrap shrink-0 transition-colors"
+                onClick={() => {
+                  void runScan();
+                  void loadMacro();
+                  void loadSiblingMtfBars();
+                  void runWatchlistScan();
+                }}
+                disabled={scanning}
+                data-testid="scan-now-btn"
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#D4A44A] px-3 sm:px-4 py-1.5 text-xs font-semibold text-[#141210] whitespace-nowrap shrink-0 hover:bg-[#E2B862] disabled:opacity-60 transition-colors"
               >
-                <Languages className="h-3.5 w-3.5" />
-                {lang === "en" ? "فارسی" : "EN"}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowSettings(true)}
-                data-testid="settings-btn"
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0D131D] px-2.5 py-1 text-xs text-slate-300 hover:border-slate-600 hover:text-white whitespace-nowrap shrink-0 transition-colors"
-              >
-                <Settings className="h-3.5 w-3.5" />
-                {isFa ? "تنظیمات" : "Settings"}
+                <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} />
+                <span>
+                  {scanning
+                    ? isFa
+                      ? "در حال بررسی..."
+                      : "Refreshing..."
+                    : isFa
+                      ? "به‌روزرسانی"
+                      : "Refresh"}
+                </span>
               </button>
             </div>
           </div>
+        </header>
 
-          {/* Row 2: Persistent Active Price & Quantitative Telemetry Strip */}
-          {snapshot && latestBar && (
-            <div className="flex flex-wrap items-baseline justify-between gap-3 border-t border-slate-800/80 pt-2.5">
-              <div className="flex flex-wrap items-baseline gap-3">
-                <h1 dir="ltr" className="text-lg font-semibold tracking-tight text-amber-200 font-mono">
-                  {snapshot.symbol}
-                </h1>
-                <span className="text-xs text-slate-400">{symbolLabel}</span>
-                <span dir="ltr" className="text-lg font-semibold font-mono tabular-nums text-slate-100">
-                  {classifyAssetClass(snapshot.symbol) === "FOREX" ? "" : "$"}
-                  {latestBar.close.toLocaleString("en-US", {
-                    minimumFractionDigits:
-                      latestBar.close >= 1000 ? 2 : latestBar.close >= 10 ? 3 : 5,
-                    maximumFractionDigits:
-                      latestBar.close >= 1000 ? 2 : latestBar.close >= 10 ? 3 : 5,
-                  })}
-                </span>
-                <span
-                  dir="ltr"
-                  className={`text-xs font-mono tabular-nums font-medium ${
-                    pctChange >= 0 ? "text-emerald-400" : "text-rose-400"
-                  }`}
-                >
-                  {pctChange >= 0 ? "+" : ""}
-                  {pctChange.toFixed(2)}% {isFa ? "کندل آخر" : "last bar"}
-                </span>
-              </div>
-
-              <div
-                dir="ltr"
-                className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400 font-mono tabular-nums"
-              >
-                <span
-                  className={
-                    snapshot.hygiene.status === "HEALTHY"
-                      ? "text-emerald-400"
-                      : snapshot.hygiene.status === "DEGRADED"
-                        ? "text-amber-300"
-                        : "text-rose-400"
-                  }
-                >
-                  {snapshot.hygiene.status}
-                </span>
-                <span aria-hidden="true" className="text-slate-600">·</span>
-                <span>{snapshot.hygiene.cleanCount} bars</span>
-                <span aria-hidden="true" className="text-slate-600">·</span>
-                <span className="text-slate-300">{snapshot.regime.current}</span>
-                <span aria-hidden="true" className="text-slate-600">·</span>
+        {/* Main Content */}
+        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 sm:px-6 py-4 space-y-4">
+          {/* Optional Calm 1-Line First-Visit Guide (Dismissible, No Popup) */}
+          {!welcomeDismissed && activeTab === "overview" && (
+            <div
+              data-testid="welcome-guide-strip"
+              className="flex items-center justify-between gap-3 rounded-lg border border-[#2F2A24] bg-[#1A1816] px-4 py-2.5 text-xs text-[#D6CCBD]"
+            >
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 leading-relaxed">
+                <Info className="h-3.5 w-3.5 text-[#D4A44A] shrink-0" />
                 <span>
-                  POC {classifyAssetClass(snapshot.symbol) === "FOREX" ? "" : "$"}
-                  {snapshot.volumeProfile.poc.toLocaleString("en-US", {
-                    minimumFractionDigits:
-                      snapshot.volumeProfile.poc >= 1000
-                        ? 2
-                        : snapshot.volumeProfile.poc >= 10
-                          ? 3
-                          : 5,
-                    maximumFractionDigits:
-                      snapshot.volumeProfile.poc >= 1000
-                        ? 2
-                        : snapshot.volumeProfile.poc >= 10
-                          ? 3
-                          : 5,
-                  })}
+                  {isFa
+                    ? "راهنمای سریع رادار مارکت: «نمای کلی» قیمت، نمودار و تصمیم ساده را نشان می‌دهد · «ربات مجازی» شبیه‌سازی مستقل اسپات است · «آرنا» رقابت ۴ مدل هوش مصنوعی روی داده واقعی است · آمارهای تخصصی در «جزئیات فنی» قرار دارند."
+                    : "Quick guide: Overview shows price, chart & simple verdict · AAT Bot runs spot paper trading · Arena compares 4 AI models live · Deep stats live in Tech Details."}
                 </span>
-                <span aria-hidden="true" className="text-slate-600">·</span>
-                <span>ADX {snapshot.regime.adx.toFixed(1)}</span>
-                <span aria-hidden="true" className="text-slate-600">·</span>
-                <span>RVOL {snapshot.regime.rvol.toFixed(2)}x</span>
-                {snapshot.regime.lowLiqChop && (
-                  <>
-                    <span aria-hidden="true" className="text-slate-600">·</span>
-                    <span className="text-amber-400 font-semibold">LOW_LIQ_CHOP</span>
-                  </>
-                )}
               </div>
+              <button
+                type="button"
+                onClick={handleDismissWelcome}
+                data-testid="dismiss-welcome-btn"
+                className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium text-[#D6CCBD] hover:bg-[#221F1C] hover:text-[#F2ECE1] whitespace-nowrap shrink-0 transition-colors"
+              >
+                <span>{isFa ? "متوجه شدم" : "Got it"}</span>
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
           )}
-        </section>
 
-        {/* Weekend / Auto-Fallback Notices */}
-        {(snapshot?.weekendNotice || snapshot?.fallbackReason) && (
-          <div className="space-y-2">
-            {snapshot.weekendNotice && (
-              <div
-                data-testid="weekend-notice-banner"
-                className="flex items-start gap-2 rounded-md border border-sky-500/35 bg-sky-950/20 px-4 py-2 text-xs text-sky-200"
-              >
-                <Info className="h-4 w-4 mt-0.5 shrink-0 text-sky-400" />
-                <span>{snapshot.weekendNotice}</span>
+          {/* Focused Market Bar: Symbol, Timeframe & Active Price Summary */}
+          <section
+            aria-label={isFa ? "انتخاب نماد، تایم‌فریم و وضعیت لحظه‌ای" : "Symbol selector and live price summary"}
+            data-testid="persistent-price-header"
+            className="rounded-lg border border-[#2F2A24] bg-[#1A1816] px-4 py-3 space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div dir="ltr" className="flex items-center gap-1 overflow-x-auto" role="group" aria-label="Watchlist symbols">
+                  {config.symbols.map((sym) => {
+                    const isGold = sym === "XAUUSD" || sym.startsWith("PAXG") || sym.startsWith("XAUT");
+                    return (
+                      <button
+                        key={sym}
+                        type="button"
+                        onClick={() => setSelectedSymbol(sym)}
+                        data-testid={`symbol-btn-${sym}`}
+                        className={`rounded-md px-2.5 py-1 text-xs font-mono font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          selectedSymbol === sym
+                            ? isGold
+                              ? "bg-[#D4A44A]/20 text-[#E2B862] ring-1 ring-[#D4A44A]/60"
+                              : "bg-[#2F9E7F]/20 text-[#4CC3A1] ring-1 ring-[#2F9E7F]/60"
+                            : "bg-[#121110] text-[#A69B8A] hover:text-[#F2ECE1]"
+                        }`}
+                      >
+                        {sym}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <span className="hidden sm:inline text-[#3F3931]" aria-hidden="true">|</span>
+
+                <div dir="ltr" className="flex items-center gap-1" role="group" aria-label="Timeframe selector">
+                  {profileInfo.timeframes.map((tf) => (
+                    <button
+                      key={tf}
+                      type="button"
+                      onClick={() => setSelectedTimeframe(tf)}
+                      data-testid={`tf-btn-${tf}`}
+                      className={`rounded-md px-2 py-1 text-xs font-mono uppercase whitespace-nowrap shrink-0 transition-colors ${
+                        selectedTimeframe === tf
+                          ? "bg-[#221F1C] text-[#D4A44A] ring-1 ring-[#2F2A24]"
+                          : "text-[#A69B8A] hover:text-[#F2ECE1]"
+                      }`}
+                    >
+                      {tf}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {snapshot && latestBar && (
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#A69B8A]">
+                  <span
+                    className={
+                      regimeInfo.tone === "bull"
+                        ? "text-[#2F9E7F] font-medium"
+                        : regimeInfo.tone === "bear"
+                          ? "text-[#C85A4E] font-medium"
+                          : regimeInfo.tone === "warn"
+                            ? "text-[#D18A3B] font-medium"
+                            : "text-[#D6CCBD] font-medium"
+                    }
+                  >
+                    {regimeInfo.text}
+                  </span>
+
+                  {isAdvanced && (
+                    <span dir="ltr" className="flex flex-wrap items-center gap-x-2 font-mono tabular-nums text-[#A69B8A]">
+                      <span aria-hidden="true" className="text-[#4D453B]">·</span>
+                      <span>{snapshot.hygiene.cleanCount} bars</span>
+                      <span aria-hidden="true" className="text-[#4D453B]">·</span>
+                      <span>
+                        POC {classifyAssetClass(snapshot.symbol) === "FOREX" ? "" : "$"}
+                        {snapshot.volumeProfile.poc.toLocaleString("en-US", {
+                          minimumFractionDigits:
+                            snapshot.volumeProfile.poc >= 1000
+                              ? 2
+                              : snapshot.volumeProfile.poc >= 10
+                                ? 3
+                                : 5,
+                          maximumFractionDigits:
+                            snapshot.volumeProfile.poc >= 1000
+                              ? 2
+                              : snapshot.volumeProfile.poc >= 10
+                                ? 3
+                                : 5,
+                        })}
+                      </span>
+                      <span aria-hidden="true" className="text-[#4D453B]">·</span>
+                      <span>ADX {snapshot.regime.adx.toFixed(1)}</span>
+                      <span aria-hidden="true" className="text-[#4D453B]">·</span>
+                      <span>RVOL {snapshot.regime.rvol.toFixed(2)}x</span>
+                      {snapshot.regime.lowLiqChop && (
+                        <>
+                          <span aria-hidden="true" className="text-[#4D453B]">·</span>
+                          <span className="text-[#D18A3B]">LOW_LIQ_CHOP</span>
+                        </>
+                      )}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {snapshot && latestBar && (
+              <div className="flex flex-wrap items-baseline justify-between gap-3 border-t border-[#2F2A24] pt-2.5">
+                <div className="flex flex-wrap items-baseline gap-3">
+                  <h1 dir="ltr" className="text-lg font-semibold tracking-tight text-[#D4A44A] font-mono">
+                    {snapshot.symbol}
+                  </h1>
+                  <span className="text-xs text-[#A69B8A]">{symbolLabel}</span>
+                  <span dir="ltr" className="text-xl font-semibold font-mono tabular-nums text-[#F2ECE1]">
+                    {classifyAssetClass(snapshot.symbol) === "FOREX" ? "" : "$"}
+                    {latestBar.close.toLocaleString("en-US", {
+                      minimumFractionDigits:
+                        latestBar.close >= 1000 ? 2 : latestBar.close >= 10 ? 3 : 5,
+                      maximumFractionDigits:
+                        latestBar.close >= 1000 ? 2 : latestBar.close >= 10 ? 3 : 5,
+                    })}
+                  </span>
+                  <span
+                    dir="ltr"
+                    className={`text-xs font-mono tabular-nums font-medium ${
+                      pctChange >= 0 ? "text-[#2F9E7F]" : "text-[#C85A4E]"
+                    }`}
+                  >
+                    {pctChange >= 0 ? "+" : ""}
+                    {pctChange.toFixed(2)}%
+                  </span>
+                </div>
               </div>
             )}
-            {snapshot.fallbackReason && (
-              <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-950/20 px-4 py-2 text-xs text-amber-200">
-                <Info className="h-4 w-4 mt-0.5 shrink-0 text-amber-400" />
-                <span>{snapshot.fallbackReason}</span>
-              </div>
-            )}
-          </div>
-        )}
+          </section>
 
-        {/* Loading skeleton */}
-        {!snapshot && activeTab !== "arena" && activeTab !== "aat" && (
-          <div className="rounded-lg border border-slate-800 bg-[#111722] p-10 text-center text-sm text-slate-400">
-            {isFa
-              ? "در حال اجرای اسکن تکنیکال، مدل ML و داده‌های فاندامنتال طلا..."
-              : "Running deterministic Gold structure, ML, and fundamental scan..."}
-          </div>
-        )}
+          {/* Sub-navigation bar when inside "تحلیل و ابزارها" */}
+          {isToolsTabActive && (
+            <div
+              className="flex flex-wrap items-center gap-1 rounded-lg border border-[#2F2A24] bg-[#1A1816] p-1"
+              role="tablist"
+              aria-label={isFa ? "زیربخش‌های تحلیل و ابزارها" : "Tools subsections"}
+            >
+              {[
+                {
+                  id: "smc_macro" as WorkspaceTab,
+                  testId: "tab-smc-macro",
+                  fa: "ساختار بازار و اخبار کلان",
+                  en: "Structure & Macro",
+                },
+                {
+                  id: "ai_history" as WorkspaceTab,
+                  testId: "tab-ai-history",
+                  fa: "آموزش و تاریخچه هوش مصنوعی",
+                  en: "AI & History",
+                },
+                {
+                  id: "research" as WorkspaceTab,
+                  testId: "tab-research",
+                  fa: "ممیزی، هشدارها و پژوهش",
+                  en: "Audit, Alerts & Research",
+                },
+              ].map((sub) => {
+                const active = activeTab === sub.id;
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    data-testid={sub.testId}
+                    onClick={() => setActiveTab(sub.id)}
+                    className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                      active ? "bg-[#221F1C] text-[#D4A44A]" : "text-[#A69B8A] hover:text-[#F2ECE1]"
+                    }`}
+                  >
+                    {isFa ? sub.fa : sub.en}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
-        {/* TAB: AUTONOMOUS AI TRADER (AAT) v1.0.0 — Spot Paper-Only Platform */}
-        {activeTab === "aat" && (
-          <div data-testid="workspace-aat">
-            <AatDashboardView lang={lang} />
-          </div>
-        )}
+          {/* Weekend / Auto-Fallback Notices */}
+          {(snapshot?.weekendNotice || snapshot?.fallbackReason) && (
+            <div className="space-y-2">
+              {snapshot.weekendNotice && (
+                <div
+                  data-testid="weekend-notice-banner"
+                  className="flex items-start gap-2 rounded-md border border-[#D4A44A]/35 bg-[#D4A44A]/10 px-4 py-2 text-xs text-[#F2DFBE]"
+                >
+                  <Info className="h-4 w-4 mt-0.5 shrink-0 text-[#D4A44A]" />
+                  <span>{snapshot.weekendNotice}</span>
+                </div>
+              )}
+              {snapshot.fallbackReason && (
+                <div className="flex items-start gap-2 rounded-md border border-[#D18A3B]/35 bg-[#D18A3B]/10 px-4 py-2 text-xs text-[#EBD6B4]">
+                  <Info className="h-4 w-4 mt-0.5 shrink-0 text-[#D18A3B]" />
+                  <span>{snapshot.fallbackReason}</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Loading skeleton */}
+          {!snapshot && activeTab !== "arena" && activeTab !== "aat" && (
+            <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-10 text-center text-sm text-[#A69B8A]">
+              {isFa
+                ? "در حال اجرای اسکن تکنیکال، مدل ML و داده‌های فاندامنتال طلا..."
+                : "Running deterministic Gold structure, ML, and fundamental scan..."}
+            </div>
+          )}
+
+          {/* TAB: AUTONOMOUS AI TRADER (AAT) — Paper-Only Simulation */}
+          {activeTab === "aat" && (
+            <div data-testid="workspace-aat">
+              <AatDashboardView
+                lang={lang}
+                uiMode={uiMode}
+                onOpenTechDrawer={() => setIsTechDrawerOpen(true)}
+                onStatusLoaded={setCachedAatStatus}
+                openDeskRequestNonce={aatDeskRequestNonce}
+              />
+            </div>
+          )}
 
         {/* TAB: AUTONOMOUS AI TRADING ARENA (24/7 Self-Learning Multi-Agent Simulation) */}
         {activeTab === "arena" && (
           <div data-testid="workspace-arena">
             <TradingArenaView
               lang={lang}
+              uiMode={uiMode}
               watchlistSymbols={config.symbols}
               onInspectTradeOnChart={handleInspectArenaTradeOnChart}
               onArenaStateSync={ingestArenaState}
@@ -2195,12 +2477,12 @@ export const App: React.FC = () => {
               {primaryAlert && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-sm font-semibold text-slate-200">
+                    <h2 className="font-display text-base text-[#F2ECE1]">
                       {isFa
                         ? "سناریوی اصلی هم‌جهت با تصمیم نهایی"
                         : "Primary Aligned Entry & Risk Watch"}
                     </h2>
-                    <span dir="ltr" className="text-xs font-mono text-slate-400">
+                    <span dir="ltr" className="text-xs font-mono text-[#A69B8A]">
                       {primaryAlert.direction} · {primaryAlert.confidencePct}%
                     </span>
                   </div>
@@ -2217,23 +2499,53 @@ export const App: React.FC = () => {
                 </div>
               )}
 
-              {/* Asset-Class Institutional Quant Engine (Forex OU/HAR-RV, Gold Kalman, Crypto CTA/Perp) */}
+              {/* Asset-Class Institutional Quant Engine (Direct in Advanced, Collapsible in Simple) */}
               {resolvedMultiAssetQuant && (
-                <MultiAssetQuantPanel
-                  symbol={snapshot.symbol}
-                  quant={resolvedMultiAssetQuant}
-                  lang={lang}
-                />
+                isAdvanced ? (
+                  <MultiAssetQuantPanel
+                    symbol={snapshot.symbol}
+                    quant={resolvedMultiAssetQuant}
+                    lang={lang}
+                  />
+                ) : (
+                  <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816]">
+                    <button
+                      type="button"
+                      onClick={() => setShowQuantPanel((v) => !v)}
+                      className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-medium text-[#D6CCBD] hover:bg-[#221F1C] transition-colors"
+                    >
+                      <span>
+                        {isFa
+                          ? "مدل‌های آماری و کمی پیشرفته این دارایی"
+                          : "Advanced Quantitative Models for This Asset"}
+                      </span>
+                      {showQuantPanel ? (
+                        <ChevronUp className="h-4 w-4 text-[#A69B8A] shrink-0" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4 text-[#A69B8A] shrink-0" />
+                      )}
+                    </button>
+                    {showQuantPanel && (
+                      <div className="p-3 pt-0">
+                        <MultiAssetQuantPanel
+                          symbol={snapshot.symbol}
+                          quant={resolvedMultiAssetQuant}
+                          lang={lang}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )
               )}
 
               {/* Collapsible 4-Pillar Confluence Details */}
               {confluence && (
-                <div className="rounded-lg border border-slate-800/90 bg-[#0F1520]">
+                <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816]">
                   <button
                     type="button"
                     data-testid="toggle-confluence-details-btn"
                     onClick={() => setShowConfluenceDetails((v) => !v)}
-                    className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-800/40 transition-colors"
+                    className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-[#F2ECE1] hover:bg-[#221F1C] transition-colors"
                   >
                     <span className="flex flex-wrap items-center gap-2">
                       <span>
@@ -2241,14 +2553,14 @@ export const App: React.FC = () => {
                           ? "جزئیات ارکان چهارگانه و تضادها (Confluence Breakdown)"
                           : "4-Pillar Confluence Details & Contradictions"}
                       </span>
-                      <span dir="ltr" className="font-mono text-[11px] text-sky-300 font-normal">
+                      <span dir="ltr" className="font-mono text-[11px] text-[#D4A44A] font-normal">
                         {confluence.score}/100 · {confluence.tier.replace(/_/g, " ")}
                       </span>
                     </span>
                     {showConfluenceDetails ? (
-                      <ChevronUp className="h-4 w-4 text-slate-400 shrink-0" />
+                      <ChevronUp className="h-4 w-4 text-[#A69B8A] shrink-0" />
                     ) : (
-                      <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />
+                      <ChevronDown className="h-4 w-4 text-[#A69B8A] shrink-0" />
                     )}
                   </button>
                   {showConfluenceDetails && (
@@ -2266,12 +2578,12 @@ export const App: React.FC = () => {
 
               {/* Collapsible Alternate / Counter-Verdict Scenarios */}
               {alternateAlerts.length > 0 && (
-                <div className="rounded-lg border border-slate-800/90 bg-[#0F1520]">
+                <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816]">
                   <button
                     type="button"
                     data-testid="toggle-alt-scenarios-btn"
                     onClick={() => setShowAltScenarios((v) => !v)}
-                    className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-slate-300 hover:bg-slate-800/40 transition-colors"
+                    className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-[#D6CCBD] hover:bg-[#221F1C] transition-colors"
                   >
                     <span>
                       {isFa
@@ -2279,9 +2591,9 @@ export const App: React.FC = () => {
                         : `Alternate / Counter-Verdict Scenarios (${alternateAlerts.length})`}
                     </span>
                     {showAltScenarios ? (
-                      <ChevronUp className="h-4 w-4 text-slate-400 shrink-0" />
+                      <ChevronUp className="h-4 w-4 text-[#A69B8A] shrink-0" />
                     ) : (
-                      <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />
+                      <ChevronDown className="h-4 w-4 text-[#A69B8A] shrink-0" />
                     )}
                   </button>
                   {showAltScenarios && (
@@ -2457,16 +2769,17 @@ export const App: React.FC = () => {
         )}
       </main>
 
-      {/* Slim Pinned Weekend & Session Status Footer */}
-      <WeekendFooterBar
-        symbol={selectedSymbol}
-        isWeekendClosed={Boolean(snapshot?.weekendFallback) || isForexWeekendUtc()}
-        session={snapshot?.smcPlaybook.session ?? null}
-        scannedAtUtc={snapshot?.scannedAtUtc ?? null}
-        lang={lang}
-        onSwitchToBackup={() => setSelectedSymbol("PAXGUSDT")}
-        onOpenAlertSettings={() => setShowAlertSettings(true)}
-      />
+        {/* Weekend & Session Status Footer */}
+        <WeekendFooterBar
+          symbol={selectedSymbol}
+          isWeekendClosed={Boolean(snapshot?.weekendFallback) || isForexWeekendUtc()}
+          session={snapshot?.smcPlaybook.session ?? null}
+          scannedAtUtc={snapshot?.scannedAtUtc ?? null}
+          lang={lang}
+          onSwitchToBackup={() => setSelectedSymbol("PAXGUSDT")}
+          onOpenAlertSettings={() => setShowAlertSettings(true)}
+        />
+      </div>
 
       {/* Read-Only Alert & Telegram Settings Modal */}
       <AlertSettingsModal
@@ -2509,6 +2822,23 @@ export const App: React.FC = () => {
           lang={lang}
         />
       )}
+
+      {/* Slide-over Advanced Technical Details Drawer */}
+      <AdvancedTechDrawer
+        open={isTechDrawerOpen}
+        onClose={() => setIsTechDrawerOpen(false)}
+        lang={lang}
+        uiMode={uiMode}
+        onChangeUiMode={handleChangeUiMode}
+        snapshot={snapshot}
+        mlPipeline={mlPipeline}
+        aatStatus={cachedAatStatus}
+        onJumpToAatDesk={() => {
+          setActiveTab("aat");
+          setAatDeskRequestNonce((n) => n + 1);
+        }}
+        onJumpToTools={(section) => setActiveTab(section)}
+      />
     </div>
   );
 };

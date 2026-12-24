@@ -64,55 +64,55 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
   const signalMeta =
     forecast.signal === "BEARISH_REVERSAL_ALERT"
       ? {
-          icon: <TrendingDown className="h-4 w-4 text-rose-400" />,
+          icon: <TrendingDown className="h-4 w-4 text-[#C85A4E]" />,
           label: isFa ? "هشدار نزولی / بازگشت بازار" : "Bearish Reversal Alert",
-          color: "text-rose-400",
+          color: "text-[#C85A4E]",
         }
       : forecast.signal === "BULLISH_ENTRY_WATCH"
         ? {
-            icon: <TrendingUp className="h-4 w-4 text-emerald-400" />,
+            icon: <TrendingUp className="h-4 w-4 text-[#2F9E7F]" />,
             label: isFa ? "زیر نظر برای ورود صعودی" : "Bullish Entry Zone Watch",
-            color: "text-emerald-400",
+            color: "text-[#2F9E7F]",
           }
         : {
-            icon: <MinusCircle className="h-4 w-4 text-amber-300" />,
+            icon: <MinusCircle className="h-4 w-4 text-[#E5B87A]" />,
             label: isFa ? "خنثی / انتظار برای تایید" : "Neutral — Wait for Confirmation",
-            color: "text-amber-300",
+            color: "text-[#E5B87A]",
           };
 
   const bearRiskColor =
     bear.riskLevel === "HIGH_WARNING"
-      ? "border-rose-500/50 bg-rose-950/25 text-rose-200"
+      ? "border-[#C85A4E]/50 bg-[#C85A4E]/15 text-[#E59288]"
       : bear.riskLevel === "ELEVATED"
-        ? "border-amber-500/40 bg-amber-950/20 text-amber-200"
-        : "border-slate-800 bg-[#0D131D] text-slate-300";
+        ? "border-[#D18A3B]/40 bg-[#D18A3B]/15 text-[#E5B87A]"
+        : "border-[#2F2A24] bg-[#141210] text-[#E7E0D3]";
 
   const getRlActionBadge = (action: RlPolicyAction) => {
     switch (action) {
       case "STRONG_BULL":
         return {
           label: isFa ? "خرید قدرتمند (Strong Bull)" : "STRONG BULL",
-          cls: "border-emerald-500/70 bg-emerald-500/20 text-emerald-300",
+          cls: "border-[#2F9E7F]/70 bg-[#2F9E7F]/20 text-[#6FD4B8]",
         };
       case "CAUTIOUS_LONG":
         return {
           label: isFa ? "خرید محتاطانه (Cautious Long)" : "CAUTIOUS LONG",
-          cls: "border-sky-500/70 bg-sky-500/20 text-sky-200",
+          cls: "border-[#D4A44A]/70 bg-[#D4A44A]/20 text-[#E2B862]",
         };
       case "WAIT_PRESERVE":
         return {
           label: isFa ? "صبر و حفظ سرمایه (Wait & Preserve)" : "WAIT PRESERVE",
-          cls: "border-amber-500/70 bg-amber-500/20 text-amber-200",
+          cls: "border-[#D18A3B]/70 bg-[#D18A3B]/20 text-[#E5B87A]",
         };
       case "CAUTIOUS_SHORT":
         return {
           label: isFa ? "فروش محتاطانه (Cautious Short)" : "CAUTIOUS SHORT",
-          cls: "border-orange-500/70 bg-orange-500/20 text-orange-200",
+          cls: "border-[#D18A3B]/70 bg-[#D18A3B]/20 text-[#E5B87A]",
         };
       case "STRONG_BEAR":
         return {
           label: isFa ? "فروش قدرتمند (Strong Bear)" : "STRONG BEAR",
-          cls: "border-rose-500/70 bg-rose-500/20 text-rose-300",
+          cls: "border-[#C85A4E]/70 bg-[#C85A4E]/20 text-[#E59288]",
         };
     }
   };
@@ -130,25 +130,25 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
 
   return (
     <section
-      className="rounded-lg border border-slate-800 bg-[#111722] p-4 space-y-3.5"
+      className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-3.5"
       data-testid="ml-forecast-panel"
     >
       {/* 1. Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#2F2A24]/80">
         <div className="flex items-center gap-2">
-          <div className="p-1 rounded bg-sky-500/10 border border-sky-500/30">
-            <Cpu className="h-4 w-4 text-sky-400" />
+          <div className="p-1 rounded bg-[#D4A44A]/10 border border-[#D4A44A]/30">
+            <Cpu className="h-4 w-4 text-[#D4A44A]" />
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-1.5">
+            <h3 className="text-sm font-semibold text-[#F2ECE1] flex items-center gap-1.5">
               <span>
                 {isFa
                   ? `موتور هوش مصنوعی، یادگیری عمیق و RL طلا (${symbol})`
                   : `Gold AI Engine: Deep Learning, Predict & RL (${symbol})`}
               </span>
-              <Sparkles className="h-3.5 w-3.5 text-amber-400 inline" />
+              <Sparkles className="h-3.5 w-3.5 text-[#D4A44A] inline" />
             </h3>
-            <div className="text-[10.5px] text-slate-400">
+            <div className="text-[10.5px] text-[#A69B8A]">
               {isFa
                 ? "مدل ترکیبی علّی (Residual MLP + رگرسیون لجستیک + یادگیری تقویتی)"
                 : "Causal Ensemble: 2-Layer Residual MLP + Calibrated Logistic + Q-Learning Policy"}
@@ -160,10 +160,10 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
             data-testid="ml-guardrail-badge"
             className={`rounded border px-2 py-0.5 text-[10px] font-mono font-semibold ${
               forecast.skillValidated
-                ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
+                ? "border-[#2F9E7F]/50 bg-[#2F9E7F]/15 text-[#6FD4B8]"
                 : forecast.validationTier === "MARGINAL_EDGE"
-                  ? "border-sky-500/50 bg-sky-500/15 text-sky-200"
-                  : "border-amber-500/50 bg-amber-500/15 text-amber-200"
+                  ? "border-[#D4A44A]/50 bg-[#D4A44A]/15 text-[#E2B862]"
+                  : "border-[#D18A3B]/50 bg-[#D18A3B]/15 text-[#E5B87A]"
             }`}
           >
             {forecast.skillValidated
@@ -172,7 +172,7 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
                 ? "SOFT EDGE / ADVISORY"
                 : "UNVALIDATED / NO EDGE"}
           </span>
-          <span className="text-[11px] font-mono tabular-nums text-slate-400">
+          <span className="text-[11px] font-mono tabular-nums text-[#A69B8A]">
             OOS Acc {forecast.oosAccuracyPct.toFixed(1)}% · Brier {forecast.oosBrierScore.toFixed(3)} · N=
             {forecast.trainingSamples}
           </span>
@@ -182,21 +182,21 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
       {forecast.experience && (
         <div
           data-testid="ml-experience-strip"
-          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-800/70 pb-2 text-[11px]"
+          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-[#2F2A24]/70 pb-2 text-[11px]"
         >
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className="text-slate-400">
+            <span className="text-[#A69B8A]">
               {isFa ? "سطح تجربه و اختیار مدل:" : "AI Experience & Authority:"}
             </span>
             <span
               className={`font-semibold ${
                 forecast.experience.tier === "VETERAN"
-                  ? "text-emerald-300"
+                  ? "text-[#6FD4B8]"
                   : forecast.experience.tier === "EXPERIENCED"
-                    ? "text-sky-300"
+                    ? "text-[#E2B862]"
                     : forecast.experience.tier === "APPRENTICE"
-                      ? "text-amber-200"
-                      : "text-slate-300"
+                      ? "text-[#E5B87A]"
+                      : "text-[#E7E0D3]"
               }`}
             >
               {isFa ? forecast.experience.labelFa : forecast.experience.labelEn}
@@ -204,25 +204,25 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
           </div>
           <div
             dir="ltr"
-            className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono tabular-nums text-slate-300"
+            className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono tabular-nums text-[#E7E0D3]"
           >
             <span
               className={
                 (forecast.effectiveVoteWeightPct ?? forecast.experience.authorityPct) > 0
                   ? forecast.validationTier === "MARGINAL_EDGE"
-                    ? "text-sky-300 font-semibold"
-                    : "text-emerald-300 font-semibold"
-                  : "text-slate-400 font-semibold"
+                    ? "text-[#E2B862] font-semibold"
+                    : "text-[#6FD4B8] font-semibold"
+                  : "text-[#A69B8A] font-semibold"
               }
             >
               {isFa ? "وزن رای" : "Voice"}{" "}
               {forecast.effectiveVoteWeightPct ?? forecast.experience.authorityPct}%
             </span>
-            <span aria-hidden="true" className="text-slate-600">·</span>
+            <span aria-hidden="true" className="text-[#5A5045]">·</span>
             <span>
               {forecast.experience.episodesLearned.toLocaleString("en-US")} ep
             </span>
-            <span aria-hidden="true" className="text-slate-600">·</span>
+            <span aria-hidden="true" className="text-[#5A5045]">·</span>
             <span>
               {forecast.experience.totalBarsTrained.toLocaleString("en-US")} bars
             </span>
@@ -233,29 +233,29 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
       {forecast.multiYearActive && (
         <div
           data-testid="ml-multiyear-prior-strip"
-          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-800/70 pb-2.5 text-[11px]"
+          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-[#2F2A24]/70 pb-2.5 text-[11px]"
         >
-          <span className="font-medium text-emerald-300">
+          <span className="font-medium text-[#6FD4B8]">
             {isFa
               ? "وزن‌های یادگیری چندساله در پیش‌بینی زنده فعال است"
               : "Persisted Multi-Year ML Weights Active"}
           </span>
           <div
             dir="ltr"
-            className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono tabular-nums text-slate-300"
+            className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono tabular-nums text-[#E7E0D3]"
           >
             <span>
               N={(forecast.multiYearSamples ?? 0).toLocaleString("en-US")}
             </span>
-            <span aria-hidden="true" className="text-slate-600">·</span>
+            <span aria-hidden="true" className="text-[#5A5045]">·</span>
             <span>
               {isFa ? "وزن" : "Prior Wt"} {forecast.multiYearWeightPct ?? 0}%
             </span>
-            <span aria-hidden="true" className="text-slate-600">·</span>
-            <span className="text-sky-300">
+            <span aria-hidden="true" className="text-[#5A5045]">·</span>
+            <span className="text-[#E2B862]">
               {forecast.multiYearBullishProbPct ?? 50}% Bull
             </span>
-            <span aria-hidden="true" className="text-slate-600">·</span>
+            <span aria-hidden="true" className="text-[#5A5045]">·</span>
             <span>
               OOS {(forecast.multiYearOosAccuracyPct ?? 50).toFixed(1)}% / Brier{" "}
               {(forecast.multiYearOosBrierScore ?? 0.25).toFixed(3)}
@@ -267,14 +267,14 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
       {(forecast.regimeConditioned || forecast.htfContextApplied || forecast.macroContextApplied) && (
         <div
           data-testid="ml-context-strip"
-          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-800/70 pb-2 text-[11px]"
+          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-[#2F2A24]/70 pb-2 text-[11px]"
         >
-          <span className="text-slate-400">
+          <span className="text-[#A69B8A]">
             {isFa ? "کانتکست علّی فعال در مدل:" : "Active Causal Context:"}
           </span>
           <div
             dir="ltr"
-            className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono tabular-nums text-sky-300"
+            className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono tabular-nums text-[#E2B862]"
           >
             {forecast.regimeConditioned && (
               <span>
@@ -283,7 +283,7 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
               </span>
             )}
             {forecast.regimeConditioned && (forecast.htfContextApplied || forecast.macroContextApplied) && (
-              <span aria-hidden="true" className="text-slate-600">·</span>
+              <span aria-hidden="true" className="text-[#5A5045]">·</span>
             )}
             {forecast.htfContextApplied && (
               <span>
@@ -292,10 +292,10 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
               </span>
             )}
             {forecast.htfContextApplied && forecast.macroContextApplied && (
-              <span aria-hidden="true" className="text-slate-600">·</span>
+              <span aria-hidden="true" className="text-[#5A5045]">·</span>
             )}
             {forecast.macroContextApplied && (
-              <span className="text-amber-300">Macro Bias</span>
+              <span className="text-[#E5B87A]">Macro Bias</span>
             )}
           </div>
         </div>
@@ -306,8 +306,8 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
           data-testid="ml-guardrail-notice"
           className={`rounded-md border px-3 py-2 text-[11px] ${
             forecast.validationTier === "MARGINAL_EDGE"
-              ? "border-sky-500/35 bg-sky-950/20 text-sky-200"
-              : "border-amber-500/35 bg-amber-950/20 text-amber-200"
+              ? "border-[#D4A44A]/35 bg-[#D4A44A]/10 text-[#E2B862]"
+              : "border-[#D18A3B]/35 bg-[#D18A3B]/10 text-[#E5B87A]"
           }`}
         >
           {isFa
@@ -322,21 +322,21 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
       {(mlPipeline || onMlRetrain || onMlRollback || onMlExport) && (
         <div
           data-testid="ml-pipeline-card"
-          className="rounded-md border border-slate-800 bg-[#0D131D] p-3 text-xs space-y-2"
+          className="rounded-md border border-[#2F2A24] bg-[#141210] p-3 text-xs space-y-2"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/70 pb-2">
-            <span className="font-semibold text-amber-300 flex items-center gap-1.5">
-              <Cpu className="h-3.5 w-3.5 text-amber-400" />
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2F2A24]/70 pb-2">
+            <span className="font-semibold text-[#E5B87A] flex items-center gap-1.5">
+              <Cpu className="h-3.5 w-3.5 text-[#D4A44A]" />
               {isFa ? "پیش‌ساز پایدار یادگیری ماشین:" : "Durable ML Pipeline:"}
             </span>
             <span
               data-testid="ml-pipeline-status"
               className={`rounded border px-2 py-0.5 text-[10px] font-mono font-semibold ${
                 mlPipeline?.status === "calibrated"
-                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
+                  ? "border-[#2F9E7F]/50 bg-[#2F9E7F]/15 text-[#6FD4B8]"
                   : mlPipeline?.status === "degraded"
-                    ? "border-rose-500/50 bg-rose-500/15 text-rose-300"
-                    : "border-slate-600 bg-slate-800/40 text-slate-300"
+                    ? "border-[#C85A4E]/50 bg-[#C85A4E]/15 text-[#E59288]"
+                    : "border-[#3D362E] bg-[#221F1C]/60 text-[#E7E0D3]"
               }`}
             >
               {isFa
@@ -353,24 +353,24 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
 
           <div
             dir="ltr"
-            className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums text-[11px] text-slate-300"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums text-[11px] text-[#E7E0D3]"
           >
             <span>
               {isFa ? "نمونه‌ها" : "Samples"}{" "}
               {(mlPipeline?.sampleCount ?? 0).toLocaleString("en-US")}
             </span>
-            <span aria-hidden="true" className="text-slate-600">·</span>
+            <span aria-hidden="true" className="text-[#5A5045]">·</span>
             <span>
               OOS {Number(mlPipeline?.oosAccuracyPct ?? 0).toFixed(1)}% / Brier{" "}
               {Number(mlPipeline?.oosBrier ?? 0.25).toFixed(3)}
             </span>
-            <span aria-hidden="true" className="text-slate-600">·</span>
+            <span aria-hidden="true" className="text-[#5A5045]">·</span>
             <span
               data-testid="ml-pipeline-storage"
               className={
                 mlPipeline?.storageBackend === "firestore"
-                  ? "text-emerald-300"
-                  : "text-amber-300"
+                  ? "text-[#6FD4B8]"
+                  : "text-[#E5B87A]"
               }
             >
               {mlPipeline?.storageBackend === "firestore"
@@ -381,14 +381,14 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
             </span>
             {(mlPipeline?.modelVersion ?? 0) > 0 && (
               <>
-                <span aria-hidden="true" className="text-slate-600">·</span>
+                <span aria-hidden="true" className="text-[#5A5045]">·</span>
                 <span>v{mlPipeline?.modelVersion}</span>
               </>
             )}
           </div>
 
           {mlPipeline?.lastMessage && (
-            <div className="rounded bg-slate-900/60 px-2 py-1 text-[10.5px] text-slate-400" dir="auto">
+            <div className="rounded bg-[#221F1C]/70 px-2 py-1 text-[10.5px] text-[#A69B8A]" dir="auto">
               {mlPipeline.lastMessage}
             </div>
           )}
@@ -400,7 +400,7 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
                 data-testid="ml-retrain-btn"
                 disabled={mlPipeline?.busy}
                 onClick={onMlRetrain}
-                className="rounded border border-sky-600/60 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/25 disabled:opacity-40 transition-colors"
+                className="rounded border border-[#D4A44A]/60 bg-[#D4A44A]/15 px-2 py-0.5 text-[10px] font-semibold text-[#E2B862] hover:bg-[#D4A44A]/25 disabled:opacity-40 transition-colors"
               >
                 {isFa ? "بازآموزی مدل" : "Retrain"}
               </button>
@@ -411,7 +411,7 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
                 data-testid="ml-rollback-btn"
                 disabled={mlPipeline?.busy}
                 onClick={onMlRollback}
-                className="rounded border border-amber-600/60 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300 hover:bg-amber-500/25 disabled:opacity-40 transition-colors flex items-center gap-1"
+                className="rounded border border-[#D18A3B]/60 bg-[#D18A3B]/15 px-2 py-0.5 text-[10px] font-semibold text-[#E5B87A] hover:bg-[#D18A3B]/25 disabled:opacity-40 transition-colors flex items-center gap-1"
               >
                 <RotateCcw className="h-3 w-3" />
                 {isFa ? "بازگشت نسخه" : "Rollback"}
@@ -422,7 +422,7 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
                 type="button"
                 data-testid="ml-export-btn"
                 onClick={onMlExport}
-                className="rounded border border-slate-700 bg-slate-800/60 px-2 py-0.5 text-[10px] font-semibold text-slate-300 hover:bg-slate-800 transition-colors"
+                className="rounded border border-[#3D362E] bg-[#221F1C]/70 px-2 py-0.5 text-[10px] font-semibold text-[#E7E0D3] hover:bg-[#221F1C] transition-colors"
               >
                 {isFa ? "خروجی نسخه" : "Export"}
               </button>
@@ -435,63 +435,63 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
       {dl && (
         <div
           data-testid="deep-learning-card"
-          className="rounded-md border border-slate-800 bg-[#0D131D] p-3 text-xs space-y-2"
+          className="rounded-md border border-[#2F2A24] bg-[#141210] p-3 text-xs space-y-2"
         >
           <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-            <span className="font-semibold text-sky-300 flex items-center gap-1.5">
-              <Network className="h-3.5 w-3.5 text-sky-400" />
+            <span className="font-semibold text-[#E2B862] flex items-center gap-1.5">
+              <Network className="h-3.5 w-3.5 text-[#D4A44A]" />
               {isFa ? "شبکه عصبی عمیق (Deep Residual MLP):" : "Deep Neural Network Architecture:"}
             </span>
-            <span className="font-mono text-slate-400">
+            <span className="font-mono text-[#A69B8A]">
               12 In → 16 SiLU → 8 SiLU → 1 Sigmoid + Linear Skip (AdamW)
             </span>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-mono text-center">
-            <div className="rounded border border-slate-800/80 bg-[#111722] p-1.5">
-              <div className="text-[10px] text-slate-400 font-sans">
+            <div className="rounded border border-[#2F2A24]/80 bg-[#1A1816] p-1.5">
+              <div className="text-[10px] text-[#A69B8A] font-sans">
                 {isFa ? "احتمال صعود عمیق" : "Deep MLP Bull"}
               </div>
-              <div className="text-xs font-semibold text-sky-300 mt-0.5">
+              <div className="text-xs font-semibold text-[#E2B862] mt-0.5">
                 {dl.dlBullishProbPct}%
               </div>
-              <div className="text-[9.5px] text-slate-500">
+              <div className="text-[9.5px] text-[#847A6C]">
                 {isFa ? `وزن ${dl.dlWeightPct}%` : `Weight ${dl.dlWeightPct}%`}
               </div>
             </div>
 
-            <div className="rounded border border-slate-800/80 bg-[#111722] p-1.5">
-              <div className="text-[10px] text-slate-400 font-sans">
+            <div className="rounded border border-[#2F2A24]/80 bg-[#1A1816] p-1.5">
+              <div className="text-[10px] text-[#A69B8A] font-sans">
                 {isFa ? "احتمال لجستیک" : "Logistic Bull"}
               </div>
-              <div className="text-xs font-semibold text-slate-200 mt-0.5">
+              <div className="text-xs font-semibold text-[#F2ECE1] mt-0.5">
                 {dl.logisticBullishProbPct}%
               </div>
-              <div className="text-[9.5px] text-slate-500">
+              <div className="text-[9.5px] text-[#847A6C]">
                 {isFa ? `وزن ${dl.logisticWeightPct}%` : `Weight ${dl.logisticWeightPct}%`}
               </div>
             </div>
 
-            <div className="rounded border border-slate-800/80 bg-[#111722] p-1.5">
-              <div className="text-[10px] text-slate-400 font-sans">
+            <div className="rounded border border-[#2F2A24]/80 bg-[#1A1816] p-1.5">
+              <div className="text-[10px] text-[#A69B8A] font-sans">
                 {isFa ? "دقت OOS شبکه" : "Deep MLP OOS Acc"}
               </div>
-              <div className="text-xs font-semibold text-emerald-400 mt-0.5">
+              <div className="text-xs font-semibold text-[#2F9E7F] mt-0.5">
                 {dl.dlOosAccuracyPct.toFixed(1)}%
               </div>
-              <div className="text-[9.5px] text-slate-500">
+              <div className="text-[9.5px] text-[#847A6C]">
                 Brier {dl.dlOosBrierScore.toFixed(3)}
               </div>
             </div>
 
-            <div className="rounded border border-slate-800/80 bg-[#111722] p-1.5">
-              <div className="text-[10px] text-slate-400 font-sans">
+            <div className="rounded border border-[#2F2A24]/80 bg-[#1A1816] p-1.5">
+              <div className="text-[10px] text-[#A69B8A] font-sans">
                 {isFa ? "ترکیب هوشمند" : "Meta-Learner"}
               </div>
-              <div className="text-xs font-semibold text-amber-300 mt-0.5">
+              <div className="text-xs font-semibold text-[#E5B87A] mt-0.5">
                 Inverse-Brier
               </div>
-              <div className="text-[9.5px] text-slate-500">
+              <div className="text-[9.5px] text-[#847A6C]">
                 Hedge EMA
               </div>
             </div>
@@ -500,9 +500,9 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
       )}
 
       {/* 3. Signal & Hypothetical Entry Zone */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-3 border-b border-slate-800/80">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-3 border-b border-[#2F2A24]/80">
         <div>
-          <div className="text-[11px] text-slate-400">
+          <div className="text-[11px] text-[#A69B8A]">
             {isFa
               ? `خروجی مدل ترکیبی (${forecast.horizonBars} کندل آینده)`
               : `Ensemble Signal (${forecast.horizonBars}-Bar Horizon)`}
@@ -511,19 +511,19 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
             {signalMeta.icon}
             <span>{signalMeta.label}</span>
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">
+          <div className="mt-1 text-[11px] text-[#A69B8A]">
             {forecast.modelName}
           </div>
         </div>
 
         <div className="font-mono tabular-nums">
-          <div className="text-[11px] font-sans text-slate-400">
+          <div className="text-[11px] font-sans text-[#A69B8A]">
             {isFa ? "محدوده فرضی نقطه ورود (Entry Zone)" : "Hypothetical Entry Zone (ATR/EMA Pocket)"}
           </div>
-          <div dir="ltr" className="mt-1 text-sm font-semibold text-sky-300 inline-block">
+          <div dir="ltr" className="mt-1 text-sm font-semibold text-[#E2B862] inline-block">
             {fmtUsd(forecast.entryZoneLow)} – {fmtUsd(forecast.entryZoneHigh)}
           </div>
-          <div className="mt-0.5 text-[11px] font-sans text-slate-400">
+          <div className="mt-0.5 text-[11px] font-sans text-[#A69B8A]">
             {isFa
               ? "مقیاس پژوهشی — همیشه با حد ابطال کندل بسته بررسی شود"
               : "Research zone only — validate with closed-candle invalidation"}
@@ -534,20 +534,20 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
       {/* 4. Bullish vs Bearish Probability Bar */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-xs font-mono tabular-nums">
-          <span className="text-emerald-400 font-semibold">
+          <span className="text-[#2F9E7F] font-semibold">
             {isFa ? "احتمال صعودی انسمبل" : "Ensemble Bullish"} {forecast.bullishProbPct}%
           </span>
-          <span className="text-rose-400 font-semibold">
+          <span className="text-[#C85A4E] font-semibold">
             {isFa ? "احتمال نزولی انسمبل" : "Ensemble Bearish"} {forecast.bearishProbPct}%
           </span>
         </div>
-        <div className="flex h-2 w-full overflow-hidden rounded-xs bg-slate-800">
+        <div className="flex h-2 w-full overflow-hidden rounded-xs bg-[#221F1C]">
           <div
-            className="bg-emerald-500 transition-all"
+            className="bg-[#2F9E7F] transition-all"
             style={{ width: `${forecast.bullishProbPct}%` }}
           />
           <div
-            className="bg-rose-500 transition-all"
+            className="bg-[#C85A4E] transition-all"
             style={{ width: `${forecast.bearishProbPct}%` }}
           />
         </div>
@@ -557,16 +557,16 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
       {preds.length > 0 && (
         <div
           data-testid="multi-horizon-predict-section"
-          className="rounded-md border border-slate-800 bg-[#0D131D] p-3 space-y-2"
+          className="rounded-md border border-[#2F2A24] bg-[#141210] p-3 space-y-2"
         >
           <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-              <Target className="h-3.5 w-3.5 text-sky-400" />
+            <span className="text-xs font-semibold text-[#E7E0D3] flex items-center gap-1.5">
+              <Target className="h-3.5 w-3.5 text-[#D4A44A]" />
               {isFa
                 ? "پیش‌بینی افق چندگانه قیمت و احتمال (+۴، +۸، +۱۲ کندل):"
                 : "Multi-Horizon Price & Probability Predictions:"}
             </span>
-            <span className="text-[10.5px] font-mono text-slate-400">
+            <span className="text-[10.5px] font-mono text-[#A69B8A]">
               {isFa ? "کانال تلورانس ATR" : "Trailing ATR Cones"}
             </span>
           </div>
@@ -577,7 +577,7 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
               className="w-full text-left font-mono tabular-nums text-[11px] border-collapse"
             >
               <thead>
-                <tr className="border-b border-slate-800 text-[10px] text-slate-400 uppercase font-sans">
+                <tr className="border-b border-[#2F2A24] text-[10px] text-[#A69B8A] uppercase font-sans">
                   <th className="py-1 px-2">{isFa ? "افق" : "Horizon"}</th>
                   <th className="py-1 px-2">{isFa ? "صعود / نزول" : "Bull / Bear"}</th>
                   <th className="py-1 px-2">{isFa ? "تارگت میانه" : "Mid Target"}</th>
@@ -585,31 +585,31 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
                   <th className="py-1 px-2 text-right">{isFa ? "تغییر انتظاری" : "Exp. Move"}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
+              <tbody className="divide-y divide-[#2F2A24]/60">
                 {preds.map((p) => {
                   const isBull = p.bullishProbPct >= 50;
                   const movePos = p.expectedMovePct >= 0;
                   return (
-                    <tr key={p.horizonBars} className="hover:bg-slate-800/30 transition-colors">
-                      <td className="py-1.5 px-2 font-semibold text-slate-300">
+                    <tr key={p.horizonBars} className="hover:bg-[#221F1C]/50 transition-colors">
+                      <td className="py-1.5 px-2 font-semibold text-[#E7E0D3]">
                         +{p.horizonBars} Bars
                       </td>
                       <td className="py-1.5 px-2">
-                        <span className={isBull ? "text-emerald-400 font-semibold" : "text-rose-400 font-semibold"}>
+                        <span className={isBull ? "text-[#2F9E7F] font-semibold" : "text-[#C85A4E] font-semibold"}>
                           {p.bullishProbPct}% Bull
                         </span>
-                        <span className="text-slate-500 text-[10px] ml-1">
+                        <span className="text-[#847A6C] text-[10px] ml-1">
                           / {p.bearishProbPct}% Bear
                         </span>
                       </td>
-                      <td className="py-1.5 px-2 font-semibold text-sky-300">
+                      <td className="py-1.5 px-2 font-semibold text-[#E2B862]">
                         {fmtUsd(p.predictedPriceMid)}
                       </td>
-                      <td className="py-1.5 px-2 text-slate-300 text-[10.5px]">
+                      <td className="py-1.5 px-2 text-[#E7E0D3] text-[10.5px]">
                         {fmtUsd(p.predictedPriceLow)} – {fmtUsd(p.predictedPriceHigh)}
                       </td>
                       <td className="py-1.5 px-2 text-right font-semibold">
-                        <span className={movePos ? "text-emerald-400" : "text-rose-400"}>
+                        <span className={movePos ? "text-[#2F9E7F]" : "text-[#C85A4E]"}>
                           {movePos ? "+" : ""}
                           {p.expectedMovePct.toFixed(2)}%
                         </span>
@@ -627,12 +627,12 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
       {rl && (
         <div
           data-testid="reinforcement-learning-card"
-          className="rounded-md border border-slate-800 bg-[#0D131D] p-3 text-xs space-y-2.5"
+          className="rounded-md border border-[#2F2A24] bg-[#141210] p-3 text-xs space-y-2.5"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/70 pb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2F2A24]/70 pb-2">
             <div className="flex items-center gap-1.5">
-              <ShieldCheck className="h-4 w-4 text-emerald-400" />
-              <span className="font-semibold text-slate-200">
+              <ShieldCheck className="h-4 w-4 text-[#2F9E7F]" />
+              <span className="font-semibold text-[#F2ECE1]">
                 {isFa
                   ? "عامل یادگیری تقویتی خود-آموز (Self-Learning RL Policy):"
                   : "Self-Learning Loss-Averse RL Policy:"}
@@ -654,7 +654,7 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
                   onClick={handleResetClick}
                   data-testid="reset-rl-memory-btn"
                   title={isFa ? "بازنشانی حافظه یادگیری تقویتی" : "Reset RL policy memory and replay"}
-                  className="rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[10px] text-slate-300 hover:border-rose-400 hover:text-rose-300 transition-colors flex items-center gap-1"
+                  className="rounded border border-[#3D362E] bg-[#221F1C]/80 px-2 py-0.5 text-[10px] text-[#E7E0D3] hover:border-[#C85A4E] hover:text-[#E59288] transition-colors flex items-center gap-1"
                 >
                   <RotateCcw className="h-3 w-3" />
                   {resetConfirming
@@ -670,55 +670,55 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-center">
-            <div className="rounded border border-slate-800/80 bg-[#111722] p-1.5">
-              <div className="text-[10px] text-slate-400 font-sans">
+            <div className="rounded border border-[#2F2A24]/80 bg-[#1A1816] p-1.5">
+              <div className="text-[10px] text-[#A69B8A] font-sans">
                 {isFa ? "سود خالص RL" : "RL Net Return"}
               </div>
               <div
                 className={`text-xs font-semibold mt-0.5 ${
-                  rl.rlCumulativeNetR >= 0 ? "text-emerald-400" : "text-rose-400"
+                  rl.rlCumulativeNetR >= 0 ? "text-[#2F9E7F]" : "text-[#C85A4E]"
                 }`}
               >
                 {rl.rlCumulativeNetR >= 0 ? "+" : ""}
                 {rl.rlCumulativeNetR.toFixed(2)}R
               </div>
-              <div className="text-[9.5px] text-slate-500">
+              <div className="text-[9.5px] text-[#847A6C]">
                 {isFa ? `پایه: ${rl.baselineCumulativeNetR.toFixed(1)}R` : `Base: ${rl.baselineCumulativeNetR.toFixed(1)}R`}
               </div>
             </div>
 
-            <div className="rounded border border-slate-800/80 bg-[#111722] p-1.5">
-              <div className="text-[10px] text-slate-400 font-sans">
+            <div className="rounded border border-[#2F2A24]/80 bg-[#1A1816] p-1.5">
+              <div className="text-[10px] text-[#A69B8A] font-sans">
                 {isFa ? "حداکثر افت سرمایه" : "Max Drawdown"}
               </div>
-              <div className="text-xs font-semibold text-amber-300 mt-0.5">
+              <div className="text-xs font-semibold text-[#E5B87A] mt-0.5">
                 {rl.rlMaxDrawdownR.toFixed(2)}R
               </div>
-              <div className="text-[9.5px] text-slate-500">
+              <div className="text-[9.5px] text-[#847A6C]">
                 {isFa ? `پایه: ${rl.baselineMaxDrawdownR.toFixed(1)}R` : `Base: ${rl.baselineMaxDrawdownR.toFixed(1)}R`}
               </div>
             </div>
 
-            <div className="rounded border border-slate-800/80 bg-[#111722] p-1.5">
-              <div className="text-[10px] text-slate-400 font-sans">
+            <div className="rounded border border-[#2F2A24]/80 bg-[#1A1816] p-1.5">
+              <div className="text-[10px] text-[#A69B8A] font-sans">
                 {isFa ? "ضررهای فیلترشده" : "Losses Skipped"}
               </div>
-              <div className="text-xs font-semibold text-emerald-300 mt-0.5">
+              <div className="text-xs font-semibold text-[#6FD4B8] mt-0.5">
                 {rl.skippedLossesCount}
               </div>
-              <div className="text-[9.5px] text-slate-500">
+              <div className="text-[9.5px] text-[#847A6C]">
                 {isFa ? "حفظ سرمایه در رِنج" : "Saved in chop"}
               </div>
             </div>
 
-            <div className="rounded border border-slate-800/80 bg-[#111722] p-1.5">
-              <div className="text-[10px] text-slate-400 font-sans">
+            <div className="rounded border border-[#2F2A24]/80 bg-[#1A1816] p-1.5">
+              <div className="text-[10px] text-[#A69B8A] font-sans">
                 {isFa ? "اپیزودهای آموزش" : "Episodes Trained"}
               </div>
-              <div className="text-xs font-semibold text-sky-300 mt-0.5">
+              <div className="text-xs font-semibold text-[#E2B862] mt-0.5">
                 {rl.episodesLearned}
               </div>
-              <div className="text-[9.5px] text-slate-500">
+              <div className="text-[9.5px] text-[#847A6C]">
                 Q={rl.qValue.toFixed(2)}
               </div>
             </div>
@@ -731,39 +731,39 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
               {rl.positionSizing && (
                 <div
                   data-testid="rl-position-sizing-card"
-                  className="rounded border border-slate-800 bg-[#111722] p-2 space-y-1"
+                  className="rounded border border-[#2F2A24] bg-[#1A1816] p-2 space-y-1"
                 >
                   <div className="flex items-center justify-between font-sans">
-                    <span className="text-slate-300 font-semibold flex items-center gap-1.5 text-[10.5px]">
-                      <Sliders className="h-3 w-3 text-sky-400" />
+                    <span className="text-[#E7E0D3] font-semibold flex items-center gap-1.5 text-[10.5px]">
+                      <Sliders className="h-3 w-3 text-[#D4A44A]" />
                       {isFa ? "بهینه‌سازی حجم پوزیشن:" : "Position Sizing:"}
                     </span>
                     <span
                       className={`px-1.5 py-0.2 rounded text-[9.5px] font-bold ${
                         rl.positionSizing.sizingTier === "AGGRESSIVE"
-                          ? "bg-purple-500/20 text-purple-300 border border-purple-500/40"
+                          ? "bg-[#D4A44A]/20 text-[#E2B862] border border-[#D4A44A]/40"
                           : rl.positionSizing.sizingTier === "MODERATE"
-                            ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                            ? "bg-[#2F9E7F]/20 text-[#6FD4B8] border border-[#2F9E7F]/40"
                             : rl.positionSizing.sizingTier === "CONSERVATIVE"
-                              ? "bg-sky-500/20 text-sky-300 border border-sky-500/40"
-                              : "bg-slate-800 text-slate-400 border border-slate-700"
+                              ? "bg-[#D18A3B]/20 text-[#E5B87A] border border-[#D18A3B]/40"
+                              : "bg-[#221F1C] text-[#A69B8A] border border-[#3D362E]"
                       }`}
                     >
                       {rl.positionSizing.sizingTier}
                     </span>
                   </div>
                   <div className="flex items-baseline justify-between text-xs">
-                    <span className="text-slate-400 text-[10px] font-sans">
+                    <span className="text-[#A69B8A] text-[10px] font-sans">
                       {isFa ? "ضریب حجم پیشنهادی" : "Size Multiplier"}
                     </span>
-                    <span className="font-bold text-sky-300">
+                    <span className="font-bold text-[#E2B862]">
                       {rl.positionSizing.sizeMultiplier.toFixed(2)}x
-                      <span className="text-slate-400 font-normal ml-1">
+                      <span className="text-[#A69B8A] font-normal ml-1">
                         ({rl.positionSizing.recommendedRiskPct}% risk)
                       </span>
                     </span>
                   </div>
-                  <div className="flex items-center justify-between text-[10px] text-slate-500">
+                  <div className="flex items-center justify-between text-[10px] text-[#847A6C]">
                     <span>{isFa ? "مقیاس نوسان (Vol Scale)" : "Vol Target Scale"}</span>
                     <span>{rl.positionSizing.volatilityScale.toFixed(2)}x</span>
                   </div>
@@ -774,31 +774,31 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
               {rl.trailingStop && (
                 <div
                   data-testid="rl-trailing-stop-card"
-                  className="rounded border border-slate-800 bg-[#111722] p-2 space-y-1"
+                  className="rounded border border-[#2F2A24] bg-[#1A1816] p-2 space-y-1"
                 >
                   <div className="flex items-center justify-between font-sans">
-                    <span className="text-slate-300 font-semibold flex items-center gap-1.5 text-[10.5px]">
-                      <ArrowUpRight className="h-3 w-3 text-emerald-400" />
+                    <span className="text-[#E7E0D3] font-semibold flex items-center gap-1.5 text-[10.5px]">
+                      <ArrowUpRight className="h-3 w-3 text-[#2F9E7F]" />
                       {isFa ? "تریل حد ضرر بر مبنای R:" : "Stop-Loss Trailing:"}
                     </span>
-                    <span className="text-[10px] text-emerald-300 font-bold">
+                    <span className="text-[10px] text-[#6FD4B8] font-bold">
                       {rl.trailingStop.enabled ? (isFa ? "فعال" : "ACTIVE") : (isFa ? "غیرفعال" : "OFF")}
                     </span>
                   </div>
                   <div className="flex items-baseline justify-between text-xs">
-                    <span className="text-slate-400 text-[10px] font-sans">
+                    <span className="text-[#A69B8A] text-[10px] font-sans">
                       {isFa ? "نقطه سر‌به‌سر (BE)" : "Breakeven Lock"}
                     </span>
-                    <span className="text-emerald-300">
+                    <span className="text-[#6FD4B8]">
                       +1.0R{" "}
                       {rl.trailingStop.enabled && (
-                        <span className="text-slate-400 text-[10px]">
+                        <span className="text-[#A69B8A] text-[10px]">
                           ({fmtUsd(rl.trailingStop.breakevenTriggerPrice)})
                         </span>
                       )}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between text-[10px] text-slate-500">
+                  <div className="flex items-center justify-between text-[10px] text-[#847A6C]">
                     <span>{isFa ? "تریل داینامیک" : "Dynamic Trail"}</span>
                     <span>
                       +1.5R ({rl.trailingStop.trailDistanceAtr} ATR) · {rl.trailingStop.trailedExitsCount} trailed
@@ -813,26 +813,26 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
           {rl.rewardShaping && (
             <div
               data-testid="rl-reward-shaping-strip"
-              className="rounded bg-slate-950/40 px-2.5 py-1.5 border border-slate-800/60 text-[10.5px] font-mono text-slate-400 flex flex-wrap items-center justify-between gap-1.5"
+              className="rounded bg-[#121110]/70 px-2.5 py-1.5 border border-[#2F2A24]/60 text-[10.5px] font-mono text-[#A69B8A] flex flex-wrap items-center justify-between gap-1.5"
             >
-              <span className="flex items-center gap-1 text-slate-300 font-sans">
-                <Activity className="h-3 w-3 text-amber-400" />
+              <span className="flex items-center gap-1 text-[#E7E0D3] font-sans">
+                <Activity className="h-3 w-3 text-[#D4A44A]" />
                 {isFa ? "شکل‌دهی پاداش (ریسک تعدیل‌شده و جریمه MAE):" : "Reward Shaping (Risk-Adjusted R & MAE):"}
               </span>
               <span>
                 Avg Reward:{" "}
-                <span className="text-emerald-300 font-semibold">
+                <span className="text-[#6FD4B8] font-semibold">
                   {rl.rewardShaping.avgShapedReward >= 0 ? "+" : ""}
                   {rl.rewardShaping.avgShapedReward.toFixed(3)}
                 </span>{" "}
                 · MFE Eff:{" "}
-                <span className="text-sky-300">{rl.rewardShaping.mfeEfficiencyPct.toFixed(1)}%</span> ·
+                <span className="text-[#E2B862]">{rl.rewardShaping.mfeEfficiencyPct.toFixed(1)}%</span> ·
                 Downside:{" "}
-                <span className="text-rose-300">{rl.rewardShaping.downsideAversionRatio}x</span>
+                <span className="text-[#E59288]">{rl.rewardShaping.downsideAversionRatio}x</span>
                 {rl.rewardShaping.avgMaeR !== undefined && (
                   <>
                     {" "}· MAE:{" "}
-                    <span className="text-amber-300 font-semibold">
+                    <span className="text-[#E5B87A] font-semibold">
                       {rl.rewardShaping.avgMaeR.toFixed(2)}R
                     </span>
                   </>
@@ -841,8 +841,8 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
             </div>
           )}
 
-          <div className="rounded bg-slate-900/60 p-2 text-[11px] text-slate-300 border border-slate-800/60">
-            <span className="font-semibold text-slate-200">
+          <div className="rounded bg-[#221F1C]/60 p-2 text-[11px] text-[#E7E0D3] border border-[#2F2A24]/60">
+            <span className="font-semibold text-[#F2ECE1]">
               {isFa ? "منطق تصمیم‌گیری RL:" : "RL Decision Rationale:"}{" "}
             </span>
             <span>{isFa ? rl.rationaleFa : rl.rationaleEn}</span>
@@ -871,7 +871,7 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
 
       {/* 8. Top ML Feature Drivers (12 Stationary Causal Features) */}
       <div className="space-y-1.5 pt-1">
-        <div className="text-[11px] font-semibold text-slate-300">
+        <div className="text-[11px] font-semibold text-[#E7E0D3]">
           {isFa
             ? "مهم‌ترین ویژگی‌های اثرگذار در مدل ML (۱۲ متغیر ایستا)"
             : "Top ML Feature Drivers (12 Stationary Causal Inputs)"}
@@ -885,13 +885,13 @@ export const MlForecastPanel: React.FC<MlForecastPanelProps> = ({
                 key={drv.name}
                 className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums"
               >
-                <span className="font-sans text-slate-300 truncate">
+                <span className="font-sans text-[#E7E0D3] truncate">
                   {drv.name}
                   {contrarianWt && (
-                    <span className="ml-1 text-[10px] text-slate-500">(mean-rev wt)</span>
+                    <span className="ml-1 text-[10px] text-[#847A6C]">(mean-rev wt)</span>
                   )}
                 </span>
-                <span className={positive ? "text-emerald-400" : "text-rose-400"}>
+                <span className={positive ? "text-[#2F9E7F]" : "text-[#C85A4E]"}>
                   {positive ? "+" : ""}
                   {drv.impact.toFixed(3)} ({positive ? "Bull" : "Bear"})
                 </span>

@@ -4,19 +4,49 @@
 @layer base {
   :root {
     color-scheme: dark;
-    --font-sans: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
-    --font-mono: "Cascadia Mono", "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+    --font-display: "Lalezar", "Rubik", "Segoe UI", Tahoma, Arial, sans-serif;
+    --font-sans: "Rubik", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, Tahoma, Arial, sans-serif;
+    --font-mono: "IBM Plex Mono", "Cascadia Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+
+    --bg-canvas: #121110;
+    --bg-surface: #1A1816;
+    --bg-elevated: #221F1C;
+    --border-hairline: #2F2A24;
+    --text-primary: #F2ECE1;
+    --text-muted: #A69B8A;
+    --accent-gold: #D4A44A;
+    --accent-gold-hover: #E2B862;
+    --accent-jade: #2F9E7F;
+    --accent-amber: #D18A3B;
+    --accent-crimson: #C85A4E;
   }
 
   html,
   body {
     margin: 0;
     padding: 0;
-    background-color: #0B0F14;
-    color: #E6EDF3;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
     font-family: var(--font-sans);
-    letter-spacing: 0.008em;
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  html[dir="ltr"] body {
+    letter-spacing: 0.006em;
+    line-height: 1.55;
+  }
+
+  html[dir="rtl"] body {
+    letter-spacing: 0;
+    line-height: 1.65;
+  }
+
+  .font-display {
+    font-family: var(--font-display);
+    font-weight: 400;
+    letter-spacing: 0;
+    text-wrap: balance;
   }
 
   .tabular-nums,
@@ -31,8 +61,14 @@
   input:focus-visible,
   select:focus-visible,
   a:focus-visible {
-    outline: 2px solid #3B82F6;
+    outline: 2px solid var(--accent-gold);
     outline-offset: 2px;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
   }
 }
 

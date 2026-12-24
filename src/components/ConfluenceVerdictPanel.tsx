@@ -27,22 +27,22 @@ function tierBadgeMeta(tier: ConfluenceTier, isFa: boolean) {
   switch (tier) {
     case "TIER_1_HIGH":
       return {
-        cls: "border-emerald-500/60 bg-emerald-500/15 text-emerald-300",
+        cls: "border-[#2F9E7F]/60 bg-[#2F9E7F]/15 text-[#6FD4B8]",
         label: isFa ? "سطح ۱ · هم‌گرایی بالا (TIER 1)" : "TIER 1 · HIGH CONFLUENCE",
       };
     case "TIER_2_MODERATE":
       return {
-        cls: "border-sky-500/60 bg-sky-500/15 text-sky-300",
+        cls: "border-[#D4A44A]/60 bg-[#D4A44A]/15 text-[#E2B862]",
         label: isFa ? "سطح ۲ · هم‌گرایی متوسط (TIER 2)" : "TIER 2 · MODERATE",
       };
     case "WATCHLIST":
       return {
-        cls: "border-amber-500/50 bg-amber-500/15 text-amber-300",
+        cls: "border-[#D18A3B]/50 bg-[#D18A3B]/15 text-[#E5B87A]",
         label: isFa ? "زیر نظر (WATCHLIST)" : "WATCHLIST",
       };
     default:
       return {
-        cls: "border-slate-700 bg-slate-800/70 text-slate-300",
+        cls: "border-[#2F2A24] bg-[#221F1C] text-[#A69B8A]",
         label: isFa ? "بدون سیگنال (NO ALERT)" : "NO ALERT · WAIT",
       };
   }
@@ -60,19 +60,19 @@ export const ConfluenceVerdictPanel: React.FC<ConfluenceVerdictPanelProps> = ({
   const dirMeta =
     verdict.direction === "BULLISH"
       ? {
-          icon: <TrendingUp className="h-4 w-4 text-emerald-400" />,
-          color: "text-emerald-400",
+          icon: <TrendingUp className="h-4 w-4 text-[#2F9E7F]" />,
+          color: "text-[#2F9E7F]",
           label: isFa ? "سوگیری صعودی (BULLISH)" : "BULLISH VERDICT",
         }
       : verdict.direction === "BEARISH"
         ? {
-            icon: <TrendingDown className="h-4 w-4 text-rose-400" />,
-            color: "text-rose-400",
+            icon: <TrendingDown className="h-4 w-4 text-[#C85A4E]" />,
+            color: "text-[#C85A4E]",
             label: isFa ? "سوگیری نزولی (BEARISH)" : "BEARISH VERDICT",
           }
         : {
-            icon: <MinusCircle className="h-4 w-4 text-amber-300" />,
-            color: "text-amber-300",
+            icon: <MinusCircle className="h-4 w-4 text-[#D18A3B]" />,
+            color: "text-[#E5B87A]",
             label: isFa ? "خنثی / بدون برآیند قطعی" : "NEUTRAL / MIXED",
           };
 
@@ -81,14 +81,14 @@ export const ConfluenceVerdictPanel: React.FC<ConfluenceVerdictPanelProps> = ({
 
   return (
     <section
-      className="rounded-lg border border-slate-800 bg-[#111722] p-4 space-y-3.5"
+      className="rounded-xl border border-[#2F2A24] bg-[#1A1816] p-4 space-y-3.5"
       data-testid="confluence-verdict-panel"
     >
       {/* Header Row */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#2F2A24]">
         <div className="flex items-center gap-2">
-          <ShieldCheck className="h-4 w-4 text-amber-400 shrink-0" />
-          <h2 className="text-sm font-semibold text-slate-100">
+          <ShieldCheck className="h-4 w-4 text-[#D4A44A] shrink-0" />
+          <h2 className="text-sm font-semibold text-[#F2ECE1]">
             {isFa
               ? `برآیند یکپارچه ۴ ستون طلا (${symbol} · ${timeframe.toUpperCase()})`
               : `Unified 4-Pillar Gold Confluence Verdict (${symbol} · ${timeframe.toUpperCase()})`}
@@ -104,7 +104,7 @@ export const ConfluenceVerdictPanel: React.FC<ConfluenceVerdictPanelProps> = ({
           </span>
           <span
             dir="ltr"
-            className="rounded-md border border-slate-700 bg-[#0D131D] px-2 py-0.5 text-xs font-mono tabular-nums text-slate-200"
+            className="rounded-md border border-[#2F2A24] bg-[#141210] px-2 py-0.5 text-xs font-mono tabular-nums text-[#F2ECE1]"
           >
             Score {verdict.score}/100
           </span>
@@ -115,21 +115,21 @@ export const ConfluenceVerdictPanel: React.FC<ConfluenceVerdictPanelProps> = ({
       {verdict.blackout.inCautionWindow && verdict.blackout.activeEvent && (
         <div
           data-testid="usd-blackout-warning"
-          className="flex items-start gap-2.5 rounded-md border border-amber-500/50 bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-100"
+          className="flex items-start gap-2.5 rounded-md border border-[#D18A3B]/50 bg-[#D18A3B]/12 px-3.5 py-2.5 text-xs text-[#F2ECE1]"
         >
-          <Clock className="h-4 w-4 mt-0.5 shrink-0 text-amber-400" />
+          <Clock className="h-4 w-4 mt-0.5 shrink-0 text-[#D18A3B]" />
           <div className="space-y-0.5">
-            <div className="font-semibold text-amber-300">
+            <div className="font-semibold text-[#E5B87A]">
               {isFa
                 ? "هشدار پنجره احتیاط خبر مهم دلار (USD Blackout Filter)"
                 : "High-Impact USD Event Caution Window Active"}
               {verdict.downgradedByNews && (
-                <span dir="ltr" className="ml-2 font-mono text-[11px] text-rose-300">
+                <span dir="ltr" className="ml-2 font-mono text-[11px] text-[#E59288]">
                   ({verdict.baseTierBeforeNews} → {verdict.tier})
                 </span>
               )}
             </div>
-            <div className="text-[11px] text-amber-100/90">
+            <div className="text-[11px] text-[#E7E0D3]">
               {verdict.blackout.activeEvent.title} ·{" "}
               <span dir="ltr" className="font-mono tabular-nums">
                 {verdict.blackout.minutesToEvent !== null
@@ -151,8 +151,8 @@ export const ConfluenceVerdictPanel: React.FC<ConfluenceVerdictPanelProps> = ({
           data-testid="structure-linked-fvg-alert"
           className={`flex flex-wrap items-center justify-between gap-2 rounded-md border px-3.5 py-2 text-xs ${
             verdict.structureLinkedFvgAlert.direction === "BULLISH"
-              ? "border-emerald-500/40 bg-emerald-950/20 text-emerald-100"
-              : "border-rose-500/40 bg-rose-950/20 text-rose-100"
+              ? "border-[#2F9E7F]/40 bg-[#2F9E7F]/10 text-[#E7E0D3]"
+              : "border-[#C85A4E]/40 bg-[#C85A4E]/10 text-[#F5D2CD]"
           }`}
         >
           <div className="flex flex-wrap items-center gap-2">
@@ -160,8 +160,8 @@ export const ConfluenceVerdictPanel: React.FC<ConfluenceVerdictPanelProps> = ({
               dir="ltr"
               className={`rounded px-1.5 py-0.5 text-[10px] font-mono font-semibold ${
                 verdict.structureLinkedFvgAlert.lifecycle === "FRESH"
-                  ? "bg-amber-500/20 text-amber-200 border border-amber-400/40"
-                  : "bg-sky-500/20 text-sky-200 border border-sky-400/40"
+                  ? "bg-[#D4A44A]/20 text-[#E2B862] border border-[#D4A44A]/40"
+                  : "bg-[#2F9E7F]/20 text-[#6FD4B8] border border-[#2F9E7F]/40"
               }`}
             >
               {verdict.structureLinkedFvgAlert.lifecycle} {verdict.structureLinkedFvgAlert.parentType}·FVG
@@ -171,11 +171,11 @@ export const ConfluenceVerdictPanel: React.FC<ConfluenceVerdictPanelProps> = ({
                 ? `ناحیه FVG متصل به ساختار (${verdict.structureLinkedFvgAlert.direction === "BULLISH" ? "صعودی" : "نزولی"})`
                 : `Structure-Linked ${verdict.structureLinkedFvgAlert.direction} FVG`}
             </span>
-            <span dir="ltr" className="font-mono tabular-nums text-slate-200">
+            <span dir="ltr" className="font-mono tabular-nums text-[#F2ECE1]">
               [{fmtUsd(verdict.structureLinkedFvgAlert.zoneLow)} – {fmtUsd(verdict.structureLinkedFvgAlert.zoneHigh)}]
             </span>
           </div>
-          <div className="flex items-center gap-2 text-[11px] text-slate-300">
+          <div className="flex items-center gap-2 text-[11px] text-[#A69B8A]">
             <span>
               {isFa ? "ابطال: " : "Inval: "}
               {isFa
@@ -186,7 +186,7 @@ export const ConfluenceVerdictPanel: React.FC<ConfluenceVerdictPanelProps> = ({
               <span
                 dir="ltr"
                 data-testid="weekend-gap-risk-badge"
-                className="rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-amber-300"
+                className="rounded border border-[#D18A3B]/50 bg-[#D18A3B]/15 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-[#E5B87A]"
               >
                 WEEKEND_GAP_RISK
               </span>
@@ -196,9 +196,9 @@ export const ConfluenceVerdictPanel: React.FC<ConfluenceVerdictPanelProps> = ({
       )}
 
       {/* Verdict Summary + Actionable Levels */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pb-3 border-b border-slate-800/80 text-xs">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pb-3 border-b border-[#2F2A24] text-xs">
         <div>
-          <span className="block text-[11px] text-slate-400">
+          <span className="block text-[11px] text-[#847A6C]">
             {isFa ? "جهت برآیند" : "Net Direction"}
           </span>
           <div className={`mt-1 inline-flex items-center gap-1.5 font-semibold ${dirMeta.color}`}>
@@ -208,35 +208,35 @@ export const ConfluenceVerdictPanel: React.FC<ConfluenceVerdictPanelProps> = ({
         </div>
 
         <div>
-          <span className="block text-[11px] text-slate-400">
+          <span className="block text-[11px] text-[#847A6C]">
             {isFa ? "محدوده فرضی ورود (POI)" : "Hypothetical Zone of Interest"}
           </span>
-          <span dir="ltr" className="mt-1 inline-block font-mono tabular-nums font-semibold text-sky-300">
+          <span dir="ltr" className="mt-1 inline-block font-mono tabular-nums font-semibold text-[#E2B862]">
             {fmtUsd(verdict.zoneLow)} – {fmtUsd(verdict.zoneHigh)}
           </span>
         </div>
 
         <div>
-          <span className="block text-[11px] text-slate-400">
+          <span className="block text-[11px] text-[#847A6C]">
             {isFa ? "سطح و شرط ابطال قطعی" : "Exact Invalidation Condition"}
           </span>
-          <span dir="ltr" className="mt-1 inline-block font-mono tabular-nums font-semibold text-rose-300">
+          <span dir="ltr" className="mt-1 inline-block font-mono tabular-nums font-semibold text-[#E59288]">
             {fmtUsd(verdict.invalidationLevel)}
           </span>
-          <span className="block text-[10px] text-slate-400">
+          <span className="block text-[10px] text-[#847A6C]">
             {isFa ? verdict.invalidationConditionFa : verdict.invalidationConditionEn}
           </span>
         </div>
 
         <div>
-          <span className="block text-[11px] text-slate-400">
+          <span className="block text-[11px] text-[#847A6C]">
             {isFa ? "اهداف پله‌ای تحقیقاتی" : "Research R-Multiple Targets"}
           </span>
-          <div dir="ltr" className="mt-1 font-mono tabular-nums text-[11px] text-emerald-300 space-y-0.5">
+          <div dir="ltr" className="mt-1 font-mono tabular-nums text-[11px] text-[#6FD4B8] space-y-0.5">
             <div>
               1.5R {fmtUsd(verdict.target1_5R)} · 2R {fmtUsd(verdict.target2R)}
             </div>
-            <div className="text-emerald-400/80">3R {fmtUsd(verdict.target3R)}</div>
+            <div className="text-[#2F9E7F]">3R {fmtUsd(verdict.target3R)}</div>
           </div>
         </div>
       </div>
@@ -246,24 +246,24 @@ export const ConfluenceVerdictPanel: React.FC<ConfluenceVerdictPanelProps> = ({
         {verdict.pillars.map((p) => {
           const pColor =
             p.direction === "BULLISH"
-              ? "text-emerald-400"
+              ? "text-[#2F9E7F]"
               : p.direction === "BEARISH"
-                ? "text-rose-400"
-                : "text-slate-400";
+                ? "text-[#C85A4E]"
+                : "text-[#847A6C]";
           return (
             <div
               key={p.id}
-              className="rounded-md border border-slate-800 bg-[#0D131D] p-2.5 space-y-1 text-xs"
+              className="rounded-md border border-[#2F2A24] bg-[#141210] p-2.5 space-y-1 text-xs"
             >
               <div className="flex items-center justify-between gap-1">
-                <span className="font-medium text-slate-200 truncate">
+                <span className="font-medium text-[#F2ECE1] truncate">
                   {isFa ? p.labelFa : p.labelEn}
                 </span>
                 <span dir="ltr" className={`font-mono tabular-nums text-[11px] font-semibold ${pColor}`}>
                   {p.score > 0 ? `+${p.score}` : p.score}/{p.maxScore}
                 </span>
               </div>
-              <div className="text-[11px] text-slate-400 leading-snug">
+              <div className="text-[11px] text-[#847A6C] leading-snug">
                 {isFa ? p.statusTextFa : p.statusTextEn}
               </div>
             </div>
@@ -273,12 +273,12 @@ export const ConfluenceVerdictPanel: React.FC<ConfluenceVerdictPanelProps> = ({
 
       {/* Supporting Factors vs Explicit Contradictions / Conflicts */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1 text-xs">
-        <div className="rounded-md border border-emerald-500/25 bg-emerald-950/10 p-3 space-y-1.5">
-          <div className="flex items-center gap-1.5 font-semibold text-emerald-300">
+        <div className="rounded-md border border-[#2F9E7F]/30 bg-[#2F9E7F]/8 p-3 space-y-1.5">
+          <div className="flex items-center gap-1.5 font-semibold text-[#6FD4B8]">
             <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
             <span>{isFa ? "عوامل تاییدکننده (Supporting Factors)" : "Supporting Factors"}</span>
           </div>
-          <ul className="space-y-1 text-[11px] text-slate-200">
+          <ul className="space-y-1 text-[11px] text-[#E7E0D3]">
             {supporting.map((item, idx) => (
               <li key={idx} className="leading-relaxed">
                 • {item}
@@ -287,12 +287,12 @@ export const ConfluenceVerdictPanel: React.FC<ConfluenceVerdictPanelProps> = ({
           </ul>
         </div>
 
-        <div className="rounded-md border border-rose-500/25 bg-rose-950/10 p-3 space-y-1.5">
-          <div className="flex items-center gap-1.5 font-semibold text-rose-300">
+        <div className="rounded-md border border-[#C85A4E]/30 bg-[#C85A4E]/8 p-3 space-y-1.5">
+          <div className="flex items-center gap-1.5 font-semibold text-[#E59288]">
             {conflicts.length > 0 ? (
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#D18A3B]" />
             ) : (
-              <XCircle className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+              <XCircle className="h-3.5 w-3.5 shrink-0 text-[#847A6C]" />
             )}
             <span>
               {isFa
@@ -301,13 +301,13 @@ export const ConfluenceVerdictPanel: React.FC<ConfluenceVerdictPanelProps> = ({
             </span>
           </div>
           {conflicts.length === 0 ? (
-            <p className="text-[11px] text-slate-400">
+            <p className="text-[11px] text-[#847A6C]">
               {isFa
                 ? "هیچ تضاد مهمی بین ستون‌های ۴گانه یا تقویم خبری مشاهده نشد."
                 : "No major cross-pillar conflicts or macro event warnings detected."}
             </p>
           ) : (
-            <ul className="space-y-1 text-[11px] text-rose-100/90">
+            <ul className="space-y-1 text-[11px] text-[#F5D2CD]">
               {conflicts.map((item, idx) => (
                 <li key={idx} className="leading-relaxed">
                   • {item}
@@ -318,7 +318,7 @@ export const ConfluenceVerdictPanel: React.FC<ConfluenceVerdictPanelProps> = ({
         </div>
       </div>
 
-      <p className="text-[10px] text-slate-500">
+      <p className="text-[10px] text-[#847A6C]">
         {isFa
           ? "معیارهای پژوهشی فرضی فقط‌خواندنی — توصیه مالی یا تضمین سود نیست."
           : "Hypothetical read-only research metrics — not financial advice or guaranteed profit."}

@@ -60,20 +60,20 @@ export const WatchlistRadarStrip: React.FC<WatchlistRadarStripProps> = ({
     <section
       aria-label={isFa ? "رادار چندنمادی واچ‌لیست" : "Multi-symbol watchlist radar"}
       data-testid="watchlist-radar-strip"
-      className="rounded-lg border border-slate-800 bg-[#0F1520] px-3 py-2 space-y-2"
+      className="rounded-lg border border-[#2F2A24] bg-[#1A1816] px-3 py-2 space-y-2"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-200">
-          <Radar className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#F2ECE1]">
+          <Radar className="h-3.5 w-3.5 text-[#D4A44A] shrink-0" />
           <span>{isFa ? "رادار واچ‌لیست زنده" : "Watchlist Radar"}</span>
           <span
             dir="ltr"
-            className="rounded border border-slate-800 bg-[#0B0F14] px-1.5 py-0.5 font-mono text-[10px] font-normal uppercase text-slate-400"
+            className="rounded border border-[#2F2A24] bg-[#121110] px-1.5 py-0.5 font-mono text-[10px] font-normal uppercase text-[#A69B8A]"
           >
             {timeframe}
           </span>
           {lastScannedUtc && (
-            <span dir="ltr" className="text-[10.5px] font-mono font-normal text-slate-500">
+            <span dir="ltr" className="text-[10.5px] font-mono font-normal text-[#847A6C]">
               {fmtUtcClock(lastScannedUtc)}
             </span>
           )}
@@ -84,9 +84,9 @@ export const WatchlistRadarStrip: React.FC<WatchlistRadarStripProps> = ({
           onClick={onRefresh}
           disabled={scanning}
           data-testid="watchlist-radar-refresh-btn"
-          className="inline-flex items-center gap-1 rounded border border-slate-800 bg-[#0D131D] px-2 py-0.5 text-[10.5px] font-medium text-slate-300 hover:border-sky-500/50 hover:text-sky-200 disabled:opacity-50 transition-colors"
+          className="inline-flex items-center gap-1 rounded border border-[#2F2A24] bg-[#121110] px-2 py-0.5 text-[10.5px] font-medium text-[#D6CCBD] hover:border-[#D4A44A]/60 hover:text-[#E2B862] disabled:opacity-50 transition-colors"
         >
-          <RefreshCw className={`h-3 w-3 ${scanning ? "animate-spin text-sky-400" : ""}`} />
+          <RefreshCw className={`h-3 w-3 ${scanning ? "animate-spin text-[#D4A44A]" : ""}`} />
           <span>{scanning ? (isFa ? "در حال اسکن" : "Scanning") : isFa ? "اسکن واچ‌لیست" : "Rescan"}</span>
         </button>
       </div>
@@ -99,16 +99,16 @@ export const WatchlistRadarStrip: React.FC<WatchlistRadarStripProps> = ({
 
           const actionClass =
             row?.action === "BUY"
-              ? "border-emerald-500/40 bg-emerald-500/12 text-emerald-300"
+              ? "border-[#2F9E7F]/45 bg-[#2F9E7F]/12 text-[#66D1B0]"
               : row?.action === "SELL"
-                ? "border-rose-500/40 bg-rose-500/12 text-rose-300"
-                : "border-slate-700 bg-slate-800/70 text-slate-300";
+                ? "border-[#C85A4E]/45 bg-[#C85A4E]/12 text-[#E68A80]"
+                : "border-[#2F2A24] bg-[#221F1C] text-[#D6CCBD]";
 
           const borderClass = isActive
             ? isGold
-              ? "border-amber-400/70 bg-amber-500/8"
-              : "border-sky-400/70 bg-sky-500/8"
-            : "border-slate-800 bg-[#111722] hover:border-slate-700 hover:bg-[#141B28]";
+              ? "border-[#D4A44A]/70 bg-[#D4A44A]/10"
+              : "border-[#2F9E7F]/70 bg-[#2F9E7F]/10"
+            : "border-[#2F2A24] bg-[#141210] hover:border-[#4A4238] hover:bg-[#1E1B18]";
 
           return (
             <button
@@ -125,21 +125,21 @@ export const WatchlistRadarStrip: React.FC<WatchlistRadarStripProps> = ({
                     className={`h-1.5 w-1.5 rounded-full shrink-0 ${
                       isActive
                         ? isGold
-                          ? "bg-amber-400"
-                          : "bg-sky-400"
-                        : "bg-slate-600 group-hover:bg-slate-400"
+                          ? "bg-[#D4A44A]"
+                          : "bg-[#2F9E7F]"
+                        : "bg-[#574F45] group-hover:bg-[#A69B8A]"
                     }`}
                   />
                   <span
                     dir="ltr"
                     className={`text-xs font-mono font-semibold truncate ${
-                      isActive ? (isGold ? "text-amber-200" : "text-sky-200") : "text-slate-100"
+                      isActive ? (isGold ? "text-[#E2B862]" : "text-[#4CC3A1]") : "text-[#F2ECE1]"
                     }`}
                   >
                     {sym}
                   </span>
                   {row?.dataSource === "demo" && (
-                    <span className="text-[9px] font-mono uppercase text-amber-400/80">
+                    <span className="text-[9px] font-mono uppercase text-[#D18A3B]">
                       DEMO
                     </span>
                   )}
@@ -160,7 +160,7 @@ export const WatchlistRadarStrip: React.FC<WatchlistRadarStripProps> = ({
                     {row.action} {row.confidenceScore}
                   </span>
                 ) : (
-                  <span className="text-[10px] font-mono text-slate-500">
+                  <span className="text-[10px] font-mono text-[#847A6C]">
                     {row?.error ? (isFa ? "خطا" : "ERR") : "···"}
                   </span>
                 )}
@@ -168,7 +168,7 @@ export const WatchlistRadarStrip: React.FC<WatchlistRadarStripProps> = ({
 
               <div className="flex items-baseline justify-between gap-2">
                 <div dir="ltr" className="flex items-baseline gap-1.5 font-mono tabular-nums">
-                  <span className="text-xs font-semibold text-slate-100">
+                  <span className="text-xs font-semibold text-[#F2ECE1]">
                     {row && !row.error
                       ? `${classifyAssetClass(sym) === "FOREX" ? "" : "$"}${fmtPrice(row.price)}`
                       : "—"}
@@ -176,7 +176,7 @@ export const WatchlistRadarStrip: React.FC<WatchlistRadarStripProps> = ({
                   {row && !row.error && (
                     <span
                       className={`text-[10.5px] font-medium ${
-                        row.changePct >= 0 ? "text-emerald-400" : "text-rose-400"
+                        row.changePct >= 0 ? "text-[#2F9E7F]" : "text-[#C85A4E]"
                       }`}
                     >
                       {row.changePct >= 0 ? "+" : ""}
@@ -186,18 +186,18 @@ export const WatchlistRadarStrip: React.FC<WatchlistRadarStripProps> = ({
                 </div>
 
                 {row && !row.error ? (
-                  <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400 whitespace-nowrap">
-                    <span className={row.lowLiqChop ? "text-amber-300" : ""}>
+                  <div className="flex items-center gap-1.5 text-[10px] font-mono text-[#A69B8A] whitespace-nowrap">
+                    <span className={row.lowLiqChop ? "text-[#D18A3B]" : ""}>
                       {fmtRegimeShort(row.regime, row.lowLiqChop, isFa)}
                     </span>
                     {row.rsi14 !== null && (
-                      <span dir="ltr" className="text-slate-500">
+                      <span dir="ltr" className="text-[#847A6C]">
                         RSI {row.rsi14.toFixed(0)}
                       </span>
                     )}
                   </div>
                 ) : (
-                  <span className="text-[10px] text-slate-500">
+                  <span className="text-[10px] text-[#847A6C]">
                     {scanning ? (isFa ? "در حال بررسی..." : "Scanning...") : "—"}
                   </span>
                 )}

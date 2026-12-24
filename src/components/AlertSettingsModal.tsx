@@ -41,7 +41,7 @@ export const AlertSettingsModal: React.FC<AlertSettingsModalProps> = ({
   const isFa = lang === "fa";
   const previewText = verdict
     ? [
-        `[Market Radar · Read-Only] ${symbol} (${timeframe.toUpperCase()})`,
+        `[Radar Market · Read-Only] ${symbol} (${timeframe.toUpperCase()})`,
         `Verdict: ${verdict.direction} | Tier: ${verdict.tier} | Score: ${verdict.score}/100`,
         verdict.structureLinkedFvgAlert
           ? `FVG: ${verdict.structureLinkedFvgAlert.lifecycle} ${verdict.structureLinkedFvgAlert.parentType}·FVG [$${verdict.structureLinkedFvgAlert.zoneLow.toFixed(2)}–$${verdict.structureLinkedFvgAlert.zoneHigh.toFixed(2)}]`
@@ -52,7 +52,7 @@ export const AlertSettingsModal: React.FC<AlertSettingsModalProps> = ({
       ]
         .filter(Boolean)
         .join("\n")
-    : `[Market Radar · Read-Only] ${symbol} (${timeframe.toUpperCase()}) · Waiting for scan snapshot.`;
+    : `[Radar Market · Read-Only] ${symbol} (${timeframe.toUpperCase()}) · Waiting for scan snapshot.`;
 
   const handleCopyPreview = async () => {
     try {
@@ -66,7 +66,7 @@ export const AlertSettingsModal: React.FC<AlertSettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="alert-settings-title"
@@ -74,12 +74,12 @@ export const AlertSettingsModal: React.FC<AlertSettingsModalProps> = ({
     >
       <div
         dir={isFa ? "rtl" : "ltr"}
-        className="w-full max-w-lg rounded-lg border border-slate-700 bg-[#111722] p-5 shadow-2xl space-y-4 text-xs text-slate-200"
+        className="w-full max-w-lg rounded-xl border border-[#2F2A24] bg-[#1A1816] p-5 shadow-2xl space-y-4 text-xs text-[#F2ECE1]"
       >
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="flex items-center justify-between border-b border-[#2F2A24] pb-3">
           <div className="flex items-center gap-2">
-            <Bell className="h-4 w-4 text-amber-400 shrink-0" />
-            <h2 id="alert-settings-title" className="text-sm font-semibold text-slate-100">
+            <Bell className="h-4 w-4 text-[#D4A44A] shrink-0" />
+            <h2 id="alert-settings-title" className="font-display text-base font-bold text-[#F2ECE1]">
               {isFa
                 ? "تنظیمات هشدار دسکتاپ و پیش‌نمایش تلگرام (فقط خواندنی)"
                 : "Alert & Telegram Notification Settings (Read-Only)"}
@@ -90,7 +90,7 @@ export const AlertSettingsModal: React.FC<AlertSettingsModalProps> = ({
             onClick={onClose}
             data-testid="close-alert-settings-btn"
             aria-label={isFa ? "بستن" : "Close"}
-            className="rounded-md border border-slate-700 bg-[#0D131D] p-1 text-slate-400 hover:text-white"
+            className="rounded-md border border-[#2F2A24] bg-[#141210] p-1 text-[#847A6C] hover:text-[#F2ECE1]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -104,8 +104,8 @@ export const AlertSettingsModal: React.FC<AlertSettingsModalProps> = ({
             aria-pressed={notificationsEnabled}
             className={`flex items-center justify-between rounded-md border px-3 py-2 text-left transition-colors ${
               notificationsEnabled
-                ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-200"
-                : "border-slate-800 bg-[#0D131D] text-slate-400"
+                ? "border-[#2F9E7F]/50 bg-[#2F9E7F]/12 text-[#6FD4B8]"
+                : "border-[#2F2A24] bg-[#141210] text-[#847A6C]"
             }`}
           >
             <span>{isFa ? "نوتیفیکیشن دسکتاپ" : "Desktop Alerts"}</span>
@@ -120,8 +120,8 @@ export const AlertSettingsModal: React.FC<AlertSettingsModalProps> = ({
             aria-pressed={soundEnabled}
             className={`flex items-center justify-between rounded-md border px-3 py-2 text-left transition-colors ${
               soundEnabled
-                ? "border-sky-500/50 bg-sky-500/10 text-sky-200"
-                : "border-slate-800 bg-[#0D131D] text-slate-400"
+                ? "border-[#D4A44A]/50 bg-[#D4A44A]/12 text-[#E2B862]"
+                : "border-[#2F2A24] bg-[#141210] text-[#847A6C]"
             }`}
           >
             <span>{isFa ? "هشدار صوتی (Web Audio)" : "Sound Chimes"}</span>
@@ -136,24 +136,24 @@ export const AlertSettingsModal: React.FC<AlertSettingsModalProps> = ({
             type="button"
             onClick={onOpenAudioCustomizer}
             data-testid="modal-open-audio-customizer-btn"
-            className="w-full flex items-center justify-between rounded-md border border-slate-700 bg-[#0D131D] px-3 py-2 text-slate-200 hover:border-sky-500/60 hover:text-sky-200 transition-colors"
+            className="w-full flex items-center justify-between rounded-md border border-[#2F2A24] bg-[#141210] px-3 py-2 text-[#F2ECE1] hover:border-[#D4A44A]/60 hover:text-[#E2B862] transition-colors"
           >
             <span className="inline-flex items-center gap-2 font-medium">
-              <Music2 className="h-3.5 w-3.5 text-sky-400" />
+              <Music2 className="h-3.5 w-3.5 text-[#D4A44A]" />
               {isFa
                 ? "شخصی‌سازی زنگ‌ها و فرکانس هشدار صوتی"
                 : "Customize Chime Tones & Frequencies"}
             </span>
-            <span className="font-mono text-[10.5px] text-sky-300">
+            <span className="font-mono text-[10.5px] text-[#E2B862]">
               {isFa ? "باز کردن" : "Configure"}
             </span>
           </button>
         )}
 
         {/* Smart Filters */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 rounded-md border border-slate-800 bg-[#0D131D] p-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 rounded-md border border-[#2F2A24] bg-[#141210] p-3">
           <label className="space-y-1">
-            <span className="block text-[11px] text-slate-400">
+            <span className="block text-[11px] text-[#847A6C]">
               {isFa ? "حداقل سطح هم‌گرایی" : "Minimum Tier"}
             </span>
             <select
@@ -165,7 +165,7 @@ export const AlertSettingsModal: React.FC<AlertSettingsModalProps> = ({
                   minTier: e.target.value as NotificationSettings["minTier"],
                 })
               }
-              className="w-full rounded border border-slate-700 bg-[#111722] px-2 py-1.5 text-xs text-slate-100"
+              className="w-full rounded border border-[#2F2A24] bg-[#1A1816] px-2 py-1.5 text-xs text-[#F2ECE1]"
             >
               <option value="TIER_1_ONLY">{isFa ? "فقط سطح ۱ (Tier 1)" : "Tier 1 Only"}</option>
               <option value="TIER_1_AND_2">
@@ -175,7 +175,7 @@ export const AlertSettingsModal: React.FC<AlertSettingsModalProps> = ({
           </label>
 
           <label className="space-y-1">
-            <span className="block text-[11px] text-slate-400">
+            <span className="block text-[11px] text-[#847A6C]">
               {isFa ? "فیلتر سشن معاملاتی" : "Session Filter"}
             </span>
             <select
@@ -187,7 +187,7 @@ export const AlertSettingsModal: React.FC<AlertSettingsModalProps> = ({
                   sessionFilter: e.target.value as NotificationSettings["sessionFilter"],
                 })
               }
-              className="w-full rounded border border-slate-700 bg-[#111722] px-2 py-1.5 text-xs text-slate-100"
+              className="w-full rounded border border-[#2F2A24] bg-[#1A1816] px-2 py-1.5 text-xs text-[#F2ECE1]"
             >
               <option value="LONDON_NY_ONLY">
                 {isFa ? "فقط سشن لندن/نیویورک" : "London / NY Only"}
@@ -197,7 +197,7 @@ export const AlertSettingsModal: React.FC<AlertSettingsModalProps> = ({
           </label>
 
           <label className="space-y-1">
-            <span className="block text-[11px] text-slate-400">
+            <span className="block text-[11px] text-[#847A6C]">
               {isFa ? "فاصله تکرار ناحیه" : "Zone Cooldown"}
             </span>
             <select
@@ -208,7 +208,7 @@ export const AlertSettingsModal: React.FC<AlertSettingsModalProps> = ({
                   cooldownMinutes: Number(e.target.value) || 30,
                 })
               }
-              className="w-full rounded border border-slate-700 bg-[#111722] px-2 py-1.5 text-xs text-slate-100"
+              className="w-full rounded border border-[#2F2A24] bg-[#1A1816] px-2 py-1.5 text-xs text-[#F2ECE1]"
             >
               <option value={15}>15 min</option>
               <option value={30}>30 min</option>
@@ -217,14 +217,14 @@ export const AlertSettingsModal: React.FC<AlertSettingsModalProps> = ({
           </label>
         </div>
 
-        <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+        <label className="flex items-center gap-2 text-xs text-[#A69B8A] cursor-pointer">
           <input
             type="checkbox"
             checked={settings.bearishReversalOverride}
             onChange={(e) =>
               onUpdateSettings({ ...settings, bearishReversalOverride: e.target.checked })
             }
-            className="rounded border-slate-600 bg-slate-900 text-rose-500"
+            className="rounded border-[#2F2A24] bg-[#121110] accent-[#C85A4E]"
           />
           <span>
             {isFa
@@ -234,10 +234,10 @@ export const AlertSettingsModal: React.FC<AlertSettingsModalProps> = ({
         </label>
 
         {/* Read-Only Telegram / Webhook Message Preview */}
-        <div className="space-y-1.5 rounded-md border border-slate-800 bg-[#0D131D] p-3">
+        <div className="space-y-1.5 rounded-md border border-[#2F2A24] bg-[#141210] p-3">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 font-semibold text-slate-200">
-              <Send className="h-3.5 w-3.5 text-sky-400" />
+            <div className="flex items-center gap-1.5 font-semibold text-[#F2ECE1]">
+              <Send className="h-3.5 w-3.5 text-[#D4A44A]" />
               <span>
                 {isFa ? "پیش‌نمایش پیام تلگرام (فقط‌خواندنی)" : "Read-Only Telegram Dispatch Preview"}
               </span>
@@ -245,20 +245,20 @@ export const AlertSettingsModal: React.FC<AlertSettingsModalProps> = ({
             <button
               type="button"
               onClick={() => void handleCopyPreview()}
-              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#111722] px-2 py-0.5 text-[11px] text-slate-300 hover:text-white"
+              className="inline-flex items-center gap-1 rounded border border-[#2F2A24] bg-[#1A1816] px-2 py-0.5 text-[11px] text-[#A69B8A] hover:text-[#F2ECE1]"
             >
-              {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+              {copied ? <Check className="h-3 w-3 text-[#2F9E7F]" /> : <Copy className="h-3 w-3" />}
               <span>{copied ? (isFa ? "کپی شد" : "Copied") : isFa ? "کپی متن" : "Copy"}</span>
             </button>
           </div>
           <pre
             dir="ltr"
-            className="overflow-x-auto rounded border border-slate-800/80 bg-[#0B0F14] p-2.5 text-[11px] font-mono text-slate-300 whitespace-pre-wrap"
+            className="overflow-x-auto rounded border border-[#2F2A24] bg-[#121110] p-2.5 text-[11px] font-mono text-[#A69B8A] whitespace-pre-wrap"
           >
             {previewText}
           </pre>
-          <p className="text-[10px] text-slate-500 flex items-center gap-1">
-            <ShieldCheck className="h-3 w-3 text-emerald-400 shrink-0" />
+          <p className="text-[10px] text-[#847A6C] flex items-center gap-1">
+            <ShieldCheck className="h-3 w-3 text-[#2F9E7F] shrink-0" />
             <span>
               {isFa
                 ? "حالت کاملاً فقط‌خواندنی: هیچ کلید خصوصی صرافی یا سفارش‌گذاری خودکار وجود ندارد."
@@ -271,14 +271,14 @@ export const AlertSettingsModal: React.FC<AlertSettingsModalProps> = ({
           <button
             type="button"
             onClick={onSendTestAlert}
-            className="rounded-md border border-sky-500/50 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-500/25"
+            className="rounded-md border border-[#D4A44A]/50 bg-[#D4A44A]/15 px-3 py-1.5 text-xs font-medium text-[#E2B862] hover:bg-[#D4A44A]/25"
           >
             {isFa ? "ارسال هشدار آزمایشی" : "Send Test Desktop Alert"}
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md bg-amber-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+            className="rounded-md bg-[#D4A44A] px-4 py-1.5 text-xs font-semibold text-[#121110] hover:bg-[#E2B862]"
           >
             {isFa ? "ذخیره و بستن" : "Done"}
           </button>
