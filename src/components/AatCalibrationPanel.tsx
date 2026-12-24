@@ -19,7 +19,7 @@ import {
   type AatLearningControlMode,
   type AatStatusPayload,
 } from "../aat/types";
-import { promoteAatChallenger, updateAatSettings } from "../lib/aatApi";
+import { promoteAatChallenger, resetAatDrift, updateAatSettings } from "../lib/aatApi";
 import { fetchArenaState } from "../lib/arenaApi";
 import type { ArenaStatePayload } from "../quant/arenaTypes";
 
@@ -499,9 +499,28 @@ export const AatCalibrationPanel: React.FC<AatCalibrationPanelProps> = ({
         )}
 
         {status.learningDegradedReason && (
-          <div className="text-[11px] text-rm-amber-ink">
-            {isFa ? "دلیل وضعیت فعلی:" : "Current reason:"}{" "}
-            <span dir="ltr" className="font-mono">{status.learningDegradedReason}</span>
+          <div className="space-y-2 rounded-md border border-rm-amber/30 bg-rm-amber/10 p-3">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="text-xs text-rm-amber-ink">
+                <span className="font-semibold">{isFa ? "دلیل وضعیت فعلی:" : "Current reason:"}</span>{" "}
+                <span dir="ltr" className="font-mono">{status.learningDegradedReason}</span>
+              </div>
+              <button
+                type="button"
+                data-testid="cal-reset-drift-btn"
+                onClick={async () => {
+                  try {
+                    const updated = await resetAatDrift();
+                    onStatusChange(updated);
+                  } catch (e) {
+                    console.error(e);
+                  }
+                }}
+                className="rounded border border-rm-amber/50 bg-rm-elevated px-2.5 py-1 text-xs font-semibold text-rm-ink hover:border-rm-accent transition-colors whitespace-nowrap shrink-0"
+              >
+                {isFa ? "بازنشانی مبنا و ادامه یادگیری" : "Reset Drift Baseline & Resume"}
+              </button>
+            </div>
           </div>
         )}
       </section>

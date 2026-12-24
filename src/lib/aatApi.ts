@@ -68,6 +68,14 @@ export async function resumeAatAgent(): Promise<AatStatusPayload> {
   return data.status;
 }
 
+export async function resetAatDrift(): Promise<AatStatusPayload> {
+  const res = await apiFetch("/api/v1/agent/reset-drift", { method: "POST" });
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; status?: AatStatusPayload; error?: string };
+  if (!res.ok || !data.status) throw new Error(data.error || "Failed to reset drift baseline.");
+  markServerDirty();
+  return data.status;
+}
+
 export async function setAatKillSwitch(action: "ENGAGE" | "CLEAR", reason?: string): Promise<{ ok: boolean; message: string; status: AatStatusPayload }> {
   const res = await apiFetch("/api/v1/agent/kill-switch", {
     method: "POST",

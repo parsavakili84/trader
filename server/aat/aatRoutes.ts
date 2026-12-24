@@ -252,7 +252,7 @@ function validateSettingsBody(body: unknown): { ok: true; value: Partial<AatConf
     }
     const cal = rawCal as Record<string, unknown>;
     const calNumericBounds: Record<string, [number, number]> = {
-      psiPauseThreshold: [0.05, 5.0],
+      psiPauseThreshold: [0.25, 5.0],
       psiResumeThreshold: [0.01, 5.0],
       psiRefWindowBars: [40, 400],
       psiCurWindowBars: [8, 120],
@@ -454,6 +454,16 @@ export function registerAatRoutes(
       res.json({ ok: true, status: await service.pause(accountId) });
     } catch (err) {
       handleAatError(res, err, "Failed to pause AAT.");
+    }
+  });
+
+  app.post("/api/v1/agent/reset-drift", authGate.requireCsrfOrigin, authGate.requireFullAuth, async (req: Request, res: Response) => {
+    const accountId = resolveAccountOrReject(req, res);
+    if (!accountId || !checkRateLimit(req, res, "aat-control", 20, 60_000)) return;
+    try {
+      res.json({ ok: true, status: await service.resetDriftBaseline(accountId) });
+    } catch (err) {
+      handleAatError(res, err, "Failed to reset drift baseline.");
     }
   });
 

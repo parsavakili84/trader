@@ -519,6 +519,16 @@ export class AatService {
     });
   }
 
+  async resetDriftBaseline(accountId: string): Promise<AatStatusPayload> {
+    const ctx = await this.ensureRecovered(accountId);
+    this.assertReadyForMutation(ctx);
+    ctx.engine.rebaselinePsiReference();
+    ctx.dirty = true;
+    await this.persistEngineState(ctx);
+    ctx.dirty = false;
+    return await this.getStatusPayload(accountId);
+  }
+
   async getPortfolio(accountId: string) {
     const ctx = await this.ensureRecovered(accountId);
     this.assertReadyForMutation(ctx);

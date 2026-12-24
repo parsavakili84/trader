@@ -175,7 +175,7 @@ export function sanitizeLearningCalibration(
     return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
   };
   const src = input ?? {};
-  const psiPauseThreshold = r4(num(src.psiPauseThreshold, 0.05, 5.0, current.psiPauseThreshold));
+  const psiPauseThreshold = r4(num(src.psiPauseThreshold, 0.25, 5.0, current.psiPauseThreshold));
   const psiResumeThreshold = r4(
     Math.min(psiPauseThreshold, num(src.psiResumeThreshold, 0.01, psiPauseThreshold, current.psiResumeThreshold))
   );
@@ -404,6 +404,7 @@ export class AutonomousTraderEngine {
   public relativeStrengthRanking: RelativeStrengthRankItem[] = [];
   public calibrationReport: CalibrationReport | null = null;
   public driftPsi = 0;
+  public psiPausedConsecutiveCycles = 0;
   public validationReport: MonteCarloStressResult | null = null;
   public featureReturnRef: number[] = [];
   public featureReturnCur: number[] = [];
@@ -531,6 +532,31 @@ export class AutonomousTraderEngine {
     return raw;
   }
 
+  public rebaselinePsiReference(): void {
+    if (this.featureReturnCur.length >= 8) {
+      this.featureReturnRef = [...this.featureReturnCur];
+    } else if (this.featureReturnRef.length === 0 && this.featureReturnCur.length > 0) {
+      this.featureReturnRef = [...this.featureReturnCur];
+    }
+    this.driftPsi = 0;
+    this.psiPausedConsecutiveCycles = 0;
+    this.learningDegraded = false;
+    this.learningDegradedReason = null;
+    const curLr = this.config.learningCalibration?.mlpChampionLr ?? 0.0035;
+    if (this.config.learningCalibration) {
+      this.config.learningCalibration.mlpChampionLr = Math.max(0.0005, r4(curLr * 0.9));
+    }
+    this.emitNotification({
+      dedupeKey: `psi-rebaseline-${Date.now()}`,
+      category: "MODEL_DEGRADED",
+      severity: "INFO",
+      titleEn: "PSI Drift Baseline Reset & Learning Resumed",
+      titleFa: "بازنشانی مبنای انحراف و ادامه یادگیری",
+      bodyEn: "Market feature baseline was re-calibrated. Online MLP learning is active again.",
+      bodyFa: "مبنای انحراف ویژگی‌های بازار کالیبره مجدد شد. یادگیری آنلاین MLP از سر گرفته شد.",
+    });
+  }
+
   public reevaluateLearningState(): void {
     const cal = this.getEffectiveLearningCalibration();
     if (cal.learningControlMode === "MANUAL") {
@@ -547,17 +573,25 @@ export class AutonomousTraderEngine {
 
     if (!cal.autoPauseOnDriftEnabled) {
       this.learningDegraded = false;
+      this.psiPausedConsecutiveCycles = 0;
       this.learningDegradedReason = null;
       return;
     }
 
     if (this.driftPsi >= cal.psiPauseThreshold) {
       this.learningDegraded = true;
+      this.psiPausedConsecutiveCycles++;
+      if (this.psiPausedConsecutiveCycles >= 24) {
+        this.rebaselinePsiReference();
+        return;
+      }
       this.learningDegradedReason = `Severe distribution shift detected (PSI=${this.driftPsi.toFixed(2)} >= ${cal.psiPauseThreshold.toFixed(2)}); online MLP updates paused.`;
     } else if (this.learningDegraded && this.driftPsi < cal.psiResumeThreshold) {
       this.learningDegraded = false;
+      this.psiPausedConsecutiveCycles = 0;
       this.learningDegradedReason = null;
     } else if (!this.learningDegraded) {
+      this.psiPausedConsecutiveCycles = 0;
       this.learningDegradedReason = null;
     }
   }
