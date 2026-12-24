@@ -1,6 +1,30 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+@theme inline {
+  --color-rm-canvas: var(--bg-canvas);
+  --color-rm-sidebar: var(--bg-sidebar);
+  --color-rm-header: var(--bg-header);
+  --color-rm-surface: var(--bg-surface);
+  --color-rm-elevated: var(--bg-elevated);
+  --color-rm-input: var(--bg-input);
+  --color-rm-border: var(--border-hairline);
+  --color-rm-border-strong: var(--border-strong);
+  --color-rm-ink: var(--text-primary);
+  --color-rm-body: var(--text-body);
+  --color-rm-muted: var(--text-muted);
+  --color-rm-subtle: var(--text-subtle);
+  --color-rm-accent: var(--accent-primary);
+  --color-rm-accent-hover: var(--accent-hover);
+  --color-rm-accent-contrast: var(--accent-contrast);
+  --color-rm-jade: var(--accent-jade);
+  --color-rm-jade-ink: var(--accent-jade-ink);
+  --color-rm-amber: var(--accent-amber);
+  --color-rm-amber-ink: var(--accent-amber-ink);
+  --color-rm-crimson: var(--accent-crimson);
+  --color-rm-crimson-ink: var(--accent-crimson-ink);
+}
+
 @layer base {
   :root {
     color-scheme: dark;
@@ -9,16 +33,28 @@
     --font-mono: "IBM Plex Mono", "Cascadia Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
 
     --bg-canvas: #121110;
+    --bg-sidebar: #161412;
+    --bg-header: #141210;
     --bg-surface: #1A1816;
     --bg-elevated: #221F1C;
+    --bg-input: #121110;
     --border-hairline: #2F2A24;
+    --border-strong: #453E35;
     --text-primary: #F2ECE1;
+    --text-body: #E7E0D3;
     --text-muted: #A69B8A;
+    --text-subtle: #847A6C;
+    --accent-primary: #D4A44A;
+    --accent-hover: #E2B862;
+    --accent-contrast: #121110;
     --accent-gold: #D4A44A;
     --accent-gold-hover: #E2B862;
     --accent-jade: #2F9E7F;
+    --accent-jade-ink: #6FD4B8;
     --accent-amber: #D18A3B;
+    --accent-amber-ink: #E5B87A;
     --accent-crimson: #C85A4E;
+    --accent-crimson-ink: #E59288;
   }
 
   html,
@@ -61,7 +97,7 @@
   input:focus-visible,
   select:focus-visible,
   a:focus-visible {
-    outline: 2px solid var(--accent-gold);
+    outline: 2px solid var(--accent-primary);
     outline-offset: 2px;
   }
 

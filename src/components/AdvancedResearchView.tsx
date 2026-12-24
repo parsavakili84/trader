@@ -37,7 +37,7 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
   return (
     <div className="space-y-4" data-testid="advanced-research-view">
       {/* Sub-navigation bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2F2A24] pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rm-border pb-3">
         <div className="flex flex-wrap items-center gap-1.5" role="tablist">
           {[
             { id: "outcomes" as const, label: "Outcomes & Calibration" },
@@ -53,8 +53,8 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
               data-testid={`research-tab-${tab.id}`}
               className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
                 subTab === tab.id
-                  ? "border-[#D4A44A] bg-[#D4A44A]/15 text-[#E2B862]"
-                  : "border-[#2F2A24] bg-[#1A1816] text-[#A69B8A] hover:border-[#3D362E] hover:text-[#F2ECE1]"
+                  ? "border-rm-accent bg-rm-accent/15 text-rm-accent-hover"
+                  : "border-rm-border bg-rm-surface text-rm-muted hover:border-rm-border-strong hover:text-rm-ink"
               }`}
             >
               {tab.label}
@@ -62,13 +62,13 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
           ))}
         </div>
 
-        <div className="text-xs font-mono tabular-nums text-[#A69B8A]">
-          Unique Alerts: <span className="text-[#F2ECE1]">{research.uniqueAlertsCount}</span>
-          <span className="mx-2 text-[#5A5045]">·</span>
-          Horizon Rows: <span className="text-[#F2ECE1]">{research.horizonRowsCount}</span>
-          <span className="mx-2 text-[#5A5045]">·</span>
+        <div className="text-xs font-mono tabular-nums text-rm-muted">
+          Unique Alerts: <span className="text-rm-ink">{research.uniqueAlertsCount}</span>
+          <span className="mx-2 text-rm-border-strong">·</span>
+          Horizon Rows: <span className="text-rm-ink">{research.horizonRowsCount}</span>
+          <span className="mx-2 text-rm-border-strong">·</span>
           Excluded (Pending/Gap):{" "}
-          <span className="text-[#E5B87A]">{research.excludedPendingOrGapCount}</span>
+          <span className="text-rm-amber-ink">{research.excludedPendingOrGapCount}</span>
         </div>
       </div>
 
@@ -77,52 +77,52 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
         <div className="space-y-4">
           {/* Top KPI Strip */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4">
-              <div className="text-xs text-[#A69B8A]">Unique Historical Alerts</div>
-              <div className="mt-1 text-2xl font-semibold font-mono tabular-nums text-[#F2ECE1]">
+            <div className="rounded-lg border border-rm-border bg-rm-surface p-4">
+              <div className="text-xs text-rm-muted">Unique Historical Alerts</div>
+              <div className="mt-1 text-2xl font-semibold font-mono tabular-nums text-rm-ink">
                 {research.uniqueAlertsCount}
               </div>
-              <div className="mt-1 text-[11px] text-[#A69B8A]">
+              <div className="mt-1 text-[11px] text-rm-muted">
                 Separated from {research.horizonRowsCount} total horizon rows (4/12/24 bars)
               </div>
             </div>
 
-            <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4">
-              <div className="text-xs text-[#A69B8A]">Control Group Lift (12-bar)</div>
+            <div className="rounded-lg border border-rm-border bg-rm-surface p-4">
+              <div className="text-xs text-rm-muted">Control Group Lift (12-bar)</div>
               <div
                 className={`mt-1 text-2xl font-semibold font-mono tabular-nums ${
-                  research.controlLift.liftPctPoints >= 0 ? "text-[#2F9E7F]" : "text-[#C85A4E]"
+                  research.controlLift.liftPctPoints >= 0 ? "text-rm-jade" : "text-rm-crimson"
                 }`}
               >
                 {research.controlLift.liftPctPoints >= 0 ? "+" : ""}
                 {research.controlLift.liftPctPoints.toFixed(1)} pp
               </div>
-              <div className="mt-1 text-[11px] text-[#A69B8A] font-mono tabular-nums">
+              <div className="mt-1 text-[11px] text-rm-muted font-mono tabular-nums">
                 Alerts {fmtPct(research.controlLift.alertWilson.rate)} vs NO_ALERT{" "}
                 {fmtPct(research.controlLift.controlWilson.rate)} (N={research.controlLift.controlSamples})
               </div>
             </div>
 
-            <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4">
-              <div className="text-xs text-[#A69B8A]">Brier Score / ECE</div>
-              <div className="mt-1 text-2xl font-semibold font-mono tabular-nums text-[#F2ECE1]">
+            <div className="rounded-lg border border-rm-border bg-rm-surface p-4">
+              <div className="text-xs text-rm-muted">Brier Score / ECE</div>
+              <div className="mt-1 text-2xl font-semibold font-mono tabular-nums text-rm-ink">
                 {research.brierScore.toFixed(3)}{" "}
-                <span className="text-sm font-normal text-[#A69B8A]">
+                <span className="text-sm font-normal text-rm-muted">
                   / {research.ece.toFixed(3)}
                 </span>
               </div>
-              <div className="mt-1 text-[11px] text-[#A69B8A]">
+              <div className="mt-1 text-[11px] text-rm-muted">
                 Lower is better · 0.25 = uninformative coin-flip baseline
               </div>
             </div>
 
-            <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4">
-              <div className="text-xs text-[#A69B8A]">Expectancy vs Control (R)</div>
-              <div className="mt-1 text-2xl font-semibold font-mono tabular-nums text-[#F2ECE1]">
+            <div className="rounded-lg border border-rm-border bg-rm-surface p-4">
+              <div className="text-xs text-rm-muted">Expectancy vs Control (R)</div>
+              <div className="mt-1 text-2xl font-semibold font-mono tabular-nums text-rm-ink">
                 {research.controlLift.alertAvgExpectancyR >= 0 ? "+" : ""}
                 {research.controlLift.alertAvgExpectancyR.toFixed(2)}R
               </div>
-              <div className="mt-1 text-[11px] text-[#A69B8A] font-mono tabular-nums">
+              <div className="mt-1 text-[11px] text-rm-muted font-mono tabular-nums">
                 NO_ALERT baseline:{" "}
                 {research.controlLift.controlAvgExpectancyR >= 0 ? "+" : ""}
                 {research.controlLift.controlAvgExpectancyR.toFixed(2)}R · adverse_first
@@ -133,14 +133,14 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
           {/* MFE / MAE Horizon Table + Calibration Reliability Diagram */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             {/* Horizon MFE / MAE + Wilson CI Table */}
-            <section className="lg:col-span-7 rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-3">
+            <section className="lg:col-span-7 rounded-lg border border-rm-border bg-rm-surface p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-semibold text-[#F2ECE1]">
+                  <h3 className="text-sm font-semibold text-rm-ink">
                     Outcome Tracker (<GlossaryTerm term="MFE / MAE" /> &amp; Wilson 95% CI)
                   </h3>
-                  <p className="text-xs text-[#A69B8A] mt-0.5">
-                    Conservative <code className="font-mono text-[#E7E0D3]">adverse_first</code>{" "}
+                  <p className="text-xs text-rm-muted mt-0.5">
+                    Conservative <code className="font-mono text-rm-body">adverse_first</code>{" "}
                     tie-breaking. PENDING and INCOMPLETE_GAP rows are excluded from precision denominators.
                   </p>
                 </div>
@@ -149,7 +149,7 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs font-mono tabular-nums">
                   <thead>
-                    <tr className="border-b border-[#2F2A24] text-[#A69B8A] font-sans">
+                    <tr className="border-b border-rm-border text-rm-muted font-sans">
                       <th className="py-2 pr-3 font-medium">Horizon</th>
                       <th className="py-2 pr-3 font-medium">Resolved N</th>
                       <th className="py-2 pr-3 font-medium">1R Hit Rate</th>
@@ -159,24 +159,24 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
                       <th className="py-2 font-medium">Median MAE</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#2F2A24]/70">
+                  <tbody className="divide-y divide-rm-border/70">
                     {research.horizonStats.map((h) => (
-                      <tr key={h.horizonBars} className="text-[#E7E0D3]">
-                        <td className="py-2.5 pr-3 font-semibold text-[#E2B862]">
+                      <tr key={h.horizonBars} className="text-rm-body">
+                        <td className="py-2.5 pr-3 font-semibold text-rm-accent-hover">
                           {h.horizonBars} bars
                         </td>
                         <td className="py-2.5 pr-3">{h.wilson.n}</td>
-                        <td className="py-2.5 pr-3 text-[#6FD4B8]">
+                        <td className="py-2.5 pr-3 text-rm-jade-ink">
                           {fmtPct(h.wilson.rate)}
                         </td>
-                        <td className="py-2.5 pr-3 text-[#E7E0D3]">
+                        <td className="py-2.5 pr-3 text-rm-body">
                           [{fmtPct(h.wilson.low)}, {fmtPct(h.wilson.high)}]
                         </td>
                         <td className="py-2.5 pr-3">{fmtPct(h.win2RRate)}</td>
-                        <td className="py-2.5 pr-3 text-[#2F9E7F]">
+                        <td className="py-2.5 pr-3 text-rm-jade">
                           +{h.medianMfeR.toFixed(2)}R
                         </td>
-                        <td className="py-2.5 text-[#C85A4E]">-{h.medianMaeR.toFixed(2)}R</td>
+                        <td className="py-2.5 text-rm-crimson">-{h.medianMaeR.toFixed(2)}R</td>
                       </tr>
                     ))}
                   </tbody>
@@ -184,13 +184,13 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
               </div>
 
               {/* Recent Horizon Outcomes Table */}
-              <div className="pt-2 border-t border-[#2F2A24]/80">
-                <h4 className="text-xs font-semibold text-[#E7E0D3] mb-2">
+              <div className="pt-2 border-t border-rm-border/80">
+                <h4 className="text-xs font-semibold text-rm-body mb-2">
                   Recent Horizon Rows (Latest 12 Evaluated)
                 </h4>
                 <div className="max-h-52 overflow-y-auto">
                   <table className="w-full text-left text-[11px] font-mono tabular-nums">
-                    <thead className="sticky top-0 bg-[#1A1816] border-b border-[#2F2A24] text-[#A69B8A] font-sans">
+                    <thead className="sticky top-0 bg-rm-surface border-b border-rm-border text-rm-muted font-sans">
                       <tr>
                         <th className="py-1.5 pr-2 font-medium">Alert UTC</th>
                         <th className="py-1.5 pr-2 font-medium">Dir</th>
@@ -200,30 +200,30 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
                         <th className="py-1.5 font-medium">Status</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#2F2A24]/50">
+                    <tbody className="divide-y divide-rm-border/50">
                       {research.outcomes.slice(-12).reverse().map((row, idx) => (
-                        <tr key={`${row.alertId}-${row.horizonBars}-${idx}`} className="text-[#E7E0D3]">
+                        <tr key={`${row.alertId}-${row.horizonBars}-${idx}`} className="text-rm-body">
                           <td className="py-1.5 pr-2">{fmtUtcShort(row.alertTime)}</td>
                           <td
                             className={`py-1.5 pr-2 ${
-                              row.direction === "BULLISH" ? "text-[#2F9E7F]" : "text-[#C85A4E]"
+                              row.direction === "BULLISH" ? "text-rm-jade" : "text-rm-crimson"
                             }`}
                           >
                             {row.direction}
                           </td>
                           <td className="py-1.5 pr-2">{row.horizonBars}b</td>
-                          <td className="py-1.5 pr-2 text-[#6FD4B8]">+{row.mfeR.toFixed(2)}R</td>
-                          <td className="py-1.5 pr-2 text-[#E59288]">-{row.maeR.toFixed(2)}R</td>
+                          <td className="py-1.5 pr-2 text-rm-jade-ink">+{row.mfeR.toFixed(2)}R</td>
+                          <td className="py-1.5 pr-2 text-rm-crimson-ink">-{row.maeR.toFixed(2)}R</td>
                           <td className="py-1.5">
                             <span
                               className={
                                 row.status.startsWith("WIN")
-                                  ? "text-[#2F9E7F]"
+                                  ? "text-rm-jade"
                                   : row.status === "LOSS_INVALIDATED"
-                                    ? "text-[#C85A4E]"
+                                    ? "text-rm-crimson"
                                     : row.status === "PENDING" || row.status === "INCOMPLETE_GAP"
-                                      ? "text-[#E5B87A]"
-                                      : "text-[#A69B8A]"
+                                      ? "text-rm-amber-ink"
+                                      : "text-rm-muted"
                               }
                             >
                               {row.status}
@@ -238,17 +238,17 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
             </section>
 
             {/* SVG Calibration Reliability Diagram */}
-            <section className="lg:col-span-5 rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-3">
+            <section className="lg:col-span-5 rounded-lg border border-rm-border bg-rm-surface p-4 space-y-3">
               <div>
-                <h3 className="text-sm font-semibold text-[#F2ECE1]">
+                <h3 className="text-sm font-semibold text-rm-ink">
                   Calibration Reliability Diagram
                 </h3>
-                <p className="text-xs text-[#A69B8A] mt-0.5">
+                <p className="text-xs text-rm-muted mt-0.5">
                   Predicted confidence vs observed 12-bar hit rate with Wilson 95% error bars.
                 </p>
               </div>
 
-              <div className="rounded-md border border-[#2F2A24] bg-[#121110] p-3">
+              <div className="rounded-md border border-rm-border bg-rm-canvas p-3">
                 <svg
                   viewBox="0 0 320 230"
                   className="w-full h-56"
@@ -262,7 +262,7 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
                     width="260"
                     height="180"
                     fill="none"
-                    stroke="#2F2A24"
+                    stroke="var(--border-hairline)"
                     strokeWidth="1"
                   />
                   {/* Grid + labels */}
@@ -276,14 +276,14 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
                           y1={y}
                           x2="302"
                           y2={y}
-                          stroke="#221F1C"
+                          stroke="var(--bg-elevated)"
                           strokeWidth="1"
                         />
                         <text
                           x="36"
                           y={y + 3}
                           textAnchor="end"
-                          fill="#847A6C"
+                          fill="var(--text-subtle)"
                           fontSize="9"
                           fontFamily="IBM Plex Mono, monospace"
                         >
@@ -293,7 +293,7 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
                           x={x}
                           y="208"
                           textAnchor="middle"
-                          fill="#847A6C"
+                          fill="var(--text-subtle)"
                           fontSize="9"
                           fontFamily="IBM Plex Mono, monospace"
                         >
@@ -309,7 +309,7 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
                     y1="194"
                     x2="302"
                     y2="14"
-                    stroke="#5A5045"
+                    stroke="var(--border-strong)"
                     strokeWidth="1.2"
                     strokeDasharray="4 4"
                   />
@@ -329,7 +329,7 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
                             y1={yHigh}
                             x2={cx}
                             y2={yLow}
-                            stroke="#D4A44A"
+                            stroke="var(--accent-primary)"
                             strokeWidth="1.5"
                             opacity="0.7"
                           />
@@ -338,7 +338,7 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
                             y1={yHigh}
                             x2={cx + 4}
                             y2={yHigh}
-                            stroke="#D4A44A"
+                            stroke="var(--accent-primary)"
                             strokeWidth="1.2"
                           />
                           <line
@@ -346,10 +346,10 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
                             y1={yLow}
                             x2={cx + 4}
                             y2={yLow}
-                            stroke="#D4A44A"
+                            stroke="var(--accent-primary)"
                             strokeWidth="1.2"
                           />
-                          <circle cx={cx} cy={cy} r="4" fill="#D4A44A" stroke="#121110" strokeWidth="1.5" />
+                          <circle cx={cx} cy={cy} r="4" fill="var(--accent-primary)" stroke="var(--bg-canvas)" strokeWidth="1.5" />
                         </g>
                       );
                     })}
@@ -358,7 +358,7 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
                     x="172"
                     y="224"
                     textAnchor="middle"
-                    fill="#A69B8A"
+                    fill="var(--text-muted)"
                     fontSize="10"
                   >
                     Predicted Probability Bin
@@ -369,16 +369,16 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-[11px] font-mono tabular-nums">
                   <thead>
-                    <tr className="border-b border-[#2F2A24] text-[#A69B8A] font-sans">
+                    <tr className="border-b border-rm-border text-rm-muted font-sans">
                       <th className="py-1.5 pr-2 font-medium">Bin</th>
                       <th className="py-1.5 pr-2 font-medium">N</th>
                       <th className="py-1.5 pr-2 font-medium">Pred</th>
                       <th className="py-1.5 font-medium">Observed (95% CI)</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#2F2A24]/60">
+                  <tbody className="divide-y divide-rm-border/60">
                     {research.calibrationBins.map((b) => (
-                      <tr key={b.label} className="text-[#E7E0D3]">
+                      <tr key={b.label} className="text-rm-body">
                         <td className="py-1.5 pr-2">{b.label}</td>
                         <td className="py-1.5 pr-2">{b.n}</td>
                         <td className="py-1.5 pr-2">
@@ -403,16 +403,16 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
       {subTab === "regime" && (
         <div className="space-y-4">
           {/* Active Regime Summary */}
-          <section className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4">
+          <section className="rounded-lg border border-rm-border bg-rm-surface p-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <div className="text-xs text-[#A69B8A]">Active Hysteresis Regime</div>
+                <div className="text-xs text-rm-muted">Active Hysteresis Regime</div>
                 <div className="mt-1 flex flex-wrap items-center gap-2.5">
-                  <span className="text-lg font-semibold font-mono text-[#E2B862]">
+                  <span className="text-lg font-semibold font-mono text-rm-accent-hover">
                     {regime.current}
                   </span>
                   {regime.lowLiqChop && (
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#E5B87A]">
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-rm-amber-ink">
                       <AlertTriangle className="h-3.5 w-3.5" />
                       LOW_LIQ_CHOP ACTIVE
                     </span>
@@ -420,25 +420,25 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-mono tabular-nums text-[#E7E0D3]">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-mono tabular-nums text-rm-body">
                 <div>
-                  <span className="text-[#A69B8A] font-sans block text-[11px]">Hysteresis Streak</span>
+                  <span className="text-rm-muted font-sans block text-[11px]">Hysteresis Streak</span>
                   {regime.barsInRegime} bars (min {regime.hysteresisThreshold})
                 </div>
                 <div>
-                  <span className="text-[#A69B8A] font-sans block text-[11px]">ADX(14)</span>
+                  <span className="text-rm-muted font-sans block text-[11px]">ADX(14)</span>
                   {regime.adx.toFixed(1)}
                 </div>
                 <div>
-                  <span className="text-[#A69B8A] font-sans block text-[11px]">RVOL(20)</span>
+                  <span className="text-rm-muted font-sans block text-[11px]">RVOL(20)</span>
                   {regime.rvol.toFixed(2)}x
                 </div>
                 <div>
-                  <span className="text-[#A69B8A] font-sans block text-[11px]">ATR Z-Score</span>
+                  <span className="text-rm-muted font-sans block text-[11px]">ATR Z-Score</span>
                   {regime.atrZScore.toFixed(2)}σ
                 </div>
                 <div>
-                  <span className="text-[#A69B8A] font-sans block text-[11px]">BB/KC Squeeze</span>
+                  <span className="text-rm-muted font-sans block text-[11px]">BB/KC Squeeze</span>
                   {regime.squeezeActive ? "Active" : "Inactive"}
                 </div>
               </div>
@@ -446,13 +446,13 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
           </section>
 
           {/* Regime Compatibility Matrix */}
-          <section className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-3">
+          <section className="rounded-lg border border-rm-border bg-rm-surface p-4 space-y-3">
             <div>
-              <h3 className="text-sm font-semibold text-[#F2ECE1]">
+              <h3 className="text-sm font-semibold text-rm-ink">
                 Regime Compatibility Matrix
               </h3>
-              <p className="text-xs text-[#A69B8A] mt-0.5">
-                Active regime column (<span className="font-mono text-[#E2B862]">{regime.current}</span>) is
+              <p className="text-xs text-rm-muted mt-0.5">
+                Active regime column (<span className="font-mono text-rm-accent-hover">{regime.current}</span>) is
                 highlighted. Avoid classes historically produce higher adverse excursion in mismatched regimes.
               </p>
             </div>
@@ -460,13 +460,13 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-[#2F2A24] text-[#A69B8A]">
+                  <tr className="border-b border-rm-border text-rm-muted">
                     <th className="py-2 pr-3 font-medium">Strategy Archetype</th>
                     {REGIMES.map((r) => (
                       <th
                         key={r}
                         className={`py-2 px-2.5 font-mono text-[11px] font-medium ${
-                          r === regime.current ? "text-[#E2B862] bg-[#D4A44A]/10" : ""
+                          r === regime.current ? "text-rm-accent-hover bg-rm-accent/10" : ""
                         }`}
                       >
                         {r}
@@ -474,23 +474,23 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
                     ))}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#2F2A24]/70">
+                <tbody className="divide-y divide-rm-border/70">
                   {regime.compatibilityMatrix.map((row) => (
                     <tr key={row.strategy}>
-                      <td className="py-2.5 pr-3 font-medium text-[#E7E0D3]">{row.strategy}</td>
+                      <td className="py-2.5 pr-3 font-medium text-rm-body">{row.strategy}</td>
                       {REGIMES.map((r) => {
                         const fit = row.scores[r];
                         const color =
                           fit === "Aligned"
-                            ? "text-[#2F9E7F]"
+                            ? "text-rm-jade"
                             : fit === "Caution"
-                              ? "text-[#E5B87A]"
-                              : "text-[#C85A4E]";
+                              ? "text-rm-amber-ink"
+                              : "text-rm-crimson";
                         return (
                           <td
                             key={r}
                             className={`py-2.5 px-2.5 font-medium ${color} ${
-                              r === regime.current ? "bg-[#D4A44A]/10 font-semibold" : ""
+                              r === regime.current ? "bg-rm-accent/10 font-semibold" : ""
                             }`}
                           >
                             {fit}
@@ -505,18 +505,18 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
           </section>
 
           {/* Feature Drift Monitor (PSI) */}
-          <section className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-3">
+          <section className="rounded-lg border border-rm-border bg-rm-surface p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold text-[#F2ECE1]">
+                <h3 className="text-sm font-semibold text-rm-ink">
                   Feature Drift Monitor (<GlossaryTerm term="PSI" />)
                 </h3>
-                <p className="text-xs text-[#A69B8A] mt-0.5">
+                <p className="text-xs text-rm-muted mt-0.5">
                   Compares baseline historical window vs recent 60-bar distribution (&lt;0.10 Stable · 0.10–0.25 Moderate · ≥0.25 Drift Warning).
                 </p>
               </div>
-              <span className="text-xs font-mono tabular-nums text-[#E7E0D3]">
-                Max PSI: <strong className="text-[#F2ECE1]">{research.maxPsi.toFixed(3)}</strong>
+              <span className="text-xs font-mono tabular-nums text-rm-body">
+                Max PSI: <strong className="text-rm-ink">{research.maxPsi.toFixed(3)}</strong>
               </span>
             </div>
 
@@ -525,28 +525,28 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
                 const widthPct = Math.min(100, Math.max(4, (df.psi / 0.4) * 100));
                 const barColor =
                   df.status === "DRIFT"
-                    ? "bg-[#C85A4E]"
+                    ? "bg-rm-crimson"
                     : df.status === "MODERATE"
-                      ? "bg-[#D18A3B]"
-                      : "bg-[#2F9E7F]";
+                      ? "bg-rm-amber"
+                      : "bg-rm-jade";
                 const textColor =
                   df.status === "DRIFT"
-                    ? "text-[#C85A4E]"
+                    ? "text-rm-crimson"
                     : df.status === "MODERATE"
-                      ? "text-[#E5B87A]"
-                      : "text-[#2F9E7F]";
+                      ? "text-rm-amber-ink"
+                      : "text-rm-jade";
                 return (
                   <div key={df.feature} className="space-y-1">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="font-medium text-[#E7E0D3]">{df.feature}</span>
-                      <span className="font-mono tabular-nums text-[#A69B8A]">
+                      <span className="font-medium text-rm-body">{df.feature}</span>
+                      <span className="font-mono tabular-nums text-rm-muted">
                         Base {df.baselineMean.toFixed(3)} → Recent {df.recentMean.toFixed(3)} ·{" "}
                         <span className={`font-semibold ${textColor}`}>
                           PSI {df.psi.toFixed(3)} ({df.status})
                         </span>
                       </span>
                     </div>
-                    <div className="h-2 w-full rounded-xs bg-[#221F1C] overflow-hidden">
+                    <div className="h-2 w-full rounded-xs bg-rm-elevated overflow-hidden">
                       <div
                         className={`h-full ${barColor} transition-all`}
                         style={{ width: `${widthPct}%` }}
@@ -564,20 +564,20 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
       {subTab === "governance" && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           {/* Champion vs Shadow Conjunctive Gate Checklist */}
-          <section className="lg:col-span-7 rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-3">
+          <section className="lg:col-span-7 rounded-lg border border-rm-border bg-rm-surface p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold text-[#F2ECE1] flex items-center gap-1.5">
-                  <Shield className="h-4 w-4 text-[#D4A44A]" />
+                <h3 className="text-sm font-semibold text-rm-ink flex items-center gap-1.5">
+                  <Shield className="h-4 w-4 text-rm-accent" />
                   Champion vs. Shadow Conjunctive Gate Checklist
                 </h3>
-                <p className="text-xs text-[#A69B8A] mt-0.5">
+                <p className="text-xs text-rm-muted mt-0.5">
                   Read-only governance audit: all gates must pass conjunctively before any manual review. Auto-promotion is permanently disabled.
                 </p>
               </div>
               <span
                 className={`text-xs font-semibold ${
-                  research.allGatesPassed ? "text-[#2F9E7F]" : "text-[#E5B87A]"
+                  research.allGatesPassed ? "text-rm-jade" : "text-rm-amber-ink"
                 }`}
               >
                 {research.allGatesPassed ? "All Gates Passed (Manual Review)" : "Hold Champion"}
@@ -587,7 +587,7 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-[#2F2A24] text-[#A69B8A]">
+                  <tr className="border-b border-rm-border text-rm-muted">
                     <th className="py-2 pr-3 font-medium">Gate</th>
                     <th className="py-2 pr-3 font-medium">Champion</th>
                     <th className="py-2 pr-3 font-medium">Shadow</th>
@@ -595,27 +595,27 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
                     <th className="py-2 font-medium">Status</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#2F2A24]/70">
+                <tbody className="divide-y divide-rm-border/70">
                   {research.championVsShadowGates.map((g) => (
-                    <tr key={g.id} className="text-[#E7E0D3]">
+                    <tr key={g.id} className="text-rm-body">
                       <td className="py-2.5 pr-3 font-medium">{g.label}</td>
-                      <td className="py-2.5 pr-3 font-mono tabular-nums text-[#A69B8A]">
+                      <td className="py-2.5 pr-3 font-mono tabular-nums text-rm-muted">
                         {g.championValue}
                       </td>
-                      <td className="py-2.5 pr-3 font-mono tabular-nums text-[#E2B862]">
+                      <td className="py-2.5 pr-3 font-mono tabular-nums text-rm-accent-hover">
                         {g.shadowValue}
                       </td>
-                      <td className="py-2.5 pr-3 font-mono tabular-nums text-[#A69B8A]">
+                      <td className="py-2.5 pr-3 font-mono tabular-nums text-rm-muted">
                         {g.threshold}
                       </td>
                       <td className="py-2.5">
                         {g.passed ? (
-                          <span className="inline-flex items-center gap-1 text-[#2F9E7F] font-medium">
+                          <span className="inline-flex items-center gap-1 text-rm-jade font-medium">
                             <CheckCircle2 className="h-3.5 w-3.5" />
                             Pass
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-[#C85A4E] font-medium">
+                          <span className="inline-flex items-center gap-1 text-rm-crimson font-medium">
                             <XCircle className="h-3.5 w-3.5" />
                             Fail
                           </span>
@@ -629,46 +629,46 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
           </section>
 
           {/* Data Hygiene Gate & Read-Only Event Log */}
-          <section className="lg:col-span-5 rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-3">
+          <section className="lg:col-span-5 rounded-lg border border-rm-border bg-rm-surface p-4 space-y-3">
             <div>
-              <h3 className="text-sm font-semibold text-[#F2ECE1]">
+              <h3 className="text-sm font-semibold text-rm-ink">
                 Data Hygiene Gate &amp; Read-Only Audit Log
               </h3>
-              <p className="text-xs text-[#A69B8A] mt-0.5">
+              <p className="text-xs text-rm-muted mt-0.5">
                 Closed candles only · bad-tick filtering · gap detection · feed freshness check.
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 text-xs font-mono tabular-nums border-y border-[#2F2A24]/80 py-3">
+            <div className="grid grid-cols-2 gap-2.5 text-xs font-mono tabular-nums border-y border-rm-border/80 py-3">
               <div>
-                <span className="text-[#A69B8A] font-sans block text-[11px]">Gate Status</span>
+                <span className="text-rm-muted font-sans block text-[11px]">Gate Status</span>
                 <span
                   className={
                     hygiene.status === "HEALTHY"
-                      ? "text-[#2F9E7F] font-semibold"
+                      ? "text-rm-jade font-semibold"
                       : hygiene.status === "DEGRADED"
-                        ? "text-[#E5B87A] font-semibold"
-                        : "text-[#C85A4E] font-semibold"
+                        ? "text-rm-amber-ink font-semibold"
+                        : "text-rm-crimson font-semibold"
                   }
                 >
                   {hygiene.status} ({hygiene.passRatePct.toFixed(1)}%)
                 </span>
               </div>
               <div>
-                <span className="text-[#A69B8A] font-sans block text-[11px]">Clean / Raw Bars</span>
-                <span className="text-[#F2ECE1]">
+                <span className="text-rm-muted font-sans block text-[11px]">Clean / Raw Bars</span>
+                <span className="text-rm-ink">
                   {hygiene.cleanCount} / {hygiene.rawCount}
                 </span>
               </div>
               <div>
-                <span className="text-[#A69B8A] font-sans block text-[11px]">Unclosed / Bad Ticks</span>
-                <span className="text-[#E7E0D3]">
+                <span className="text-rm-muted font-sans block text-[11px]">Unclosed / Bad Ticks</span>
+                <span className="text-rm-body">
                   {hygiene.unclosedDropped} / {hygiene.badTicksRejected}
                 </span>
               </div>
               <div>
-                <span className="text-[#A69B8A] font-sans block text-[11px]">Missing-Bar Gaps</span>
-                <span className={hygiene.gapsDetected > 0 ? "text-[#E5B87A]" : "text-[#2F9E7F]"}>
+                <span className="text-rm-muted font-sans block text-[11px]">Missing-Bar Gaps</span>
+                <span className={hygiene.gapsDetected > 0 ? "text-rm-amber-ink" : "text-rm-jade"}>
                   {hygiene.gapsDetected}
                 </span>
               </div>
@@ -676,32 +676,32 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
 
             <div className="space-y-1.5 max-h-56 overflow-y-auto text-xs">
               {hygiene.issues.length === 0 ? (
-                <div className="rounded-md border border-[#2F9E7F]/30 bg-[#2F9E7F]/12 px-3 py-2 text-[#6FD4B8]">
+                <div className="rounded-md border border-rm-jade/30 bg-rm-jade/12 px-3 py-2 text-rm-jade-ink">
                   All closed candles passed integrity checks with zero missing-bar gaps or anomalous ticks.
                 </div>
               ) : (
                 hygiene.issues.map((issue, idx) => (
                   <div
                     key={idx}
-                    className="rounded-md border border-[#2F2A24] bg-[#141210] px-3 py-2"
+                    className="rounded-md border border-rm-border bg-rm-header px-3 py-2"
                   >
                     <div className="flex items-center justify-between font-mono text-[11px]">
                       <span
                         className={
                           issue.severity === "error"
-                            ? "text-[#C85A4E]"
+                            ? "text-rm-crimson"
                             : issue.severity === "warn"
-                              ? "text-[#E5B87A]"
-                              : "text-[#E2B862]"
+                              ? "text-rm-amber-ink"
+                              : "text-rm-accent-hover"
                         }
                       >
                         {issue.code}
                       </span>
                       {issue.barTime && (
-                        <span className="text-[#847A6C]">{fmtUtcShort(issue.barTime)}</span>
+                        <span className="text-rm-subtle">{fmtUtcShort(issue.barTime)}</span>
                       )}
                     </div>
-                    <p className="mt-0.5 text-[#E7E0D3]">{issue.message}</p>
+                    <p className="mt-0.5 text-rm-body">{issue.message}</p>
                   </div>
                 ))
               )}

@@ -95,20 +95,20 @@ export const HistoricalTrainingPanel: React.FC<HistoricalTrainingPanelProps> = (
       aria-label={
         isFa ? "یادگیری تاریخی چندساله و حافظه دائمی" : "Deep Historical Learning and Saved Memory"
       }
-      className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-3.5"
+      className="rounded-lg border border-rm-border bg-rm-surface p-4 space-y-3.5"
     >
       {/* Header Row */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-2.5 border-b border-[#2F2A24]/80">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-2.5 border-b border-rm-border/80">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <History className="h-4 w-4 text-[#D4A44A] shrink-0" />
-            <h3 className="text-sm font-semibold text-[#F2ECE1]">
+            <History className="h-4 w-4 text-rm-accent shrink-0" />
+            <h3 className="text-sm font-semibold text-rm-ink">
               {isFa
                 ? `یادگیری تاریخی چندساله و حافظه دائمی (${symbol})`
                 : `Deep Historical Learning & Saved Memory (${symbol})`}
             </h3>
           </div>
-          <p className="mt-0.5 text-xs text-[#A69B8A]">
+          <p className="mt-0.5 text-xs text-rm-muted">
             {isFa
               ? "آموزش علّی از قدیمی‌ترین تاریخچه تا امروز با ذخیره دائمی مدل در دیتابیس"
               : "Chronological walk-forward training from oldest available history to today"}
@@ -118,14 +118,14 @@ export const HistoricalTrainingPanel: React.FC<HistoricalTrainingPanelProps> = (
         {/* Account Sync Control & Storage Scope */}
         <div className="flex flex-wrap items-center justify-between gap-2 w-full sm:w-auto shrink-0">
           {!authReady ? (
-            <span className="text-xs text-[#847A6C]">
+            <span className="text-xs text-rm-subtle">
               {isFa ? "بررسی حساب..." : "Checking account..."}
             </span>
           ) : isSignedIn ? (
             <div className="flex items-center gap-2.5">
               <span
                 data-testid="cloud-account-label"
-                className="inline-flex items-center gap-1.5 text-xs text-[#6FD4B8] font-medium whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 text-xs text-rm-jade-ink font-medium whitespace-nowrap"
               >
                 <Cloud className="h-3.5 w-3.5 shrink-0" />
                 <span className="max-w-[160px] truncate">
@@ -137,14 +137,14 @@ export const HistoricalTrainingPanel: React.FC<HistoricalTrainingPanelProps> = (
                 onClick={onSignOut}
                 disabled={authBusy}
                 data-testid="sign-out-btn"
-                className="inline-flex items-center gap-1 rounded-md border border-[#3D362E] bg-[#141210] px-2.5 py-1 text-xs font-medium text-[#E7E0D3] hover:border-[#D4A44A]/50 hover:text-[#F2ECE1] disabled:opacity-60 whitespace-nowrap shrink-0 transition-colors"
+                className="inline-flex items-center gap-1 rounded-md border border-rm-border-strong bg-rm-header px-2.5 py-1 text-xs font-medium text-rm-body hover:border-rm-accent/50 hover:text-rm-ink disabled:opacity-60 whitespace-nowrap shrink-0 transition-colors"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 {isFa ? "خروج / قفل" : "Lock"}
               </button>
             </div>
           ) : (
-            <span className="text-[11.5px] text-[#A69B8A] whitespace-nowrap">
+            <span className="text-[11.5px] text-rm-muted whitespace-nowrap">
               {isFa ? "ذخیره محلی فعال" : "Local Memory"}
             </span>
           )}
@@ -154,38 +154,38 @@ export const HistoricalTrainingPanel: React.FC<HistoricalTrainingPanelProps> = (
       {/* Unboxed Learned Memory Metadata Summary Strip (Zero Pills, Tabular Numerals) */}
       <div
         data-testid="historical-memory-summary"
-        className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#E7E0D3] font-mono tabular-nums"
+        className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-rm-body font-mono tabular-nums"
       >
         <span>
-          <span className="font-sans text-[#A69B8A]">{isFa ? "بازه تاریخی: " : "Span: "}</span>
-          <strong dir="ltr" className="text-[#F2ECE1] font-semibold">
+          <span className="font-sans text-rm-muted">{isFa ? "بازه تاریخی: " : "Span: "}</span>
+          <strong dir="ltr" className="text-rm-ink font-semibold">
             {spanText}
           </strong>
         </span>
-        <span aria-hidden="true" className="text-[#5A5045]">
+        <span aria-hidden="true" className="text-rm-border-strong">
           ·
         </span>
         <span>
-          <span className="font-sans text-[#A69B8A]">{isFa ? "کندل‌ها: " : "Bars: "}</span>
-          <strong className="text-[#E2B862] font-semibold">
+          <span className="font-sans text-rm-muted">{isFa ? "کندل‌ها: " : "Bars: "}</span>
+          <strong className="text-rm-accent-hover font-semibold">
             {memory.totalBarsTrained.toLocaleString("en-US")}
           </strong>
         </span>
-        <span aria-hidden="true" className="text-[#5A5045]">
+        <span aria-hidden="true" className="text-rm-border-strong">
           ·
         </span>
         <span>
-          <span className="font-sans text-[#A69B8A]">{isFa ? "اپیزودها: " : "Episodes: "}</span>
-          <strong data-testid="memory-episodes-count" className="text-[#6FD4B8] font-semibold">
+          <span className="font-sans text-rm-muted">{isFa ? "اپیزودها: " : "Episodes: "}</span>
+          <strong data-testid="memory-episodes-count" className="text-rm-jade-ink font-semibold">
             {memory.episodesLearned.toLocaleString("en-US")}
           </strong>
         </span>
-        <span aria-hidden="true" className="text-[#5A5045]">
+        <span aria-hidden="true" className="text-rm-border-strong">
           ·
         </span>
         <span>
-          <span className="font-sans text-[#A69B8A]">{isFa ? "تایم‌فریم: " : "TFs: "}</span>
-          <span dir="ltr" className="text-[#E7E0D3]">
+          <span className="font-sans text-rm-muted">{isFa ? "تایم‌فریم: " : "TFs: "}</span>
+          <span dir="ltr" className="text-rm-body">
             {trainedTfsText}
           </span>
         </span>
@@ -199,7 +199,7 @@ export const HistoricalTrainingPanel: React.FC<HistoricalTrainingPanelProps> = (
               type="button"
               onClick={onStartTraining}
               data-testid="train-full-history-btn"
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#D4A44A] px-3.5 py-1.5 text-xs font-semibold text-[#121110] hover:bg-[#E2B862] whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-md bg-rm-accent px-3.5 py-1.5 text-xs font-semibold text-rm-accent-contrast hover:bg-rm-accent-hover whitespace-nowrap shrink-0 transition-colors"
             >
               <Play className="h-3.5 w-3.5" />
               {memory.deepTrainingCompleted
@@ -215,7 +215,7 @@ export const HistoricalTrainingPanel: React.FC<HistoricalTrainingPanelProps> = (
               type="button"
               onClick={onCancelTraining}
               data-testid="cancel-history-training-btn"
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#C85A4E]/60 bg-[#C85A4E]/15 px-3.5 py-1.5 text-xs font-semibold text-[#E59288] hover:bg-[#C85A4E]/25 whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-md border border-rm-crimson/60 bg-rm-crimson/15 px-3.5 py-1.5 text-xs font-semibold text-rm-crimson-ink hover:bg-rm-crimson/25 whitespace-nowrap shrink-0 transition-colors"
             >
               <Square className="h-3.5 w-3.5" />
               {isFa ? "توقف آموزش" : "Cancel Training"}
@@ -229,8 +229,8 @@ export const HistoricalTrainingPanel: React.FC<HistoricalTrainingPanelProps> = (
             data-testid="reset-saved-memory-btn"
             className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors ${
               confirmReset
-                ? "border-[#C85A4E]/70 bg-[#C85A4E]/20 text-[#E59288] hover:bg-[#C85A4E]/30"
-                : "border-[#3D362E] bg-[#141210] text-[#E7E0D3] hover:border-[#C85A4E] hover:text-[#E59288]"
+                ? "border-rm-crimson/70 bg-rm-crimson/20 text-rm-crimson-ink hover:bg-rm-crimson/30"
+                : "border-rm-border-strong bg-rm-header text-rm-body hover:border-rm-crimson hover:text-rm-crimson-ink"
             }`}
           >
             <RotateCcw className="h-3.5 w-3.5" />
@@ -248,7 +248,7 @@ export const HistoricalTrainingPanel: React.FC<HistoricalTrainingPanelProps> = (
               type="button"
               onClick={() => setConfirmReset(false)}
               data-testid="cancel-reset-memory-btn"
-              className="inline-flex items-center rounded-md border border-[#3D362E] bg-[#141210] px-2.5 py-1.5 text-xs font-medium text-[#E7E0D3] hover:border-[#D4A44A]/50 hover:text-[#F2ECE1] whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center rounded-md border border-rm-border-strong bg-rm-header px-2.5 py-1.5 text-xs font-medium text-rm-body hover:border-rm-accent/50 hover:text-rm-ink whitespace-nowrap shrink-0 transition-colors"
             >
               {isFa ? "لغو" : "Cancel"}
             </button>
@@ -256,7 +256,7 @@ export const HistoricalTrainingPanel: React.FC<HistoricalTrainingPanelProps> = (
         </div>
 
         {memory.deepTrainingCompleted && !progress.running && (
-          <span className="inline-flex items-center gap-1.5 text-xs text-[#6FD4B8]">
+          <span className="inline-flex items-center gap-1.5 text-xs text-rm-jade-ink">
             <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
             <span>
               {isFa ? "تاریخچه چندساله در مدل اعمال شد" : "Multi-year history loaded into policy"}
@@ -266,13 +266,13 @@ export const HistoricalTrainingPanel: React.FC<HistoricalTrainingPanelProps> = (
       </div>
 
       {isSignedIn ? (
-        <p data-testid="cloud-sync-scope-note" className="text-[11.5px] text-[#A69B8A]">
+        <p data-testid="cloud-sync-scope-note" className="text-[11.5px] text-rm-muted">
           {isFa
             ? "همگام‌سازی ابری فعال: حافظه مدل ML/RL، تاریخچه آموزش‌ها، ژورنال هشدارها، ترسیم‌های چارت و تنظیمات شما در همه دستگاه‌ها ذخیره می‌شوند."
             : "Cloud sync active: ML/RL weights, training runs, alert journal, chart drawings, and workspace settings stay synced across devices."}
         </p>
       ) : (
-        <p className="text-[11.5px] text-[#A69B8A]">
+        <p className="text-[11.5px] text-rm-muted">
           {isFa
             ? "داده هوش مصنوعی به‌صورت محلی ذخیره می‌شود."
             : "Saved locally in this browser."}
@@ -283,27 +283,27 @@ export const HistoricalTrainingPanel: React.FC<HistoricalTrainingPanelProps> = (
       {progress.running && (
         <div
           data-testid="historical-training-progress"
-          className="border-t border-[#2F2A24]/80 pt-3 space-y-2"
+          className="border-t border-rm-border/80 pt-3 space-y-2"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="text-[#E2B862] font-medium">
+            <span className="text-rm-accent-hover font-medium">
               {isFa ? progress.stageLabelFa : progress.stageLabelEn}
             </span>
-            <span className="font-mono tabular-nums text-[#F2ECE1] font-semibold">
+            <span className="font-mono tabular-nums text-rm-ink font-semibold">
               {progress.percent}%
             </span>
           </div>
 
-          <div dir="ltr" className="h-2 w-full overflow-hidden rounded-xs bg-[#221F1C]">
+          <div dir="ltr" className="h-2 w-full overflow-hidden rounded-xs bg-rm-elevated">
             <div
-              className="h-full w-full origin-left bg-[#D4A44A] transition-transform duration-150"
+              className="h-full w-full origin-left bg-rm-accent transition-transform duration-150"
               style={{ transform: `scaleX(${Math.max(0.02, Math.min(1, progress.percent / 100))})` }}
             />
           </div>
 
           <div
             dir="ltr"
-            className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-[#A69B8A]"
+            className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-rm-muted"
           >
             <span>
               {progress.barsProcessedSoFar.toLocaleString("en-US")} bars · +
@@ -324,16 +324,16 @@ export const HistoricalTrainingPanel: React.FC<HistoricalTrainingPanelProps> = (
         <div
           role="alert"
           data-testid="historical-training-error"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#C85A4E]/40 bg-[#C85A4E]/15 px-3 py-2 text-xs text-[#E59288]"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-rm-crimson/40 bg-rm-crimson/15 px-3 py-2 text-xs text-rm-crimson-ink"
         >
           <div className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0 text-[#C85A4E]" />
+            <AlertCircle className="h-4 w-4 shrink-0 text-rm-crimson" />
             <span>{progress.error || cloudError}</span>
           </div>
           <button
             type="button"
             onClick={progress.error ? onStartTraining : onRetryCloudSync}
-            className="rounded border border-[#C85A4E]/50 px-2.5 py-1 text-[11px] font-medium text-[#E59288] hover:bg-[#C85A4E]/20 whitespace-nowrap shrink-0 transition-colors"
+            className="rounded border border-rm-crimson/50 px-2.5 py-1 text-[11px] font-medium text-rm-crimson-ink hover:bg-rm-crimson/20 whitespace-nowrap shrink-0 transition-colors"
           >
             {isFa ? "تلاش مجدد" : "Retry"}
           </button>
@@ -341,25 +341,25 @@ export const HistoricalTrainingPanel: React.FC<HistoricalTrainingPanelProps> = (
       )}
 
       {/* Historical Training Runs Ledger Table */}
-      <div className="border-t border-[#2F2A24]/80 pt-3 space-y-2">
+      <div className="border-t border-rm-border/80 pt-3 space-y-2">
         <div className="flex items-center justify-between text-xs">
-          <h4 className="font-semibold text-[#F2ECE1]">
+          <h4 className="font-semibold text-rm-ink">
             {isFa ? "تاریخچه جلسات آموزش مدل" : "Saved Historical Training Runs"}
           </h4>
-          <span className="font-mono tabular-nums text-[11px] text-[#A69B8A]">
+          <span className="font-mono tabular-nums text-[11px] text-rm-muted">
             {runs.length} {isFa ? "رکورد" : runs.length === 1 ? "run" : "runs"}
           </span>
         </div>
 
         {cloudLoading ? (
           <div className="space-y-1.5" aria-busy="true">
-            <div className="h-7 w-full rounded bg-[#221F1C]/60" />
-            <div className="h-7 w-full rounded bg-[#221F1C]/40" />
+            <div className="h-7 w-full rounded bg-rm-elevated/60" />
+            <div className="h-7 w-full rounded bg-rm-elevated/40" />
           </div>
         ) : runs.length === 0 ? (
           <div
             data-testid="historical-runs-empty"
-            className="py-3 text-xs text-[#A69B8A]"
+            className="py-3 text-xs text-rm-muted"
           >
             {isFa
               ? "هنوز هیچ جلسه آموزش تاریخی چندساله‌ای ثبت نشده است. با دکمه «آموزش تاریخچه کامل» یادگیری از گذشته را آغاز کنید."
@@ -373,7 +373,7 @@ export const HistoricalTrainingPanel: React.FC<HistoricalTrainingPanelProps> = (
               className="w-full text-left font-mono tabular-nums text-[11px] border-collapse"
             >
               <thead>
-                <tr className="border-b border-[#2F2A24] text-[10px] font-sans text-[#A69B8A]">
+                <tr className="border-b border-rm-border text-[10px] font-sans text-rm-muted">
                   <th className="py-1.5 px-2">{isFa ? "بازه تاریخی" : "History Span"}</th>
                   <th className="py-1.5 px-2">{isFa ? "تایم‌فریم" : "TFs"}</th>
                   <th className="py-1.5 px-2 text-right">{isFa ? "کندل" : "Bars"}</th>
@@ -383,33 +383,33 @@ export const HistoricalTrainingPanel: React.FC<HistoricalTrainingPanelProps> = (
                   <th className="py-1.5 px-2 text-right">MAE</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#2F2A24]/60">
+              <tbody className="divide-y divide-rm-border/60">
                 {runs.slice(0, 5).map((run) => (
-                  <tr key={run.id} className="hover:bg-[#221F1C]/50 transition-colors">
-                    <td className="py-1.5 px-2 text-[#E7E0D3] whitespace-nowrap">
+                  <tr key={run.id} className="hover:bg-rm-elevated/50 transition-colors">
+                    <td className="py-1.5 px-2 text-rm-body whitespace-nowrap">
                       {formatYearSpan(run.earliestBarUtc, run.latestBarUtc, false)}
                     </td>
-                    <td className="py-1.5 px-2 text-[#A69B8A] uppercase whitespace-nowrap">
+                    <td className="py-1.5 px-2 text-rm-muted uppercase whitespace-nowrap">
                       {run.timeframes.join("/")}
                     </td>
-                    <td className="py-1.5 px-2 text-right text-[#E7E0D3]">
+                    <td className="py-1.5 px-2 text-right text-rm-body">
                       {run.totalBarsTrained.toLocaleString("en-US")}
                     </td>
-                    <td className="py-1.5 px-2 text-right text-[#E2B862]">
+                    <td className="py-1.5 px-2 text-right text-rm-accent-hover">
                       +{run.episodesAdded.toLocaleString("en-US")}
                     </td>
                     <td
                       className={`py-1.5 px-2 text-right font-semibold ${
-                        run.rlCumulativeNetR >= 0 ? "text-[#2F9E7F]" : "text-[#C85A4E]"
+                        run.rlCumulativeNetR >= 0 ? "text-rm-jade" : "text-rm-crimson"
                       }`}
                     >
                       {run.rlCumulativeNetR >= 0 ? "+" : ""}
                       {run.rlCumulativeNetR.toFixed(1)}R
                     </td>
-                    <td className="py-1.5 px-2 text-right text-[#E7E0D3]">
+                    <td className="py-1.5 px-2 text-right text-rm-body">
                       {run.oosAccuracyPct.toFixed(1)}%
                     </td>
-                    <td className="py-1.5 px-2 text-right text-[#E5B87A]">
+                    <td className="py-1.5 px-2 text-right text-rm-amber-ink">
                       {run.avgMaeR.toFixed(2)}R
                     </td>
                   </tr>

@@ -97,19 +97,19 @@ function maturityTextTone(state: AatStatusPayload["maturityState"]): string {
   switch (state) {
     case "MATURE_RESEARCH_AGENT":
     case "PROVISIONALLY_VALIDATED":
-      return "text-[#6FD4B8]";
+      return "text-rm-jade-ink";
     case "EVALUATING":
     case "EXPERIMENTING":
     case "LEARNING":
     case "DATA_COLLECTION":
-      return "text-[#D4A44A]";
+      return "text-rm-accent";
     case "DEGRADED":
     case "ERROR":
-      return "text-[#E59288]";
+      return "text-rm-crimson-ink";
     case "PAUSED":
-      return "text-[#E5B87A]";
+      return "text-rm-amber-ink";
     default:
-      return "text-[#E7E0D3]";
+      return "text-rm-body";
   }
 }
 
@@ -117,8 +117,8 @@ function MiniLineChart({
   values,
   secondary,
   height = 140,
-  color = "#D4A44A",
-  secondaryColor = "#847A6C",
+  color = "var(--accent-primary)",
+  secondaryColor = "var(--text-subtle)",
   label,
 }: {
   values: number[];
@@ -130,7 +130,7 @@ function MiniLineChart({
 }) {
   if (values.length < 2) {
     return (
-      <div className="flex items-center justify-center rounded-md border border-[#2F2A24]/80 bg-[#121110] text-xs text-[#847A6C]" style={{ height }}>
+      <div className="flex items-center justify-center rounded-md border border-rm-border/80 bg-rm-canvas text-xs text-rm-subtle" style={{ height }}>
         {label || "Awaiting more cycle observations..."}
       </div>
     );
@@ -151,7 +151,7 @@ function MiniLineChart({
       .join(" ");
 
   return (
-    <svg viewBox={`0 0 ${w} ${height}`} className="w-full rounded-md border border-[#2F2A24]/80 bg-[#121110]" style={{ height }} preserveAspectRatio="none">
+    <svg viewBox={`0 0 ${w} ${height}`} className="w-full rounded-md border border-rm-border/80 bg-rm-canvas" style={{ height }} preserveAspectRatio="none">
       {secondary && secondary.length === values.length && (
         <polyline fill="none" stroke={secondaryColor} strokeWidth="1.5" strokeDasharray="4 4" points={toPts(secondary)} />
       )}
@@ -409,7 +409,7 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
 
   if (loading && !status) {
     return (
-      <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-8 text-center text-sm text-[#A69B8A]">
+      <div className="rounded-lg border border-rm-border bg-rm-surface p-8 text-center text-sm text-rm-muted">
         {isFa ? "در حال بارگذاری پلتفرم Autonomous AI Trader..." : "Loading Autonomous AI Trader (AAT) v1.0.0..."}
       </div>
     );
@@ -417,9 +417,9 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
 
   if (!status) {
     return (
-      <div className="rounded-lg border border-[#C85A4E]/35 bg-[#C85A4E]/15 p-6 text-sm text-[#E59288]">
+      <div className="rounded-lg border border-rm-crimson/35 bg-rm-crimson/15 p-6 text-sm text-rm-crimson-ink">
         <p>{error || "AAT state unavailable."}</p>
-        <button type="button" onClick={() => void loadCore()} className="mt-3 rounded-md border border-[#2F2A24] bg-[#221F1C] px-3 py-1.5 text-xs text-[#F2ECE1] hover:bg-[#2F2A24]">
+        <button type="button" onClick={() => void loadCore()} className="mt-3 rounded-md border border-rm-border bg-rm-elevated px-3 py-1.5 text-xs text-rm-ink hover:bg-rm-border">
           {isFa ? "تلاش مجدد" : "Retry"}
         </button>
       </div>
@@ -437,33 +437,33 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
   return (
     <div className="space-y-4" dir={isFa ? "rtl" : "ltr"}>
       {/* Clean Calm Header (Zero Pill Spam, Plain Language) */}
-      <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-3">
+      <div className="rounded-lg border border-rm-border bg-rm-surface p-4 space-y-3">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="space-y-1">
-            <h2 className="font-display text-xl text-[#F2ECE1]">
+            <h2 className="font-display text-xl text-rm-ink">
               {isFa ? "ربات معامله‌گر مجازی (AAT)" : "Autonomous Virtual Trader (AAT)"}
             </h2>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#A69B8A]">
-              <span className="text-[#E5B87A]">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-rm-muted">
+              <span className="text-rm-amber-ink">
                 {isFa ? "فقط شبیه‌سازی (بدون پول واقعی)" : "Paper simulation only"}
               </span>
-              <span aria-hidden="true" className="text-[#847A6C]">·</span>
+              <span aria-hidden="true" className="text-rm-subtle">·</span>
               <span className={maturityTextTone(status.maturityState)}>
                 {maturityInfo.text}
               </span>
-              <span aria-hidden="true" className="text-[#847A6C]">·</span>
+              <span aria-hidden="true" className="text-rm-subtle">·</span>
               <span
                 data-testid="aat-recovery-state"
-                className={recoveryInfo.tone === "ok" ? "text-[#6FD4B8]" : "text-[#E59288]"}
+                className={recoveryInfo.tone === "ok" ? "text-rm-jade-ink" : "text-rm-crimson-ink"}
               >
                 {recoveryInfo.text}
               </span>
               {status.lastCycleAtUtc && (
                 <>
-                  <span aria-hidden="true" className="text-[#847A6C]">·</span>
+                  <span aria-hidden="true" className="text-rm-subtle">·</span>
                   <span>
                     {isFa ? "آخرین بررسی:" : "Last run:"}{" "}
-                    <span dir="ltr" className="font-mono tabular-nums text-[#E7E0D3]">
+                    <span dir="ltr" className="font-mono tabular-nums text-rm-body">
                       {status.lastCycleAtUtc.slice(11, 16)} UTC
                     </span>
                   </span>
@@ -471,7 +471,7 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
               )}
             </div>
             {isAdvanced && (
-              <div dir="ltr" className="text-[11px] font-mono tabular-nums text-[#847A6C]">
+              <div dir="ltr" className="text-[11px] font-mono tabular-nums text-rm-subtle">
                 {status.accountId ? `acct:${status.accountId.slice(0, 12)}` : "default"} · v{status.stateVersion ?? 0} · {status.storageBackend} · {status.recoveryState ?? "READY"}
                 {status.schedulerHealth?.globalKillSwitch ? " · GLOBAL KILL SWITCH ACTIVE" : ""}
               </div>
@@ -484,7 +484,7 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
               disabled={busy || status.isCycleRunning || status.agentPaused || (status.recoveryState !== undefined && status.recoveryState !== "READY")}
               onClick={() => void handleRunCycle()}
               data-testid="aat-run-cycle-btn"
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#D4A44A] px-3.5 py-1.5 text-xs font-semibold text-[#121110] hover:bg-[#E2B862] disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-md bg-rm-accent px-3.5 py-1.5 text-xs font-semibold text-rm-accent-contrast hover:bg-rm-accent-hover disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${busy || status.isCycleRunning ? "animate-spin" : ""}`} />
               <span>{isFa ? "اجرای چرخه جدید" : "Run Cycle Now"}</span>
@@ -493,9 +493,9 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
               type="button"
               disabled={busy}
               onClick={() => void handleTogglePause()}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#2F2A24] bg-[#141210] px-3 py-1.5 text-xs text-[#E7E0D3] hover:bg-[#221F1C] disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-md border border-rm-border bg-rm-header px-3 py-1.5 text-xs text-rm-body hover:bg-rm-elevated disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
             >
-              {status.agentPaused ? <Play className="h-3.5 w-3.5 text-[#2F9E7F]" /> : <Pause className="h-3.5 w-3.5 text-[#D18A3B]" />}
+              {status.agentPaused ? <Play className="h-3.5 w-3.5 text-rm-jade" /> : <Pause className="h-3.5 w-3.5 text-rm-amber" />}
               <span>{status.agentPaused ? (isFa ? "ادامه فعالیت" : "Resume") : (isFa ? "توقف موقت" : "Pause")}</span>
             </button>
             <button
@@ -504,8 +504,8 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
               onClick={() => void handleKillSwitch()}
               className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                 status.account.killSwitchTriggered
-                  ? "border-[#2F9E7F]/40 bg-[#2F9E7F]/15 text-[#6FD4B8]"
-                  : "border-[#C85A4E]/40 bg-[#C85A4E]/12 text-[#E59288] hover:bg-[#C85A4E]/20"
+                  ? "border-rm-jade/40 bg-rm-jade/15 text-rm-jade-ink"
+                  : "border-rm-crimson/40 bg-rm-crimson/12 text-rm-crimson-ink hover:bg-rm-crimson/20"
               }`}
             >
               <ShieldAlert className="h-3.5 w-3.5" />
@@ -516,7 +516,7 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
 
         {/* Plain-Language Actionable Alerts */}
         {status.recoveryState && status.recoveryState !== "READY" && (
-          <div className="rounded-md border border-[#C85A4E]/35 bg-[#C85A4E]/15 px-3 py-2 text-xs text-[#E59288] flex items-center justify-between gap-2">
+          <div className="rounded-md border border-rm-crimson/35 bg-rm-crimson/15 px-3 py-2 text-xs text-rm-crimson-ink flex items-center justify-between gap-2">
             <span>
               {isFa
                 ? "حالت ایمن فعال است و معاملات جدید تا بازیابی کامل حافظه متوقف شده‌اند."
@@ -526,7 +526,7 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenTechDrawer}
-                className="text-[11px] font-medium text-[#F2ECE1] underline whitespace-nowrap shrink-0"
+                className="text-[11px] font-medium text-rm-ink underline whitespace-nowrap shrink-0"
               >
                 {isFa ? "مشاهده جزئیات فنی" : "Tech details"}
               </button>
@@ -534,7 +534,7 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
           </div>
         )}
         {status.learningDegraded && (
-          <div className="rounded-md border border-[#D18A3B]/35 bg-[#D18A3B]/15 px-3 py-2 text-xs text-[#E5B87A] flex items-center justify-between gap-2">
+          <div className="rounded-md border border-rm-amber/35 bg-rm-amber/15 px-3 py-2 text-xs text-rm-amber-ink flex items-center justify-between gap-2">
             <span>
               {isFa
                 ? "یادگیری خودکار موقتاً متوقف شده تا مدل در شرایط جدید بازار بررسی شود."
@@ -544,7 +544,7 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenTechDrawer}
-                className="text-[11px] font-medium text-[#F2ECE1] underline whitespace-nowrap shrink-0"
+                className="text-[11px] font-medium text-rm-ink underline whitespace-nowrap shrink-0"
               >
                 {isFa ? "جزئیات فنی" : "Details"}
               </button>
@@ -552,23 +552,23 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
           </div>
         )}
         {isAdvanced && status.storageNotice && (
-          <div className="rounded-md border border-[#D18A3B]/30 bg-[#D18A3B]/10 px-3 py-1.5 text-[11px] text-[#E5B87A]">
+          <div className="rounded-md border border-rm-amber/30 bg-rm-amber/10 px-3 py-1.5 text-[11px] text-rm-amber-ink">
             {status.storageNotice}
           </div>
         )}
         {notice && (
-          <div className="rounded-md border border-[#2F9E7F]/35 bg-[#2F9E7F]/12 px-3 py-1.5 text-xs text-[#6FD4B8]">
+          <div className="rounded-md border border-rm-jade/35 bg-rm-jade/12 px-3 py-1.5 text-xs text-rm-jade-ink">
             {notice}
           </div>
         )}
         {error && (
-          <div className="rounded-md border border-[#C85A4E]/35 bg-[#C85A4E]/12 px-3 py-1.5 text-xs text-[#E59288]">
+          <div className="rounded-md border border-rm-crimson/35 bg-rm-crimson/12 px-3 py-1.5 text-xs text-rm-crimson-ink">
             {error}
           </div>
         )}
 
         {/* Primary Navigation: Collapsed from 16 tabs → 4 clear tabs + Optional Advanced Tools toggle */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#2F2A24] pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rm-border pt-3">
           <nav className="flex flex-wrap items-center gap-1" aria-label={isFa ? "بخش‌های ربات مجازی" : "AAT sections"}>
             {primaryPages.map((p) => (
               <button
@@ -577,8 +577,8 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
                 onClick={() => setPage(p.id)}
                 className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                   page === p.id
-                    ? "bg-[#221F1C] text-[#D4A44A]"
-                    : "text-[#A69B8A] hover:bg-[#221F1C]/60 hover:text-[#E7E0D3]"
+                    ? "bg-rm-elevated text-rm-accent"
+                    : "text-rm-muted hover:bg-rm-elevated/60 hover:text-rm-body"
                 }`}
               >
                 {isFa ? p.labelFa : p.labelEn}
@@ -591,7 +591,7 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
               type="button"
               onClick={() => setShowAdvancedTools((v) => !v)}
               data-testid="aat-toggle-advanced-tools-btn"
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#2F2A24] bg-[#141210] px-2.5 py-1.5 text-xs text-[#E7E0D3] hover:border-[#3D362E] hover:text-[#F2ECE1] whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-md border border-rm-border bg-rm-header px-2.5 py-1.5 text-xs text-rm-body hover:border-rm-border-strong hover:text-rm-ink whitespace-nowrap shrink-0 transition-colors"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
               <span>{isFa ? "ابزارهای تخصصی و فنی" : "Advanced Tools"}</span>
@@ -603,7 +603,7 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
         {/* Expandable Advanced & Institutional Quant Desk Navigation (Zero Feature Loss) */}
         {toolsExpanded && (
           <nav
-            className="flex flex-wrap gap-1 rounded-md border border-[#2F2A24]/80 bg-[#141210] p-2"
+            className="flex flex-wrap gap-1 rounded-md border border-rm-border/80 bg-rm-header p-2"
             aria-label={isFa ? "ابزارهای تخصصی ربات" : "Advanced AAT tools"}
           >
             {advancedPages.map((p) => (
@@ -613,8 +613,8 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
                 onClick={() => setPage(p.id)}
                 className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                   page === p.id
-                    ? "bg-[#D4A44A]/18 text-[#D4A44A]"
-                    : "text-[#A69B8A] hover:bg-[#221F1C] hover:text-[#E7E0D3]"
+                    ? "bg-rm-accent/18 text-rm-accent"
+                    : "text-rm-muted hover:bg-rm-elevated hover:text-rm-body"
                 }`}
               >
                 {p.icon}
@@ -647,35 +647,35 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
               {
                 label: isFa ? "ارزش فعلی حساب" : "Current Equity",
                 val: fmtUsd(status.account.totalEquityUsd),
-                cls: status.analytics.totalReturnPct >= 0 ? "text-[#6FD4B8]" : "text-[#E59288]",
+                cls: status.analytics.totalReturnPct >= 0 ? "text-rm-jade-ink" : "text-rm-crimson-ink",
                 sub: `${fmtPct(status.analytics.totalReturnPct, true)} ${isFa ? "سود/زیان کل" : "total return"}`,
               },
               {
                 label: isFa ? "سود و زیان معاملات" : "Realized / Open PnL",
                 val: fmtUsd(status.account.realizedPnlUsd + status.account.unrealizedPnlUsd, true),
-                cls: status.account.realizedPnlUsd + status.account.unrealizedPnlUsd >= 0 ? "text-[#6FD4B8]" : "text-[#E59288]",
+                cls: status.account.realizedPnlUsd + status.account.unrealizedPnlUsd >= 0 ? "text-rm-jade-ink" : "text-rm-crimson-ink",
                 sub: `${status.analytics.closedTrades} ${isFa ? "بسته" : "closed"} · ${fmtPct(status.analytics.winRatePct)} ${isFa ? "نرخ برد" : "win"}`,
               },
               {
                 label: isFa ? "معاملات باز" : "Open Positions",
                 val: `${status.positions.length} / ${status.config.maxOpenPositions}`,
-                cls: status.account.currentDrawdownPct > 5 ? "text-[#E5B87A]" : "text-[#F2ECE1]",
+                cls: status.account.currentDrawdownPct > 5 ? "text-rm-amber-ink" : "text-rm-ink",
                 sub: `${isFa ? "بیشترین افت:" : "Max DD:"} ${fmtPct(status.account.maxDrawdownPct)}`,
               },
             ].map((k) => (
-              <div key={k.label} className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-1">
-                <div className="text-xs text-[#A69B8A]">{k.label}</div>
-                <div dir="ltr" className={`font-mono tabular-nums text-lg font-semibold ${k.cls || "text-[#F2ECE1]"}`}>{k.val}</div>
-                <div className="text-[11px] text-[#847A6C]">{k.sub}</div>
+              <div key={k.label} className="rounded-lg border border-rm-border bg-rm-surface p-4 space-y-1">
+                <div className="text-xs text-rm-muted">{k.label}</div>
+                <div dir="ltr" className={`font-mono tabular-nums text-lg font-semibold ${k.cls || "text-rm-ink"}`}>{k.val}</div>
+                <div className="text-[11px] text-rm-subtle">{k.sub}</div>
               </div>
             ))}
           </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-2">
+            <div className="rounded-lg border border-rm-border bg-rm-surface p-4 space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-[#F2ECE1]">{isFa ? "روند تغییر سرمایه در برابر بیت‌کوین" : "Equity Curve vs Bitcoin"}</span>
-                <span className="text-[11px] text-[#A69B8A]">
+                <span className="font-semibold text-rm-ink">{isFa ? "روند تغییر سرمایه در برابر بیت‌کوین" : "Equity Curve vs Bitcoin"}</span>
+                <span className="text-[11px] text-rm-muted">
                   {isFa ? "طلایی: ربات · خط‌چین: BTC" : "Gold: Bot · Dashed: BTC"}
                 </span>
               </div>
@@ -686,10 +686,10 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
               />
             </div>
 
-            <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-3">
+            <div className="rounded-lg border border-rm-border bg-rm-surface p-4 space-y-3">
               <div>
-                <div className="text-xs font-semibold text-[#F2ECE1]">{isFa ? "پیشرفت آمادگی و یادگیری ربات" : "Readiness & Learning Progress"}</div>
-                <p className="text-[11px] text-[#A69B8A] mt-0.5">{maturityInfo.hint || (isFa ? "ربات پس از تکمیل شواهد کافی آماده ارزیابی نهایی می‌شود." : "Progress is strictly evidence-based.")}</p>
+                <div className="text-xs font-semibold text-rm-ink">{isFa ? "پیشرفت آمادگی و یادگیری ربات" : "Readiness & Learning Progress"}</div>
+                <p className="text-[11px] text-rm-muted mt-0.5">{maturityInfo.hint || (isFa ? "ربات پس از تکمیل شواهد کافی آماده ارزیابی نهایی می‌شود." : "Progress is strictly evidence-based.")}</p>
               </div>
               {[
                 { label: isFa ? "معاملات بسته‌شده" : "Closed Trades", cur: status.analytics.closedTrades, target: status.config.minClosedTradesForMaturity },
@@ -698,22 +698,22 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
               ].map((g) => (
                 <div key={g.label} className="space-y-1">
                   <div className="flex justify-between text-xs">
-                    <span className="text-[#E7E0D3]">{g.label}</span>
-                    <span dir="ltr" className="font-mono tabular-nums text-[#F2ECE1]">{g.cur} / {g.target}</span>
+                    <span className="text-rm-body">{g.label}</span>
+                    <span dir="ltr" className="font-mono tabular-nums text-rm-ink">{g.cur} / {g.target}</span>
                   </div>
-                  <div className="h-1.5 w-full rounded-full bg-[#221F1C]">
-                    <div className="h-1.5 rounded-full bg-[#D4A44A] transition-all" style={{ width: `${Math.min(100, (g.cur / Math.max(1, g.target)) * 100)}%` }} />
+                  <div className="h-1.5 w-full rounded-full bg-rm-elevated">
+                    <div className="h-1.5 rounded-full bg-rm-accent transition-all" style={{ width: `${Math.min(100, (g.cur / Math.max(1, g.target)) * 100)}%` }} />
                   </div>
                 </div>
               ))}
             </div>
           </div>
 
-          <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-3">
-            <h3 className="text-xs font-semibold text-[#F2ECE1]">{isFa ? "آخرین تصمیم‌های ربات" : "Latest Decisions"}</h3>
+          <div className="rounded-lg border border-rm-border bg-rm-surface p-4 space-y-3">
+            <h3 className="text-xs font-semibold text-rm-ink">{isFa ? "آخرین تصمیم‌های ربات" : "Latest Decisions"}</h3>
             {status.latestDecisions.length === 0 ? (
-              <div className="rounded-md border border-dashed border-[#2F2A24] bg-[#121110] p-6 text-center space-y-2.5">
-                <p className="text-xs text-[#A69B8A]">
+              <div className="rounded-md border border-dashed border-rm-border bg-rm-canvas p-6 text-center space-y-2.5">
+                <p className="text-xs text-rm-muted">
                   {isFa
                     ? "هنوز چرخه‌ای اجرا نشده است. با دکمه زیر اولین بررسی زنده را شروع کنید تا ربات بازار را تحلیل کند."
                     : "No cycles have been run yet. Start the first live check so the bot can evaluate the market."}
@@ -722,33 +722,33 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
                   type="button"
                   disabled={busy || status.isCycleRunning || status.agentPaused}
                   onClick={() => void handleRunCycle()}
-                  className="rounded-md bg-[#D4A44A] px-3.5 py-1.5 text-xs font-semibold text-[#121110] hover:bg-[#E2B862] disabled:opacity-50"
+                  className="rounded-md bg-rm-accent px-3.5 py-1.5 text-xs font-semibold text-rm-accent-contrast hover:bg-rm-accent-hover disabled:opacity-50"
                 >
                   {isFa ? "اجرای اولین چرخه" : "Run First Cycle"}
                 </button>
               </div>
             ) : (
-              <div className="divide-y divide-[#2F2A24]/70">
+              <div className="divide-y divide-rm-border/70">
                 {status.latestDecisions.slice(0, 6).map((d) => {
                   const act = labelAction(d.action, lang);
                   return (
                     <div key={d.id} className="py-2.5 first:pt-0 last:pb-0 text-xs space-y-1">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <span dir="ltr" className="font-mono font-semibold text-[#F2ECE1]">{d.symbol}</span>
-                          <span className={act.tone === "buy" ? "text-[#6FD4B8] font-medium" : act.tone === "sell" ? "text-[#E59288] font-medium" : "text-[#E7E0D3] font-medium"}>
+                          <span dir="ltr" className="font-mono font-semibold text-rm-ink">{d.symbol}</span>
+                          <span className={act.tone === "buy" ? "text-rm-jade-ink font-medium" : act.tone === "sell" ? "text-rm-crimson-ink font-medium" : "text-rm-body font-medium"}>
                             {act.text}
                           </span>
-                          <span aria-hidden="true" className="text-[#847A6C]">·</span>
-                          <span className="text-[#A69B8A]">{labelStrategy(d.strategyId, lang)}</span>
-                          <span aria-hidden="true" className="text-[#847A6C]">·</span>
-                          <span dir="ltr" className="font-mono tabular-nums text-[#A69B8A]">{Math.round(d.confidence * 100)}%</span>
+                          <span aria-hidden="true" className="text-rm-subtle">·</span>
+                          <span className="text-rm-muted">{labelStrategy(d.strategyId, lang)}</span>
+                          <span aria-hidden="true" className="text-rm-subtle">·</span>
+                          <span dir="ltr" className="font-mono tabular-nums text-rm-muted">{Math.round(d.confidence * 100)}%</span>
                         </div>
-                        <span dir="ltr" className="font-mono text-[11px] text-[#847A6C]">{d.timestampUtc.slice(11, 16)} UTC</span>
+                        <span dir="ltr" className="font-mono text-[11px] text-rm-subtle">{d.timestampUtc.slice(11, 16)} UTC</span>
                       </div>
-                      <p className="text-[11px] text-[#A69B8A] leading-relaxed">{d.reason}</p>
+                      <p className="text-[11px] text-rm-muted leading-relaxed">{d.reason}</p>
                       {!d.riskApproved && d.riskRejectionReason && (
-                        <p className="text-[11px] text-[#E5B87A]">
+                        <p className="text-[11px] text-rm-amber-ink">
                           {isFa ? "فیلتر ایمنی:" : "Risk check:"} {d.riskRejectionReason}
                         </p>
                       )}
@@ -766,7 +766,7 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             {status.marketHealth.length === 0 ? (
-              <div className="col-span-3 rounded-lg border border-[#2F2A24] bg-[#1A1816] p-6 text-center text-xs text-[#A69B8A]">
+              <div className="col-span-3 rounded-lg border border-rm-border bg-rm-surface p-6 text-center text-xs text-rm-muted">
                 No market snapshot yet. Run a cycle to fetch validated Binance/Bybit spot candles.
               </div>
             ) : (
@@ -775,22 +775,22 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
                 const isSuspended = (status.config.suspendedSymbols ?? []).includes(h.symbol);
                 const lastClosedSec = status.lastProcessedClosedBarTimeBySymbol?.[h.symbol];
                 return (
-                  <div key={h.symbol} className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-2">
+                  <div key={h.symbol} className="rounded-lg border border-rm-border bg-rm-surface p-4 space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-sm font-semibold text-[#F2ECE1]">{h.symbol}</span>
+                      <span className="font-mono text-sm font-semibold text-rm-ink">{h.symbol}</span>
                       <div className="flex items-center gap-1.5">
                         {h.dataClassification && (
-                          <span className={`rounded px-1.5 py-0.5 text-[10px] font-mono ${h.dataClassification === "LIVE" || h.dataClassification === "HISTORICAL" ? "bg-[#D4A44A]/15 text-[#D4A44A]" : "bg-[#D18A3B]/15 text-[#E5B87A]"}`}>
+                          <span className={`rounded px-1.5 py-0.5 text-[10px] font-mono ${h.dataClassification === "LIVE" || h.dataClassification === "HISTORICAL" ? "bg-rm-accent/15 text-rm-accent" : "bg-rm-amber/15 text-rm-amber-ink"}`}>
                             {h.dataClassification}
                           </span>
                         )}
-                        <span className={`rounded px-2 py-0.5 text-[10px] font-mono ${h.healthy ? "bg-[#2F9E7F]/15 text-[#6FD4B8]" : "bg-[#C85A4E]/15 text-[#E59288]"}`}>
+                        <span className={`rounded px-2 py-0.5 text-[10px] font-mono ${h.healthy ? "bg-rm-jade/15 text-rm-jade-ink" : "bg-rm-crimson/15 text-rm-crimson-ink"}`}>
                           {h.healthy ? "FRESH" : "STALE/ERR"}
                         </span>
                       </div>
                     </div>
-                    <div className="font-mono tabular-nums text-lg font-semibold text-[#F2ECE1]">{h.lastPrice > 0 ? fmtUsd(h.lastPrice) : "—"}</div>
-                    <div className="text-[11px] text-[#A69B8A] space-y-0.5 font-mono">
+                    <div className="font-mono tabular-nums text-lg font-semibold text-rm-ink">{h.lastPrice > 0 ? fmtUsd(h.lastPrice) : "—"}</div>
+                    <div className="text-[11px] text-rm-muted space-y-0.5 font-mono">
                       <div>Provider: {h.provider} · Candles: {h.candleCount}</div>
                       <div>Age: {h.freshnessSec >= 0 ? `${h.freshnessSec}s` : "n/a"} · Spread: {h.spreadBpsEstimate.toFixed(1)} bps</div>
                       <div>Filtered: dup={h.duplicatesRemoved}, bad={h.malformedRejected}, gap={h.missingIntervals}, vol0={h.missingVolumeCount ?? 0}</div>
@@ -799,7 +799,7 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
                       ) : null}
                     </div>
                     <div className="flex items-center justify-between pt-1">
-                      <span className={`text-[10px] font-mono ${isSuspended ? "text-[#E59288]" : "text-[#847A6C]"}`}>
+                      <span className={`text-[10px] font-mono ${isSuspended ? "text-rm-crimson-ink" : "text-rm-subtle"}`}>
                         {isSuspended ? (isFa ? "معامله معلق" : "ENTRIES SUSPENDED") : (isFa ? "مجاز" : "ACTIVE")}
                       </span>
                       <button
@@ -808,17 +808,17 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
                         onClick={() => void handleToggleSuspendSymbol(h.symbol)}
                         className={`rounded border px-2 py-0.5 text-[10px] font-mono ${
                           isSuspended
-                            ? "border-[#2F9E7F]/40 bg-[#2F9E7F]/12 text-[#6FD4B8]"
-                            : "border-[#C85A4E]/40 bg-[#C85A4E]/12 text-[#E59288]"
+                            ? "border-rm-jade/40 bg-rm-jade/12 text-rm-jade-ink"
+                            : "border-rm-crimson/40 bg-rm-crimson/12 text-rm-crimson-ink"
                         }`}
                       >
                         {isSuspended ? (isFa ? "رفع تعلیق" : "Unsuspend") : (isFa ? "تعلیق نماد" : "Suspend")}
                       </button>
                     </div>
                     {reg && (
-                      <div className="rounded border border-[#2F2A24] bg-[#121110] p-2 text-[11px] text-[#E7E0D3]">
-                        <div className="font-mono text-[#D4A44A]">{reg.regime}</div>
-                        <div className="text-[#A69B8A]">{isFa ? reg.descriptionFa : reg.description}</div>
+                      <div className="rounded border border-rm-border bg-rm-canvas p-2 text-[11px] text-rm-body">
+                        <div className="font-mono text-rm-accent">{reg.regime}</div>
+                        <div className="text-rm-muted">{isFa ? reg.descriptionFa : reg.description}</div>
                       </div>
                     )}
                   </div>
@@ -827,16 +827,16 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
             )}
           </div>
           {status.newsItems.length > 0 && (
-            <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4">
-              <h3 className="mb-2 text-xs font-semibold text-[#F2ECE1]">{isFa ? "اخبار اختیاری و احساسات (بدون نشت آینده)" : "Optional Market Headlines (Anti-Lookahead Filtered)"}</h3>
+            <div className="rounded-lg border border-rm-border bg-rm-surface p-4">
+              <h3 className="mb-2 text-xs font-semibold text-rm-ink">{isFa ? "اخبار اختیاری و احساسات (بدون نشت آینده)" : "Optional Market Headlines (Anti-Lookahead Filtered)"}</h3>
               <div className="space-y-2">
                 {status.newsItems.slice(0, 8).map((n) => (
-                  <div key={n.id} className="flex items-start justify-between gap-3 rounded border border-[#2F2A24]/80 bg-[#121110] p-2 text-xs">
+                  <div key={n.id} className="flex items-start justify-between gap-3 rounded border border-rm-border/80 bg-rm-canvas p-2 text-xs">
                     <div>
-                      <a href={n.url} target="_blank" rel="noreferrer" className="text-[#E7E0D3] hover:text-[#D4A44A]">{n.title}</a>
-                      <div className="text-[10px] text-[#847A6C] font-mono">{n.source} · {n.assets.join(", ")} · {n.publishedAtUtc.slice(0, 16).replace("T", " ")} UTC</div>
+                      <a href={n.url} target="_blank" rel="noreferrer" className="text-rm-body hover:text-rm-accent">{n.title}</a>
+                      <div className="text-[10px] text-rm-subtle font-mono">{n.source} · {n.assets.join(", ")} · {n.publishedAtUtc.slice(0, 16).replace("T", " ")} UTC</div>
                     </div>
-                    <span className={`font-mono text-[10px] shrink-0 ${n.sentimentScore > 0 ? "text-[#6FD4B8]" : n.sentimentScore < 0 ? "text-[#E59288]" : "text-[#A69B8A]"}`}>
+                    <span className={`font-mono text-[10px] shrink-0 ${n.sentimentScore > 0 ? "text-rm-jade-ink" : n.sentimentScore < 0 ? "text-rm-crimson-ink" : "text-rm-muted"}`}>
                       {n.sentimentScore > 0 ? "+" : ""}{n.sentimentScore.toFixed(2)}
                     </span>
                   </div>
@@ -851,45 +851,45 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
       {page === "trading" && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-3">
-              <div className="text-[11px] text-[#A69B8A]">{isFa ? "موجودی نقد آزاد" : "Cash Available"}</div>
-              <div dir="ltr" className="mt-1 font-mono tabular-nums text-sm font-semibold text-[#F2ECE1]">{fmtUsd(status.account.availableCashUsd)}</div>
+            <div className="rounded-lg border border-rm-border bg-rm-surface p-3">
+              <div className="text-[11px] text-rm-muted">{isFa ? "موجودی نقد آزاد" : "Cash Available"}</div>
+              <div dir="ltr" className="mt-1 font-mono tabular-nums text-sm font-semibold text-rm-ink">{fmtUsd(status.account.availableCashUsd)}</div>
             </div>
-            <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-3">
-              <div className="text-[11px] text-[#A69B8A]">{isFa ? "ارزش پوزیشن‌های باز" : "Positions Value"}</div>
-              <div dir="ltr" className="mt-1 font-mono tabular-nums text-sm font-semibold text-[#F2ECE1]">{fmtUsd(status.account.positionsValueUsd)}</div>
+            <div className="rounded-lg border border-rm-border bg-rm-surface p-3">
+              <div className="text-[11px] text-rm-muted">{isFa ? "ارزش پوزیشن‌های باز" : "Positions Value"}</div>
+              <div dir="ltr" className="mt-1 font-mono tabular-nums text-sm font-semibold text-rm-ink">{fmtUsd(status.account.positionsValueUsd)}</div>
             </div>
-            <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-3">
-              <div className="text-[11px] text-[#A69B8A]">{isFa ? "کارمزد و لغزش قیمت" : "Fees + Slippage"}</div>
-              <div dir="ltr" className="mt-1 font-mono tabular-nums text-sm font-semibold text-[#E5B87A]">{fmtUsd(status.account.totalFeesUsd + status.account.totalSlippageUsd)}</div>
+            <div className="rounded-lg border border-rm-border bg-rm-surface p-3">
+              <div className="text-[11px] text-rm-muted">{isFa ? "کارمزد و لغزش قیمت" : "Fees + Slippage"}</div>
+              <div dir="ltr" className="mt-1 font-mono tabular-nums text-sm font-semibold text-rm-amber-ink">{fmtUsd(status.account.totalFeesUsd + status.account.totalSlippageUsd)}</div>
             </div>
-            <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-3">
-              <div className="text-[11px] text-[#A69B8A]">{isFa ? "تراز حسابداری" : "Ledger Status"}</div>
-              <div className={`mt-1 text-sm font-semibold flex items-center gap-1.5 ${status.account.reconciled ? "text-[#6FD4B8]" : "text-[#E59288]"}`}>
+            <div className="rounded-lg border border-rm-border bg-rm-surface p-3">
+              <div className="text-[11px] text-rm-muted">{isFa ? "تراز حسابداری" : "Ledger Status"}</div>
+              <div className={`mt-1 text-sm font-semibold flex items-center gap-1.5 ${status.account.reconciled ? "text-rm-jade-ink" : "text-rm-crimson-ink"}`}>
                 {status.account.reconciled ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : <AlertTriangle className="h-3.5 w-3.5 shrink-0" />}
                 <span>{status.account.reconciled ? (isFa ? "تراز و سالم" : "Balanced") : `${isFa ? "اختلاف" : "Diff"} $${status.account.reconciliationDiffUsd.toFixed(2)}`}</span>
               </div>
             </div>
           </div>
 
-          <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 overflow-x-auto">
-            <h3 className="mb-2 text-xs font-semibold text-[#F2ECE1]">{isFa ? "معاملات باز (شبیه‌سازی اسپات)" : "Open Spot Positions (Simulated)"}</h3>
+          <div className="rounded-lg border border-rm-border bg-rm-surface p-4 overflow-x-auto">
+            <h3 className="mb-2 text-xs font-semibold text-rm-ink">{isFa ? "معاملات باز (شبیه‌سازی اسپات)" : "Open Spot Positions (Simulated)"}</h3>
             {status.positions.length === 0 ? (
-              <p className="text-xs text-[#847A6C]">{isFa ? "در حال حاضر معامله بازی وجود ندارد." : "No open virtual positions."}</p>
+              <p className="text-xs text-rm-subtle">{isFa ? "در حال حاضر معامله بازی وجود ندارد." : "No open virtual positions."}</p>
             ) : (
               <table dir="ltr" className="w-full text-left text-xs font-mono tabular-nums">
-                <thead className="border-b border-[#2F2A24] text-[10px] uppercase text-[#A69B8A]">
+                <thead className="border-b border-rm-border text-[10px] uppercase text-rm-muted">
                   <tr><th className="py-1.5">Symbol</th><th>Qty</th><th>Entry</th><th>Current</th><th>SL / TP</th><th>Unrealized</th></tr>
                 </thead>
                 <tbody>
                   {status.positions.map((p) => (
-                    <tr key={p.symbol} className="border-b border-[#2F2A24]/60">
-                      <td className="py-1.5 font-semibold text-[#F2ECE1]">{p.symbol}</td>
+                    <tr key={p.symbol} className="border-b border-rm-border/60">
+                      <td className="py-1.5 font-semibold text-rm-ink">{p.symbol}</td>
                       <td>{p.quantity.toFixed(5)}</td>
                       <td>{fmtUsd(p.avgEntryPrice)}</td>
                       <td>{fmtUsd(p.currentPrice)}</td>
-                      <td className="text-[#A69B8A]">{fmtUsd(Math.max(p.stopLossPrice, p.trailingStopPrice))} / {fmtUsd(p.takeProfitPrice)}</td>
-                      <td className={p.unrealizedPnlUsd >= 0 ? "text-[#6FD4B8]" : "text-[#E59288]"}>{fmtUsd(p.unrealizedPnlUsd, true)} ({fmtPct(p.unrealizedPnlPct, true)})</td>
+                      <td className="text-rm-muted">{fmtUsd(Math.max(p.stopLossPrice, p.trailingStopPrice))} / {fmtUsd(p.takeProfitPrice)}</td>
+                      <td className={p.unrealizedPnlUsd >= 0 ? "text-rm-jade-ink" : "text-rm-crimson-ink"}>{fmtUsd(p.unrealizedPnlUsd, true)} ({fmtPct(p.unrealizedPnlPct, true)})</td>
                     </tr>
                   ))}
                 </tbody>
@@ -897,30 +897,30 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
             )}
           </div>
 
-          <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 overflow-x-auto">
-            <h3 className="mb-2 text-xs font-semibold text-[#F2ECE1]">{isFa ? "تاریخچه معاملات بسته‌شده" : "Closed Trades"}</h3>
+          <div className="rounded-lg border border-rm-border bg-rm-surface p-4 overflow-x-auto">
+            <h3 className="mb-2 text-xs font-semibold text-rm-ink">{isFa ? "تاریخچه معاملات بسته‌شده" : "Closed Trades"}</h3>
             {!trades ? (
-              <p className="text-xs text-[#847A6C]">{isFa ? "در حال بارگذاری تاریخچه..." : "Loading ledger..."}</p>
+              <p className="text-xs text-rm-subtle">{isFa ? "در حال بارگذاری تاریخچه..." : "Loading ledger..."}</p>
             ) : trades.closedTrades.length === 0 ? (
-              <p className="text-xs text-[#847A6C]">
+              <p className="text-xs text-rm-subtle">
                 {isFa
                   ? `هنوز معامله بسته‌شده‌ای ثبت نشده است (${trades.orders.length} سفارش ثبت‌شده).`
                   : `No closed trades yet. (${trades.orders.length} orders logged, ${trades.ledger.length} ledger entries)`}
               </p>
             ) : (
               <table dir="ltr" className="w-full text-left text-xs font-mono tabular-nums">
-                <thead className="border-b border-[#2F2A24] text-[10px] uppercase text-[#A69B8A]">
+                <thead className="border-b border-rm-border text-[10px] uppercase text-rm-muted">
                   <tr><th className="py-1.5">Symbol</th><th>Strategy</th><th>Entry</th><th>Exit</th><th>Costs</th><th>Net PnL</th></tr>
                 </thead>
                 <tbody>
                   {trades.closedTrades.slice(0, 25).map((t) => (
-                    <tr key={t.id} className="border-b border-[#2F2A24]/60">
-                      <td className="py-1.5 text-[#F2ECE1]">{t.symbol}</td>
-                      <td className="text-[#A69B8A] font-sans">{labelStrategy(t.strategyId, lang)}</td>
+                    <tr key={t.id} className="border-b border-rm-border/60">
+                      <td className="py-1.5 text-rm-ink">{t.symbol}</td>
+                      <td className="text-rm-muted font-sans">{labelStrategy(t.strategyId, lang)}</td>
                       <td>{fmtUsd(t.entryPrice)}</td>
                       <td>{fmtUsd(t.exitPrice)}</td>
-                      <td className="text-[#E5B87A]">{fmtUsd(t.feesUsd + t.slippageUsd)}</td>
-                      <td className={t.netPnlUsd >= 0 ? "text-[#6FD4B8]" : "text-[#E59288]"}>{fmtUsd(t.netPnlUsd, true)} ({fmtPct(t.returnPct, true)})</td>
+                      <td className="text-rm-amber-ink">{fmtUsd(t.feesUsd + t.slippageUsd)}</td>
+                      <td className={t.netPnlUsd >= 0 ? "text-rm-jade-ink" : "text-rm-crimson-ink"}>{fmtUsd(t.netPnlUsd, true)} ({fmtPct(t.returnPct, true)})</td>
                     </tr>
                   ))}
                 </tbody>
@@ -934,12 +934,12 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
       {page === "brain" && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-2 text-xs">
+            <div className="rounded-lg border border-rm-border bg-rm-surface p-4 space-y-2 text-xs">
               <div className="flex items-center justify-between">
-                <h3 className="font-semibold text-[#F2ECE1]">{isFa ? "معماری شبکه عصبی" : "Neural Network Architecture"}</h3>
-                <span className="font-mono text-[10px] text-[#D4A44A]">CPU-Only · &lt;512MB RAM</span>
+                <h3 className="font-semibold text-rm-ink">{isFa ? "معماری شبکه عصبی" : "Neural Network Architecture"}</h3>
+                <span className="font-mono text-[10px] text-rm-accent">CPU-Only · &lt;512MB RAM</span>
               </div>
-              <div className="rounded border border-[#2F2A24] bg-[#121110] p-3 font-mono text-[11px] space-y-1 text-[#E7E0D3]">
+              <div className="rounded border border-rm-border bg-rm-canvas p-3 font-mono text-[11px] space-y-1 text-rm-body">
                 <div>Primary: MLP [20 → 32 → 16] ReLU · AdamW · L2</div>
                 <div>Heads: Direction (DOWN/NEUTRAL/UP) + Return + Risk/Vol</div>
                 <div>Baseline: Online Linear SGD (partial_fit)</div>
@@ -947,51 +947,51 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
                 <div>Ensemble Weights: MLP {Math.round(status.ensembleWeights.mlp * 100)}% · SGD {Math.round(status.ensembleWeights.sgd * 100)}% · Strat {Math.round(status.ensembleWeights.strategy * 100)}%</div>
               </div>
               {models?.canRollback && (
-                <button type="button" onClick={() => void handleRollback()} className="flex items-center gap-1.5 rounded border border-[#D18A3B]/40 bg-[#D18A3B]/12 px-3 py-1.5 text-xs text-[#E5B87A] hover:bg-[#D18A3B]/20">
+                <button type="button" onClick={() => void handleRollback()} className="flex items-center gap-1.5 rounded border border-rm-amber/40 bg-rm-amber/12 px-3 py-1.5 text-xs text-rm-amber-ink hover:bg-rm-amber/20">
                   <RotateCcw className="h-3.5 w-3.5" />
                   Rollback to Previous Champion
                 </button>
               )}
             </div>
 
-            <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-2 text-xs">
-              <h3 className="font-semibold text-[#F2ECE1]">Champion vs Baseline Accuracy</h3>
+            <div className="rounded-lg border border-rm-border bg-rm-surface p-4 space-y-2 text-xs">
+              <h3 className="font-semibold text-rm-ink">Champion vs Baseline Accuracy</h3>
               <div className="grid grid-cols-2 gap-2 font-mono">
-                <div className="rounded border border-[#2F2A24] bg-[#121110] p-2.5">
-                  <div className="text-[10px] text-[#A69B8A]">MLP Directional Acc</div>
-                  <div className="text-base font-semibold text-[#D4A44A]">{fmtPct(status.analytics.directionalAccuracyPct)}</div>
+                <div className="rounded border border-rm-border bg-rm-canvas p-2.5">
+                  <div className="text-[10px] text-rm-muted">MLP Directional Acc</div>
+                  <div className="text-base font-semibold text-rm-accent">{fmtPct(status.analytics.directionalAccuracyPct)}</div>
                 </div>
-                <div className="rounded border border-[#2F2A24] bg-[#121110] p-2.5">
-                  <div className="text-[10px] text-[#A69B8A]">SGD Baseline Acc</div>
-                  <div className="text-base font-semibold text-[#E7E0D3]">{fmtPct(status.analytics.sgdDirectionalAccuracyPct)}</div>
+                <div className="rounded border border-rm-border bg-rm-canvas p-2.5">
+                  <div className="text-[10px] text-rm-muted">SGD Baseline Acc</div>
+                  <div className="text-base font-semibold text-rm-body">{fmtPct(status.analytics.sgdDirectionalAccuracyPct)}</div>
                 </div>
-                <div className="rounded border border-[#2F2A24] bg-[#121110] p-2.5">
-                  <div className="text-[10px] text-[#A69B8A]">Brier Score (lower=better)</div>
-                  <div className="text-base font-semibold text-[#F2ECE1]">{status.analytics.brierScore?.toFixed(3) ?? "n/a"}</div>
+                <div className="rounded border border-rm-border bg-rm-canvas p-2.5">
+                  <div className="text-[10px] text-rm-muted">Brier Score (lower=better)</div>
+                  <div className="text-base font-semibold text-rm-ink">{status.analytics.brierScore?.toFixed(3) ?? "n/a"}</div>
                 </div>
-                <div className="rounded border border-[#2F2A24] bg-[#121110] p-2.5">
-                  <div className="text-[10px] text-[#A69B8A]">Calibration Error</div>
-                  <div className="text-base font-semibold text-[#F2ECE1]">{status.analytics.calibrationError?.toFixed(3) ?? "n/a"}</div>
+                <div className="rounded border border-rm-border bg-rm-canvas p-2.5">
+                  <div className="text-[10px] text-rm-muted">Calibration Error</div>
+                  <div className="text-base font-semibold text-rm-ink">{status.analytics.calibrationError?.toFixed(3) ?? "n/a"}</div>
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 overflow-x-auto">
-            <h3 className="mb-2 text-xs font-semibold text-[#F2ECE1]">Model Versions & Roles</h3>
+          <div className="rounded-lg border border-rm-border bg-rm-surface p-4 overflow-x-auto">
+            <h3 className="mb-2 text-xs font-semibold text-rm-ink">Model Versions & Roles</h3>
             <table className="w-full text-left text-xs font-mono">
-              <thead className="border-b border-[#2F2A24] text-[10px] uppercase text-[#A69B8A]">
+              <thead className="border-b border-rm-border text-[10px] uppercase text-rm-muted">
                 <tr><th className="py-1.5">Version</th><th>Role</th><th>Samples</th><th>Resolved</th><th>Brier</th><th>Note</th></tr>
               </thead>
               <tbody>
                 {(models?.modelVersions ?? [status.activeChampion, status.activeChallenger].filter(Boolean) as AatModelVersionMeta[]).map((v) => (
-                  <tr key={v.version} className="border-b border-[#2F2A24]/60">
-                    <td className="py-1.5 text-[#F2ECE1]">{v.version}</td>
-                    <td><span className="rounded bg-[#221F1C] px-1.5 py-0.5 text-[10px] text-[#E7E0D3]">{v.role}</span></td>
+                  <tr key={v.version} className="border-b border-rm-border/60">
+                    <td className="py-1.5 text-rm-ink">{v.version}</td>
+                    <td><span className="rounded bg-rm-elevated px-1.5 py-0.5 text-[10px] text-rm-body">{v.role}</span></td>
                     <td>{v.trainedSamples}</td>
                     <td>{v.resolvedPredictions}</td>
                     <td>{v.brierScore.toFixed(3)}</td>
-                    <td className="font-sans text-[11px] text-[#A69B8A]">{v.statusNote}</td>
+                    <td className="font-sans text-[11px] text-rm-muted">{v.statusNote}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1004,45 +1004,45 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
       {page === "learning" && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-3">
-              <div className="text-[11px] text-[#A69B8A]">{isFa ? "دقت پیش‌بینی جهت" : "Directional Accuracy"}</div>
-              <div dir="ltr" className="mt-1 font-mono tabular-nums text-base font-semibold text-[#D4A44A]">{fmtPct(status.analytics.directionalAccuracyPct)}</div>
+            <div className="rounded-lg border border-rm-border bg-rm-surface p-3">
+              <div className="text-[11px] text-rm-muted">{isFa ? "دقت پیش‌بینی جهت" : "Directional Accuracy"}</div>
+              <div dir="ltr" className="mt-1 font-mono tabular-nums text-base font-semibold text-rm-accent">{fmtPct(status.analytics.directionalAccuracyPct)}</div>
             </div>
-            <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-3">
-              <div className="text-[11px] text-[#A69B8A]">{isFa ? "نرخ برد معاملات" : "Win Rate"}</div>
-              <div dir="ltr" className="mt-1 font-mono tabular-nums text-base font-semibold text-[#F2ECE1]">{fmtPct(status.analytics.winRatePct)}</div>
+            <div className="rounded-lg border border-rm-border bg-rm-surface p-3">
+              <div className="text-[11px] text-rm-muted">{isFa ? "نرخ برد معاملات" : "Win Rate"}</div>
+              <div dir="ltr" className="mt-1 font-mono tabular-nums text-base font-semibold text-rm-ink">{fmtPct(status.analytics.winRatePct)}</div>
             </div>
-            <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-3">
-              <div className="text-[11px] text-[#A69B8A]">{isFa ? "نمونه‌های بررسی‌شده" : "Evaluated Predictions"}</div>
-              <div dir="ltr" className="mt-1 font-mono tabular-nums text-base font-semibold text-[#F2ECE1]">{preds?.resolvedCount ?? 0}</div>
+            <div className="rounded-lg border border-rm-border bg-rm-surface p-3">
+              <div className="text-[11px] text-rm-muted">{isFa ? "نمونه‌های بررسی‌شده" : "Evaluated Predictions"}</div>
+              <div dir="ltr" className="mt-1 font-mono tabular-nums text-base font-semibold text-rm-ink">{preds?.resolvedCount ?? 0}</div>
             </div>
-            <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-3">
-              <div className="text-[11px] text-[#A69B8A]">{isFa ? "درصد صبر و عدم ورود" : "Patience (No-Trade Rate)"}</div>
-              <div dir="ltr" className="mt-1 font-mono tabular-nums text-base font-semibold text-[#F2ECE1]">{fmtPct(status.analytics.noTradeRatePct)}</div>
+            <div className="rounded-lg border border-rm-border bg-rm-surface p-3">
+              <div className="text-[11px] text-rm-muted">{isFa ? "درصد صبر و عدم ورود" : "Patience (No-Trade Rate)"}</div>
+              <div dir="ltr" className="mt-1 font-mono tabular-nums text-base font-semibold text-rm-ink">{fmtPct(status.analytics.noTradeRatePct)}</div>
             </div>
           </div>
 
-          <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-2">
+          <div className="rounded-lg border border-rm-border bg-rm-surface p-4 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-[#F2ECE1]">{isFa ? "روند یادگیری از نتایج واقعی" : "Learning Reward Trend"}</span>
+              <span className="font-semibold text-rm-ink">{isFa ? "روند یادگیری از نتایج واقعی" : "Learning Reward Trend"}</span>
               {isAdvanced && (
-                <span dir="ltr" className="font-mono text-[11px] text-[#A69B8A]">
+                <span dir="ltr" className="font-mono text-[11px] text-rm-muted">
                   Scaler: {learning?.scalerCount ?? 0} · Samples: {learning?.championTrainedSamples ?? 0}
                 </span>
               )}
             </div>
             <MiniLineChart
               values={rewardVals}
-              color="#2F9E7F"
+              color="var(--accent-jade)"
               height={130}
               label={isFa ? "پس از بسته شدن بازه‌های ۱، ۴ و ۲۴ ساعته، نتیجه یادگیری اینجا نمایش داده می‌شود." : "No resolved horizons yet (1h/4h/24h labels resolve strictly after close)."}
             />
           </div>
 
-          <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 overflow-x-auto">
-            <h3 className="mb-2 text-xs font-semibold text-[#F2ECE1]">{isFa ? "عملکرد استراتژی‌های ربات" : "Strategy Summary"}</h3>
+          <div className="rounded-lg border border-rm-border bg-rm-surface p-4 overflow-x-auto">
+            <h3 className="mb-2 text-xs font-semibold text-rm-ink">{isFa ? "عملکرد استراتژی‌های ربات" : "Strategy Summary"}</h3>
             <table className="w-full text-xs">
-              <thead className="border-b border-[#2F2A24] text-[11px] text-[#A69B8A]">
+              <thead className="border-b border-rm-border text-[11px] text-rm-muted">
                 <tr>
                   <th className="py-1.5 text-start font-medium">{isFa ? "استراتژی" : "Strategy"}</th>
                   <th className="text-end font-medium">{isFa ? "معامله" : "Trades"}</th>
@@ -1052,11 +1052,11 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
               </thead>
               <tbody>
                 {status.strategyStats.map((st) => (
-                  <tr key={st.strategyId} className="border-b border-[#2F2A24]/60">
-                    <td className="py-2 font-medium text-[#E7E0D3]">{labelStrategy(st.strategyId, lang)}</td>
-                    <td dir="ltr" className="text-end font-mono tabular-nums text-[#E7E0D3]">{st.tradesExecuted}</td>
-                    <td dir="ltr" className="text-end font-mono tabular-nums text-[#E7E0D3]">{fmtPct(st.winRatePct)}</td>
-                    <td dir="ltr" className={`text-end font-mono tabular-nums ${st.totalPnlUsd >= 0 ? "text-[#6FD4B8]" : "text-[#E59288]"}`}>{fmtUsd(st.totalPnlUsd, true)}</td>
+                  <tr key={st.strategyId} className="border-b border-rm-border/60">
+                    <td className="py-2 font-medium text-rm-body">{labelStrategy(st.strategyId, lang)}</td>
+                    <td dir="ltr" className="text-end font-mono tabular-nums text-rm-body">{st.tradesExecuted}</td>
+                    <td dir="ltr" className="text-end font-mono tabular-nums text-rm-body">{fmtPct(st.winRatePct)}</td>
+                    <td dir="ltr" className={`text-end font-mono tabular-nums ${st.totalPnlUsd >= 0 ? "text-rm-jade-ink" : "text-rm-crimson-ink"}`}>{fmtUsd(st.totalPnlUsd, true)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1065,19 +1065,19 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
 
           {isAdvanced && (
             <>
-              <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 overflow-x-auto">
-                <h3 className="mb-2 text-xs font-semibold text-[#F2ECE1]">{isFa ? "سابقه اجراهای آموزشی (فنی)" : "Training Runs Audit"}</h3>
+              <div className="rounded-lg border border-rm-border bg-rm-surface p-4 overflow-x-auto">
+                <h3 className="mb-2 text-xs font-semibold text-rm-ink">{isFa ? "سابقه اجراهای آموزشی (فنی)" : "Training Runs Audit"}</h3>
                 {!learning || learning.trainingRuns.length === 0 ? (
-                  <p className="text-xs text-[#847A6C]">{isFa ? "هنوز جلسه آموزشی ثبت نشده است." : "No training runs yet."}</p>
+                  <p className="text-xs text-rm-subtle">{isFa ? "هنوز جلسه آموزشی ثبت نشده است." : "No training runs yet."}</p>
                 ) : (
                   <table dir="ltr" className="w-full text-left text-xs font-mono tabular-nums">
-                    <thead className="border-b border-[#2F2A24] text-[10px] uppercase text-[#A69B8A]">
+                    <thead className="border-b border-rm-border text-[10px] uppercase text-rm-muted">
                       <tr><th className="py-1.5">Time UTC</th><th>Kind</th><th>Samples</th><th>Loss</th><th>Duration</th></tr>
                     </thead>
                     <tbody>
                       {learning.trainingRuns.slice(0, 15).map((r) => (
-                        <tr key={r.id} className="border-b border-[#2F2A24]/60">
-                          <td className="py-1.5 text-[#A69B8A]">{r.timestampUtc.slice(0, 19).replace("T", " ")}</td>
+                        <tr key={r.id} className="border-b border-rm-border/60">
+                          <td className="py-1.5 text-rm-muted">{r.timestampUtc.slice(0, 19).replace("T", " ")}</td>
                           <td>{r.kind}</td>
                           <td>{r.samplesUsed}</td>
                           <td>{r.lossBefore.toFixed(3)} → {r.lossAfter.toFixed(3)}</td>
@@ -1089,27 +1089,27 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
                 )}
               </div>
 
-              <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 overflow-x-auto">
-                <h3 className="mb-2 text-xs font-semibold text-[#F2ECE1]">
+              <div className="rounded-lg border border-rm-border bg-rm-surface p-4 overflow-x-auto">
+                <h3 className="mb-2 text-xs font-semibold text-rm-ink">
                   {isFa
                     ? `پیش‌بینی‌ها در برابر نتیجه واقعی (${preds?.resolvedCount ?? 0} ارزیابی‌شده / ${preds?.pendingCount ?? 0} در انتظار)`
                     : `Predictions vs Actual Outcomes (${preds?.resolvedCount ?? 0} resolved / ${preds?.pendingCount ?? 0} pending)`}
                 </h3>
                 {!preds || preds.predictions.length === 0 ? (
-                  <p className="text-xs text-[#847A6C]">{isFa ? "هنوز پیش‌بینی ثبت نشده است." : "No predictions stored yet."}</p>
+                  <p className="text-xs text-rm-subtle">{isFa ? "هنوز پیش‌بینی ثبت نشده است." : "No predictions stored yet."}</p>
                 ) : (
                   <table dir="ltr" className="w-full text-left text-xs font-mono tabular-nums">
-                    <thead className="border-b border-[#2F2A24] text-[10px] uppercase text-[#A69B8A]">
+                    <thead className="border-b border-rm-border text-[10px] uppercase text-rm-muted">
                       <tr><th className="py-1.5">Symbol</th><th>Horizon</th><th>MLP Pred</th><th>Actual</th><th>Status</th><th>Reward</th></tr>
                     </thead>
                     <tbody>
                       {preds.predictions.slice(0, 20).map((p) => (
-                        <tr key={p.id} className="border-b border-[#2F2A24]/60">
-                          <td className="py-1.5 text-[#F2ECE1]">{p.symbol}</td>
+                        <tr key={p.id} className="border-b border-rm-border/60">
+                          <td className="py-1.5 text-rm-ink">{p.symbol}</td>
                           <td>{p.horizon}</td>
                           <td>{p.predictedDirection} ({Math.round(p.confidence * 100)}%)</td>
                           <td>{p.actualDirection ?? "—"}</td>
-                          <td className={p.status === "RESOLVED" ? (p.directionCorrect ? "text-[#6FD4B8]" : "text-[#E59288]") : "text-[#E5B87A]"}>{p.status}</td>
+                          <td className={p.status === "RESOLVED" ? (p.directionCorrect ? "text-rm-jade-ink" : "text-rm-crimson-ink") : "text-rm-amber-ink"}>{p.status}</td>
                           <td>{p.rewardScore !== null ? p.rewardScore.toFixed(3) : "—"}</td>
                         </tr>
                       ))}
@@ -1124,25 +1124,25 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
 
       {/* PAGE 6: STRATEGIES */}
       {page === "strategies" && (
-        <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 overflow-x-auto">
+        <div className="rounded-lg border border-rm-border bg-rm-surface p-4 overflow-x-auto">
           <div className="mb-3 flex items-center justify-between">
-            <h3 className="text-xs font-semibold text-[#F2ECE1]">Approved Spot Strategies + LinUCB Bandit Pulls</h3>
-            <span className="font-mono text-[11px] text-[#A69B8A]">NO_TRADE rate: {fmtPct(status.analytics.noTradeRatePct)}</span>
+            <h3 className="text-xs font-semibold text-rm-ink">Approved Spot Strategies + LinUCB Bandit Pulls</h3>
+            <span className="font-mono text-[11px] text-rm-muted">NO_TRADE rate: {fmtPct(status.analytics.noTradeRatePct)}</span>
           </div>
           <table className="w-full text-left text-xs font-mono">
-            <thead className="border-b border-[#2F2A24] text-[10px] uppercase text-[#A69B8A]">
+            <thead className="border-b border-rm-border text-[10px] uppercase text-rm-muted">
               <tr><th className="py-1.5">Strategy</th><th>Signals</th><th>Trades</th><th>Win Rate</th><th>Net PnL</th><th>Bandit Pulls</th><th>Avg Reward</th></tr>
             </thead>
             <tbody>
               {status.strategyStats.map((st) => {
                 const b = status.banditSummary.find((x) => x.strategyId === st.strategyId);
                 return (
-                  <tr key={st.strategyId} className="border-b border-[#2F2A24]/60">
-                    <td className="py-2 font-semibold text-[#F2ECE1]">{st.strategyId}</td>
+                  <tr key={st.strategyId} className="border-b border-rm-border/60">
+                    <td className="py-2 font-semibold text-rm-ink">{st.strategyId}</td>
                     <td>{st.signalsGenerated}</td>
                     <td>{st.tradesExecuted}</td>
                     <td>{fmtPct(st.winRatePct)}</td>
-                    <td className={st.totalPnlUsd >= 0 ? "text-[#6FD4B8]" : "text-[#E59288]"}>{fmtUsd(st.totalPnlUsd, true)}</td>
+                    <td className={st.totalPnlUsd >= 0 ? "text-rm-jade-ink" : "text-rm-crimson-ink"}>{fmtUsd(st.totalPnlUsd, true)}</td>
                     <td>{b?.pulls ?? 0}</td>
                     <td>{(b?.avgReward ?? 0).toFixed(3)}</td>
                   </tr>
@@ -1167,15 +1167,15 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
               { label: "Avg Win / Loss", val: `${fmtUsd(status.analytics.avgProfitUsd)} / ${fmtUsd(status.analytics.avgLossUsd)}` },
               { label: "Total Friction Costs", val: fmtUsd(status.analytics.totalCostsUsd) },
             ].map((m) => (
-              <div key={m.label} className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-3">
-                <div className="text-[11px] text-[#A69B8A]">{m.label}</div>
-                <div className="mt-1 font-mono text-sm font-semibold text-[#F2ECE1]">{m.val}</div>
+              <div key={m.label} className="rounded-lg border border-rm-border bg-rm-surface p-3">
+                <div className="text-[11px] text-rm-muted">{m.label}</div>
+                <div className="mt-1 font-mono text-sm font-semibold text-rm-ink">{m.val}</div>
               </div>
             ))}
           </div>
-          <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4">
-            <h3 className="mb-2 text-xs font-semibold text-[#F2ECE1]">Drawdown Curve (%)</h3>
-            <MiniLineChart values={ddVals} color="#C85A4E" height={130} label="Awaiting drawdown curve data." />
+          <div className="rounded-lg border border-rm-border bg-rm-surface p-4">
+            <h3 className="mb-2 text-xs font-semibold text-rm-ink">Drawdown Curve (%)</h3>
+            <MiniLineChart values={ddVals} color="var(--accent-crimson)" height={130} label="Awaiting drawdown curve data." />
           </div>
         </div>
       )}
@@ -1185,32 +1185,32 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
         <div className="space-y-4">
           <div className="flex flex-wrap gap-2">
             {(["DAILY", "WEEKLY", "MATURITY"] as const).map((p) => (
-              <button key={p} type="button" disabled={busy} onClick={() => void handleGenerateReport(p)} className="rounded-md border border-[#2F2A24] bg-[#221F1C] px-3 py-1.5 text-xs text-[#E7E0D3] hover:bg-[#2F2A24] disabled:opacity-50">
+              <button key={p} type="button" disabled={busy} onClick={() => void handleGenerateReport(p)} className="rounded-md border border-rm-border bg-rm-elevated px-3 py-1.5 text-xs text-rm-body hover:bg-rm-border disabled:opacity-50">
                 Generate {p} Report
               </button>
             ))}
           </div>
           {status.reports.length === 0 ? (
-            <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-6 text-center text-xs text-[#A69B8A]">
+            <div className="rounded-lg border border-rm-border bg-rm-surface p-6 text-center text-xs text-rm-muted">
               No reports generated yet.
             </div>
           ) : (
             <div className="space-y-3">
               {status.reports.map((rep) => (
-                <div key={rep.id} className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-2 text-xs">
+                <div key={rep.id} className="rounded-lg border border-rm-border bg-rm-surface p-4 space-y-2 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-[#F2ECE1]">{isFa ? rep.titleFa : rep.titleEn}</span>
-                    <span className="font-mono text-[10px] text-[#A69B8A]">{rep.createdAtUtc.slice(0, 16).replace("T", " ")} UTC</span>
+                    <span className="font-semibold text-rm-ink">{isFa ? rep.titleFa : rep.titleEn}</span>
+                    <span className="font-mono text-[10px] text-rm-muted">{rep.createdAtUtc.slice(0, 16).replace("T", " ")} UTC</span>
                   </div>
-                  <p className="text-[#E7E0D3]">{isFa ? rep.summaryFa : rep.summaryEn}</p>
+                  <p className="text-rm-body">{isFa ? rep.summaryFa : rep.summaryEn}</p>
                   <div className="grid grid-cols-1 gap-2 md:grid-cols-2 text-[11px]">
-                    <div className="rounded border border-[#2F9E7F]/25 bg-[#2F9E7F]/10 p-2 text-[#6FD4B8]">Bullish: {rep.bullishScenario}</div>
-                    <div className="rounded border border-[#C85A4E]/25 bg-[#C85A4E]/10 p-2 text-[#E59288]">Bearish: {rep.bearishScenario}</div>
+                    <div className="rounded border border-rm-jade/25 bg-rm-jade/10 p-2 text-rm-jade-ink">Bullish: {rep.bullishScenario}</div>
+                    <div className="rounded border border-rm-crimson/25 bg-rm-crimson/10 p-2 text-rm-crimson-ink">Bearish: {rep.bearishScenario}</div>
                   </div>
                   {rep.riskAlerts.length > 0 && (
-                    <div className="text-[11px] text-[#E5B87A]">Risk Notes: {rep.riskAlerts.join(" · ")}</div>
+                    <div className="text-[11px] text-rm-amber-ink">Risk Notes: {rep.riskAlerts.join(" · ")}</div>
                   )}
-                  <div className="text-[10px] text-[#847A6C] italic">{rep.disclaimer}</div>
+                  <div className="text-[10px] text-rm-subtle italic">{rep.disclaimer}</div>
                 </div>
               ))}
             </div>
@@ -1220,8 +1220,8 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
 
       {/* TAB 4: SETTINGS (Plain Persian Controls) */}
       {page === "settings" && (
-        <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-4 text-xs">
-          <div className="flex items-center gap-2 text-[#6FD4B8]">
+        <div className="rounded-lg border border-rm-border bg-rm-surface p-4 space-y-4 text-xs">
+          <div className="flex items-center gap-2 text-rm-jade-ink">
             <ShieldCheck className="h-4 w-4 shrink-0" />
             <span>
               {isFa
@@ -1231,8 +1231,8 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
           </div>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <label className="space-y-1">
-              <span className="text-[#A69B8A]">{isFa ? "بازه زمانی تصمیم‌گیری" : "Decision Timeframe"}</span>
-              <select value={draft.decisionTimeframe ?? "1h"} onChange={(e) => setDraft({ ...draft, decisionTimeframe: e.target.value as AatConfig["decisionTimeframe"] })} className="w-full rounded border border-[#2F2A24] bg-[#121110] px-2.5 py-1.5 font-mono text-[#F2ECE1]">
+              <span className="text-rm-muted">{isFa ? "بازه زمانی تصمیم‌گیری" : "Decision Timeframe"}</span>
+              <select value={draft.decisionTimeframe ?? "1h"} onChange={(e) => setDraft({ ...draft, decisionTimeframe: e.target.value as AatConfig["decisionTimeframe"] })} className="w-full rounded border border-rm-border bg-rm-canvas px-2.5 py-1.5 font-mono text-rm-ink">
                 <option value="15m">15m</option>
                 <option value="1h">1h</option>
                 <option value="4h">4h</option>
@@ -1240,35 +1240,35 @@ export const AatDashboardView: React.FC<AatDashboardViewProps> = ({
               </select>
             </label>
             <label className="space-y-1">
-              <span className="text-[#A69B8A]">{isFa ? "سقف سهم هر معامله (نسبت)" : "Max Position Allocation"}</span>
-              <input dir="ltr" type="number" step="0.01" min="0.05" max="0.25" value={draft.maxPositionAllocation ?? 0.15} onChange={(e) => setDraft({ ...draft, maxPositionAllocation: Number(e.target.value) })} className="w-full rounded border border-[#2F2A24] bg-[#121110] px-2.5 py-1.5 font-mono text-[#F2ECE1]" />
+              <span className="text-rm-muted">{isFa ? "سقف سهم هر معامله (نسبت)" : "Max Position Allocation"}</span>
+              <input dir="ltr" type="number" step="0.01" min="0.05" max="0.25" value={draft.maxPositionAllocation ?? 0.15} onChange={(e) => setDraft({ ...draft, maxPositionAllocation: Number(e.target.value) })} className="w-full rounded border border-rm-border bg-rm-canvas px-2.5 py-1.5 font-mono text-rm-ink" />
             </label>
             <label className="space-y-1">
-              <span className="text-[#A69B8A]">{isFa ? "حداقل ذخیره نقدی (نسبت)" : "Min Cash Reserve"}</span>
-              <input dir="ltr" type="number" step="0.05" min="0.10" max="0.60" value={draft.minCashReserve ?? 0.20} onChange={(e) => setDraft({ ...draft, minCashReserve: Number(e.target.value) })} className="w-full rounded border border-[#2F2A24] bg-[#121110] px-2.5 py-1.5 font-mono text-[#F2ECE1]" />
+              <span className="text-rm-muted">{isFa ? "حداقل ذخیره نقدی (نسبت)" : "Min Cash Reserve"}</span>
+              <input dir="ltr" type="number" step="0.05" min="0.10" max="0.60" value={draft.minCashReserve ?? 0.20} onChange={(e) => setDraft({ ...draft, minCashReserve: Number(e.target.value) })} className="w-full rounded border border-rm-border bg-rm-canvas px-2.5 py-1.5 font-mono text-rm-ink" />
             </label>
             <label className="space-y-1">
-              <span className="text-[#A69B8A]">{isFa ? "حداکثر ریسک هر معامله" : "Max Risk / Trade"}</span>
-              <input dir="ltr" type="number" step="0.001" min="0.001" max="0.02" value={draft.maxRiskPerTrade ?? 0.005} onChange={(e) => setDraft({ ...draft, maxRiskPerTrade: Number(e.target.value) })} className="w-full rounded border border-[#2F2A24] bg-[#121110] px-2.5 py-1.5 font-mono text-[#F2ECE1]" />
+              <span className="text-rm-muted">{isFa ? "حداکثر ریسک هر معامله" : "Max Risk / Trade"}</span>
+              <input dir="ltr" type="number" step="0.001" min="0.001" max="0.02" value={draft.maxRiskPerTrade ?? 0.005} onChange={(e) => setDraft({ ...draft, maxRiskPerTrade: Number(e.target.value) })} className="w-full rounded border border-rm-border bg-rm-canvas px-2.5 py-1.5 font-mono text-rm-ink" />
             </label>
             <label className="space-y-1">
-              <span className="text-[#A69B8A]">{isFa ? "کارمزد شبیه‌سازی (bps)" : "Trading Fee (bps)"}</span>
-              <input dir="ltr" type="number" min="0" max="50" value={draft.tradingFeeBps ?? 10} onChange={(e) => setDraft({ ...draft, tradingFeeBps: Number(e.target.value) })} className="w-full rounded border border-[#2F2A24] bg-[#121110] px-2.5 py-1.5 font-mono text-[#F2ECE1]" />
+              <span className="text-rm-muted">{isFa ? "کارمزد شبیه‌سازی (bps)" : "Trading Fee (bps)"}</span>
+              <input dir="ltr" type="number" min="0" max="50" value={draft.tradingFeeBps ?? 10} onChange={(e) => setDraft({ ...draft, tradingFeeBps: Number(e.target.value) })} className="w-full rounded border border-rm-border bg-rm-canvas px-2.5 py-1.5 font-mono text-rm-ink" />
             </label>
             <label className="space-y-1">
-              <span className="text-[#A69B8A]">{isFa ? "لغزش قیمت فرضی (bps)" : "Slippage (bps)"}</span>
-              <input dir="ltr" type="number" min="0" max="50" value={draft.slippageBps ?? 5} onChange={(e) => setDraft({ ...draft, slippageBps: Number(e.target.value) })} className="w-full rounded border border-[#2F2A24] bg-[#121110] px-2.5 py-1.5 font-mono text-[#F2ECE1]" />
+              <span className="text-rm-muted">{isFa ? "لغزش قیمت فرضی (bps)" : "Slippage (bps)"}</span>
+              <input dir="ltr" type="number" min="0" max="50" value={draft.slippageBps ?? 5} onChange={(e) => setDraft({ ...draft, slippageBps: Number(e.target.value) })} className="w-full rounded border border-rm-border bg-rm-canvas px-2.5 py-1.5 font-mono text-rm-ink" />
             </label>
           </div>
-          <label className="flex items-center gap-2 text-[#E7E0D3]">
-            <input type="checkbox" checked={Boolean(draft.newsEnabled)} onChange={(e) => setDraft({ ...draft, newsEnabled: e.target.checked })} className="accent-[#D4A44A]" />
+          <label className="flex items-center gap-2 text-rm-body">
+            <input type="checkbox" checked={Boolean(draft.newsEnabled)} onChange={(e) => setDraft({ ...draft, newsEnabled: e.target.checked })} className="accent-rm-accent" />
             <span>
               {isFa
                 ? "بررسی تیتر اخبار اختیاری در تحلیل (مانع معامله نمی‌شود)"
                 : "Include optional news headline sentiment"}
             </span>
           </label>
-          <button type="button" disabled={busy} onClick={() => void handleSaveSettings()} className="rounded-md bg-[#D4A44A] px-4 py-1.5 text-xs font-semibold text-[#121110] hover:bg-[#E2B862] disabled:opacity-50">
+          <button type="button" disabled={busy} onClick={() => void handleSaveSettings()} className="rounded-md bg-rm-accent px-4 py-1.5 text-xs font-semibold text-rm-accent-contrast hover:bg-rm-accent-hover disabled:opacity-50">
             {isFa ? "ذخیره تنظیمات" : "Save Settings"}
           </button>
         </div>

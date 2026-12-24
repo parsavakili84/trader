@@ -169,6 +169,15 @@ import {
 import { fetchArenaState } from "./lib/arenaApi";
 import type { ArenaChampionAdvisoryInfo } from "./components/ExecutiveDecisionBanner";
 import type { ArenaPosition, ArenaStatePayload } from "./quant/arenaTypes";
+import { ThemeSwitcherMenu } from "./components/ThemeSwitcherMenu";
+import {
+  applyThemeToDocument,
+  loadStoredThemeState,
+  resolveThemeTokens,
+  saveStoredThemeState,
+  type CustomThemePalette,
+  type ThemeId,
+} from "./lib/theme";
 
 const STORAGE_KEY = "market_radar_config_v2";
 const NOTIF_SETTINGS_KEY = "market_radar_notif_settings_v1";
@@ -295,6 +304,50 @@ export const App: React.FC = () => {
   const [showAlertSettings, setShowAlertSettings] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(() => loadInitialWorkspaceTab());
   const [lang, setLang] = useState<"en" | "fa">(() => loadInitialLang());
+  const [initialThemeState] = useState(() => loadStoredThemeState());
+  const [themeId, setThemeId] = useState<ThemeId>(initialThemeState.themeId);
+  const [customPalette, setCustomPalette] = useState<CustomThemePalette>(initialThemeState.customPalette);
+  const [previewTheme, setPreviewTheme] = useState<{
+    themeId: ThemeId;
+    customPalette: CustomThemePalette;
+  } | null>(null);
+
+  const activeThemeId = previewTheme?.themeId ?? themeId;
+  const activeCustomPalette = previewTheme?.customPalette ?? customPalette;
+
+  useEffect(() => {
+    applyThemeToDocument(resolveThemeTokens(activeThemeId, activeCustomPalette));
+  }, [activeThemeId, activeCustomPalette]);
+
+  const handleSelectTheme = useCallback(
+    (nextId: ThemeId) => {
+      setPreviewTheme(null);
+      setThemeId(nextId);
+      saveStoredThemeState(nextId, customPalette);
+    },
+    [customPalette]
+  );
+
+  const handlePreviewTheme = useCallback(
+    (nextId: ThemeId, nextPalette: CustomThemePalette) => {
+      setPreviewTheme({ themeId: nextId, customPalette: nextPalette });
+    },
+    []
+  );
+
+  const handleCommitTheme = useCallback(
+    (nextId: ThemeId, nextPalette: CustomThemePalette) => {
+      setPreviewTheme(null);
+      setThemeId(nextId);
+      setCustomPalette(nextPalette);
+      saveStoredThemeState(nextId, nextPalette);
+    },
+    []
+  );
+
+  const handleRevertTheme = useCallback(() => {
+    setPreviewTheme(null);
+  }, []);
 
   const profileInfo = PROFILE_TIMEFRAMES[config.timeframeProfile] ?? PROFILE_TIMEFRAMES.swing;
   const [selectedSymbol, setSelectedSymbol] = useState<string>(config.symbols[0] ?? "XAUUSD");
@@ -1810,6 +1863,9 @@ export const App: React.FC = () => {
         lang={lang}
         onToggleLang={() => setLang((prev) => (prev === "fa" ? "en" : "fa"))}
         onRefreshSession={refreshAuthSession}
+        themeId={activeThemeId}
+        customPalette={activeCustomPalette}
+        onSelectTheme={handleSelectTheme}
       />
     );
   }
@@ -1818,7 +1874,7 @@ export const App: React.FC = () => {
     <>
       <div className="space-y-5">
         {/* Custom Radar Market Brand Lockup */}
-        <div className="flex items-center justify-between px-4 pt-5 pb-4 border-b border-[#2F2A24]">
+        <div className="flex items-center justify-between px-4 pt-5 pb-4 border-b border-rm-border">
           <button
             type="button"
             onClick={() => {
@@ -1832,7 +1888,7 @@ export const App: React.FC = () => {
           <button
             type="button"
             onClick={() => setMobileNavOpen(false)}
-            className="lg:hidden rounded-md p-1.5 text-[#A69B8A] hover:bg-[#221F1C] hover:text-[#F2ECE1]"
+            className="lg:hidden rounded-md p-1.5 text-rm-muted hover:bg-rm-elevated hover:text-rm-ink"
             aria-label={isFa ? "بستن منو" : "Close menu"}
           >
             <X className="h-4 w-4" />
@@ -1853,18 +1909,18 @@ export const App: React.FC = () => {
               aria-current={item.active ? "page" : undefined}
               className={`w-full flex items-center gap-3 rounded-md px-3 py-2.5 text-start transition-colors border-s-2 ${
                 item.active
-                  ? "border-[#D4A44A] bg-[#221F1C] text-[#F2ECE1]"
-                  : "border-transparent text-[#A69B8A] hover:bg-[#1E1B18] hover:text-[#F2ECE1]"
+                  ? "border-rm-accent bg-rm-elevated text-rm-ink"
+                  : "border-transparent text-rm-muted hover:bg-rm-elevated/60 hover:text-rm-ink"
               }`}
             >
-              <span className={item.active ? "text-[#D4A44A]" : "text-[#847A6C]"}>
+              <span className={item.active ? "text-rm-accent" : "text-rm-subtle"}>
                 {item.icon}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block text-[13px] font-medium whitespace-nowrap truncate">
                   {isFa ? item.labelFa : item.labelEn}
                 </span>
-                <span className="block text-[10.5px] text-[#847A6C] whitespace-nowrap truncate">
+                <span className="block text-[10.5px] text-rm-subtle whitespace-nowrap truncate">
                   {isFa ? item.descFa : item.descEn}
                 </span>
               </span>
@@ -1874,10 +1930,10 @@ export const App: React.FC = () => {
       </div>
 
       {/* Bottom Compact Utilities */}
-      <div className="border-t border-[#2F2A24] p-3 space-y-2.5 bg-[#141210]/60">
+      <div className="border-t border-rm-border p-3 space-y-2.5 bg-rm-header/70">
         {/* Simple vs Advanced Segmented Control */}
         <div
-          className="grid grid-cols-2 gap-1 rounded-md border border-[#2F2A24] bg-[#121110] p-0.5"
+          className="grid grid-cols-2 gap-1 rounded-md border border-rm-border bg-rm-canvas p-0.5"
           role="group"
           aria-label={isFa ? "حالت نمایش" : "Display mode"}
         >
@@ -1887,8 +1943,8 @@ export const App: React.FC = () => {
             data-testid="ui-mode-simple-btn"
             className={`rounded-sm px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
               uiMode === "simple"
-                ? "bg-[#D4A44A] text-[#141210]"
-                : "text-[#A69B8A] hover:text-[#F2ECE1]"
+                ? "bg-rm-accent text-rm-accent-contrast"
+                : "text-rm-muted hover:text-rm-ink"
             }`}
           >
             {isFa ? "ساده" : "Simple"}
@@ -1899,8 +1955,8 @@ export const App: React.FC = () => {
             data-testid="ui-mode-advanced-btn"
             className={`rounded-sm px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
               uiMode === "advanced"
-                ? "bg-[#D4A44A] text-[#141210]"
-                : "text-[#A69B8A] hover:text-[#F2ECE1]"
+                ? "bg-rm-accent text-rm-accent-contrast"
+                : "text-rm-muted hover:text-rm-ink"
             }`}
           >
             {isFa ? "پیشرفته" : "Advanced"}
@@ -1915,27 +1971,42 @@ export const App: React.FC = () => {
             setMobileNavOpen(false);
           }}
           data-testid="open-tech-drawer-btn"
-          className="w-full inline-flex items-center justify-between rounded-md border border-[#2F2A24] bg-[#1F1C18] px-3 py-2 text-xs font-medium text-[#F2ECE1] hover:border-[#D4A44A]/60 hover:text-[#E2B862] whitespace-nowrap transition-colors"
+          className="w-full inline-flex items-center justify-between rounded-md border border-rm-border bg-rm-elevated px-3 py-2 text-xs font-medium text-rm-ink hover:border-rm-accent/60 hover:text-rm-accent-hover whitespace-nowrap transition-colors"
         >
           <span className="inline-flex items-center gap-2">
-            <SlidersHorizontal className="h-3.5 w-3.5 text-[#D4A44A]" />
+            <SlidersHorizontal className="h-3.5 w-3.5 text-rm-accent" />
             <span>{isFa ? "جزئیات فنی" : "Tech Details"}</span>
           </span>
-          <span className="text-[10px] text-[#847A6C] font-mono">···</span>
+          <span className="text-[10px] text-rm-subtle font-mono">···</span>
         </button>
 
-        {/* Compact Row: Language, Settings, Lock */}
+        {/* Compact Row: Language, Theme Switcher, Settings, Lock */}
         <div className="flex items-center justify-between gap-1.5">
           <button
             type="button"
             onClick={() => setLang((l) => (l === "en" ? "fa" : "en"))}
             data-testid="lang-toggle-btn"
             title={isFa ? "تغییر زبان به انگلیسی" : "Switch language to Persian"}
-            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-md border border-[#2F2A24] bg-[#1A1816] px-2.5 py-1.5 text-xs text-[#D6CCBD] hover:border-[#D4A44A]/50 hover:text-[#F2ECE1] whitespace-nowrap transition-colors"
+            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-md border border-rm-border bg-rm-surface px-2.5 py-1.5 text-xs text-rm-body hover:border-rm-accent/50 hover:text-rm-ink whitespace-nowrap transition-colors"
           >
-            <Languages className="h-3.5 w-3.5 text-[#D4A44A]" />
+            <Languages className="h-3.5 w-3.5 text-rm-accent" />
             <span>{lang === "fa" ? "EN" : "فارسی"}</span>
           </button>
+
+          <ThemeSwitcherMenu
+            themeId={activeThemeId}
+            customPalette={activeCustomPalette}
+            onSelectTheme={handleSelectTheme}
+            onOpenCustomize={() => {
+              handleSelectTheme("custom");
+              setShowSettings(true);
+              setMobileNavOpen(false);
+            }}
+            lang={lang}
+            placement="top"
+            compactLabel
+            testIdPrefix="sidebar-theme-menu"
+          />
 
           <button
             type="button"
@@ -1944,9 +2015,9 @@ export const App: React.FC = () => {
               setMobileNavOpen(false);
             }}
             data-testid="settings-btn"
-            title={isFa ? "تنظیمات نمادها و نمایش" : "Settings"}
+            title={isFa ? "تنظیمات تم و نمادها" : "Settings"}
             aria-label={isFa ? "تنظیمات" : "Settings"}
-            className="inline-flex items-center justify-center rounded-md border border-[#2F2A24] bg-[#1A1816] p-1.5 text-[#A69B8A] hover:border-[#D4A44A]/50 hover:text-[#F2ECE1] transition-colors"
+            className="inline-flex items-center justify-center rounded-md border border-rm-border bg-rm-surface p-1.5 text-rm-muted hover:border-rm-accent/50 hover:text-rm-ink transition-colors"
           >
             <Settings className="h-3.5 w-3.5" />
           </button>
@@ -1958,7 +2029,7 @@ export const App: React.FC = () => {
             data-testid="header-lock-btn"
             title={isFa ? "خروج و قفل برنامه" : "Sign out & lock"}
             aria-label={isFa ? "خروج و قفل برنامه" : "Sign out & lock"}
-            className="inline-flex items-center justify-center rounded-md border border-[#2F2A24] bg-[#1A1816] p-1.5 text-[#A69B8A] hover:border-[#C85A4E]/60 hover:bg-[#C85A4E]/15 hover:text-[#F5C2BC] disabled:opacity-50 transition-colors"
+            className="inline-flex items-center justify-center rounded-md border border-rm-border bg-rm-surface p-1.5 text-rm-muted hover:border-rm-crimson/60 hover:bg-rm-crimson/15 hover:text-rm-crimson-ink disabled:opacity-50 transition-colors"
           >
             <LogOut className="h-3.5 w-3.5" />
           </button>
@@ -1970,12 +2041,12 @@ export const App: React.FC = () => {
   return (
     <div
       dir={isFa ? "rtl" : "ltr"}
-      className="min-h-screen bg-[#121110] text-[#F2ECE1] flex"
+      className="min-h-screen bg-rm-canvas text-rm-ink flex"
     >
       {/* Fixed Compact Desktop Sidebar (Right in RTL Persian, Left in LTR English) */}
       <aside
         data-testid="app-sidebar"
-        className="hidden lg:flex w-[240px] shrink-0 flex-col justify-between sticky top-0 h-screen border-e border-[#2F2A24] bg-[#161412] z-30"
+        className="hidden lg:flex w-[240px] shrink-0 flex-col justify-between sticky top-0 h-screen border-e border-rm-border bg-rm-sidebar z-30"
       >
         {renderSidebarContent()}
       </aside>
@@ -1988,7 +2059,7 @@ export const App: React.FC = () => {
           aria-modal="true"
           aria-label={isFa ? "منوی اصلی رادار مارکت" : "Radar Market navigation"}
         >
-          <aside className="relative flex h-full w-[260px] flex-col justify-between border-e border-[#2F2A24] bg-[#161412] shadow-2xl z-10">
+          <aside className="relative flex h-full w-[260px] flex-col justify-between border-e border-rm-border bg-rm-sidebar shadow-2xl z-10">
             {renderSidebarContent()}
           </aside>
           <button
@@ -2003,7 +2074,7 @@ export const App: React.FC = () => {
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Slim Single-Row Workspace Header */}
-        <header className="sticky top-0 z-20 border-b border-[#2F2A24] bg-[#141210]/95 backdrop-blur-xs">
+        <header className="sticky top-0 z-20 border-b border-rm-border bg-rm-header/95 backdrop-blur-xs">
           <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6 h-14">
             <div className="flex items-center gap-3 min-w-0">
               <button
@@ -2011,25 +2082,25 @@ export const App: React.FC = () => {
                 onClick={() => setMobileNavOpen(true)}
                 data-testid="mobile-menu-btn"
                 aria-label={isFa ? "باز کردن منو" : "Open menu"}
-                className="lg:hidden rounded-md border border-[#2F2A24] bg-[#1A1816] p-1.5 text-[#F2ECE1] hover:border-[#D4A44A]/60"
+                className="lg:hidden rounded-md border border-rm-border bg-rm-surface p-1.5 text-rm-ink hover:border-rm-accent/60"
               >
                 <Menu className="h-4 w-4" />
               </button>
 
-              <span className="lg:hidden font-display text-lg text-[#D4A44A] whitespace-nowrap">
+              <span className="lg:hidden font-display text-lg text-rm-accent whitespace-nowrap">
                 {isFa ? "رادار مارکت" : "Radar Market"}
               </span>
 
-              <span className="hidden lg:inline font-display text-xl text-[#F2ECE1] whitespace-nowrap">
+              <span className="hidden lg:inline font-display text-xl text-rm-ink whitespace-nowrap">
                 {isFa ? activeNavItem.labelFa : activeNavItem.labelEn}
               </span>
 
               {snapshot && latestBar && (
-                <div className="hidden sm:flex items-center gap-2 text-xs text-[#A69B8A] border-s border-[#2F2A24] ps-3">
-                  <span dir="ltr" className="font-mono font-semibold text-[#D4A44A]">
+                <div className="hidden sm:flex items-center gap-2 text-xs text-rm-muted border-s border-rm-border ps-3">
+                  <span dir="ltr" className="font-mono font-semibold text-rm-accent">
                     {snapshot.symbol}
                   </span>
-                  <span dir="ltr" className="font-mono tabular-nums text-[#F2ECE1]">
+                  <span dir="ltr" className="font-mono tabular-nums text-rm-ink">
                     {classifyAssetClass(snapshot.symbol) === "FOREX" ? "" : "$"}
                     {latestBar.close.toLocaleString("en-US", {
                       minimumFractionDigits:
@@ -2041,7 +2112,7 @@ export const App: React.FC = () => {
                   <span
                     dir="ltr"
                     className={`font-mono tabular-nums font-medium ${
-                      pctChange >= 0 ? "text-[#2F9E7F]" : "text-[#C85A4E]"
+                      pctChange >= 0 ? "text-rm-jade" : "text-rm-crimson"
                     }`}
                   >
                     {pctChange >= 0 ? "+" : ""}
@@ -2061,10 +2132,10 @@ export const App: React.FC = () => {
                     ? "تغییر بین داده زنده بازار و داده آزمایشی"
                     : "Switch between Live feed and Demo data"
                 }
-                className={`inline-flex items-center gap-1 rounded-md border border-[#2F2A24] bg-[#1A1816] px-2.5 py-1.5 text-xs whitespace-nowrap shrink-0 transition-colors ${
+                className={`inline-flex items-center gap-1 rounded-md border border-rm-border bg-rm-surface px-2.5 py-1.5 text-xs whitespace-nowrap shrink-0 transition-colors ${
                   snapshot?.dataSource === "live"
-                    ? "text-[#2F9E7F] hover:border-[#2F9E7F]/50"
-                    : "text-[#D18A3B] hover:border-[#D18A3B]/50"
+                    ? "text-rm-jade hover:border-rm-jade/50"
+                    : "text-rm-amber hover:border-rm-amber/50"
                 }`}
               >
                 {snapshot?.dataSource === "live" ? (
@@ -2084,18 +2155,18 @@ export const App: React.FC = () => {
                   type="button"
                   onClick={() => setPaused((p) => !p)}
                   data-testid="pause-resume-btn"
-                  className="inline-flex items-center gap-1 rounded-md border border-[#2F2A24] bg-[#1A1816] px-2.5 py-1.5 text-xs text-[#D6CCBD] hover:border-[#D4A44A]/50 whitespace-nowrap shrink-0 transition-colors"
+                  className="inline-flex items-center gap-1 rounded-md border border-rm-border bg-rm-surface px-2.5 py-1.5 text-xs text-rm-body hover:border-rm-accent/50 whitespace-nowrap shrink-0 transition-colors"
                 >
                   {paused ? (
-                    <Play className="h-3.5 w-3.5 text-[#2F9E7F]" />
+                    <Play className="h-3.5 w-3.5 text-rm-jade" />
                   ) : (
-                    <Pause className="h-3.5 w-3.5 text-[#D4A44A]" />
+                    <Pause className="h-3.5 w-3.5 text-rm-accent" />
                   )}
                   <span>{paused ? (isFa ? "ادامه" : "Resume") : isFa ? "توقف" : "Pause"}</span>
                 </button>
               )}
 
-              {/* Single Primary Brass-Gold Action */}
+              {/* Single Primary Accent Action */}
               <button
                 type="button"
                 onClick={() => {
@@ -2106,7 +2177,7 @@ export const App: React.FC = () => {
                 }}
                 disabled={scanning}
                 data-testid="scan-now-btn"
-                className="inline-flex items-center gap-1.5 rounded-md bg-[#D4A44A] px-3 sm:px-4 py-1.5 text-xs font-semibold text-[#141210] whitespace-nowrap shrink-0 hover:bg-[#E2B862] disabled:opacity-60 transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-md bg-rm-accent px-3 sm:px-4 py-1.5 text-xs font-semibold text-rm-accent-contrast whitespace-nowrap shrink-0 hover:bg-rm-accent-hover disabled:opacity-60 transition-colors"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} />
                 <span>
@@ -2129,10 +2200,10 @@ export const App: React.FC = () => {
           {!welcomeDismissed && activeTab === "overview" && (
             <div
               data-testid="welcome-guide-strip"
-              className="flex items-center justify-between gap-3 rounded-lg border border-[#2F2A24] bg-[#1A1816] px-4 py-2.5 text-xs text-[#D6CCBD]"
+              className="flex items-center justify-between gap-3 rounded-lg border border-rm-border bg-rm-surface px-4 py-2.5 text-xs text-rm-body"
             >
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 leading-relaxed">
-                <Info className="h-3.5 w-3.5 text-[#D4A44A] shrink-0" />
+                <Info className="h-3.5 w-3.5 text-rm-accent shrink-0" />
                 <span>
                   {isFa
                     ? "راهنمای سریع رادار مارکت: «نمای کلی» قیمت، نمودار و تصمیم ساده را نشان می‌دهد · «ربات مجازی» شبیه‌سازی مستقل اسپات است · «آرنا» رقابت ۴ مدل هوش مصنوعی روی داده واقعی است · آمارهای تخصصی در «جزئیات فنی» قرار دارند."
@@ -2143,7 +2214,7 @@ export const App: React.FC = () => {
                 type="button"
                 onClick={handleDismissWelcome}
                 data-testid="dismiss-welcome-btn"
-                className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium text-[#D6CCBD] hover:bg-[#221F1C] hover:text-[#F2ECE1] whitespace-nowrap shrink-0 transition-colors"
+                className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium text-rm-body hover:bg-rm-elevated hover:text-rm-ink whitespace-nowrap shrink-0 transition-colors"
               >
                 <span>{isFa ? "متوجه شدم" : "Got it"}</span>
                 <X className="h-3.5 w-3.5" />
@@ -2155,7 +2226,7 @@ export const App: React.FC = () => {
           <section
             aria-label={isFa ? "انتخاب نماد، تایم‌فریم و وضعیت لحظه‌ای" : "Symbol selector and live price summary"}
             data-testid="persistent-price-header"
-            className="rounded-lg border border-[#2F2A24] bg-[#1A1816] px-4 py-3 space-y-2.5"
+            className="rounded-lg border border-rm-border bg-rm-surface px-4 py-3 space-y-2.5"
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5">
@@ -2171,9 +2242,9 @@ export const App: React.FC = () => {
                         className={`rounded-md px-2.5 py-1 text-xs font-mono font-medium whitespace-nowrap shrink-0 transition-colors ${
                           selectedSymbol === sym
                             ? isGold
-                              ? "bg-[#D4A44A]/20 text-[#E2B862] ring-1 ring-[#D4A44A]/60"
-                              : "bg-[#2F9E7F]/20 text-[#4CC3A1] ring-1 ring-[#2F9E7F]/60"
-                            : "bg-[#121110] text-[#A69B8A] hover:text-[#F2ECE1]"
+                              ? "bg-rm-accent/20 text-rm-accent-hover ring-1 ring-rm-accent/60"
+                              : "bg-rm-jade/20 text-rm-jade-ink ring-1 ring-rm-jade/60"
+                            : "bg-rm-canvas text-rm-muted hover:text-rm-ink"
                         }`}
                       >
                         {sym}
@@ -2182,7 +2253,7 @@ export const App: React.FC = () => {
                   })}
                 </div>
 
-                <span className="hidden sm:inline text-[#3F3931]" aria-hidden="true">|</span>
+                <span className="hidden sm:inline text-rm-border-strong" aria-hidden="true">|</span>
 
                 <div dir="ltr" className="flex items-center gap-1" role="group" aria-label="Timeframe selector">
                   {profileInfo.timeframes.map((tf) => (
@@ -2193,8 +2264,8 @@ export const App: React.FC = () => {
                       data-testid={`tf-btn-${tf}`}
                       className={`rounded-md px-2 py-1 text-xs font-mono uppercase whitespace-nowrap shrink-0 transition-colors ${
                         selectedTimeframe === tf
-                          ? "bg-[#221F1C] text-[#D4A44A] ring-1 ring-[#2F2A24]"
-                          : "text-[#A69B8A] hover:text-[#F2ECE1]"
+                          ? "bg-rm-elevated text-rm-accent ring-1 ring-rm-border"
+                          : "text-rm-muted hover:text-rm-ink"
                       }`}
                     >
                       {tf}
@@ -2204,26 +2275,26 @@ export const App: React.FC = () => {
               </div>
 
               {snapshot && latestBar && (
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#A69B8A]">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-rm-muted">
                   <span
                     className={
                       regimeInfo.tone === "bull"
-                        ? "text-[#2F9E7F] font-medium"
+                        ? "text-rm-jade font-medium"
                         : regimeInfo.tone === "bear"
-                          ? "text-[#C85A4E] font-medium"
+                          ? "text-rm-crimson font-medium"
                           : regimeInfo.tone === "warn"
-                            ? "text-[#D18A3B] font-medium"
-                            : "text-[#D6CCBD] font-medium"
+                            ? "text-rm-amber font-medium"
+                            : "text-rm-body font-medium"
                     }
                   >
                     {regimeInfo.text}
                   </span>
 
                   {isAdvanced && (
-                    <span dir="ltr" className="flex flex-wrap items-center gap-x-2 font-mono tabular-nums text-[#A69B8A]">
-                      <span aria-hidden="true" className="text-[#4D453B]">·</span>
+                    <span dir="ltr" className="flex flex-wrap items-center gap-x-2 font-mono tabular-nums text-rm-muted">
+                      <span aria-hidden="true" className="text-rm-border-strong">·</span>
                       <span>{snapshot.hygiene.cleanCount} bars</span>
-                      <span aria-hidden="true" className="text-[#4D453B]">·</span>
+                      <span aria-hidden="true" className="text-rm-border-strong">·</span>
                       <span>
                         POC {classifyAssetClass(snapshot.symbol) === "FOREX" ? "" : "$"}
                         {snapshot.volumeProfile.poc.toLocaleString("en-US", {
@@ -2241,14 +2312,14 @@ export const App: React.FC = () => {
                                 : 5,
                         })}
                       </span>
-                      <span aria-hidden="true" className="text-[#4D453B]">·</span>
+                      <span aria-hidden="true" className="text-rm-border-strong">·</span>
                       <span>ADX {snapshot.regime.adx.toFixed(1)}</span>
-                      <span aria-hidden="true" className="text-[#4D453B]">·</span>
+                      <span aria-hidden="true" className="text-rm-border-strong">·</span>
                       <span>RVOL {snapshot.regime.rvol.toFixed(2)}x</span>
                       {snapshot.regime.lowLiqChop && (
                         <>
-                          <span aria-hidden="true" className="text-[#4D453B]">·</span>
-                          <span className="text-[#D18A3B]">LOW_LIQ_CHOP</span>
+                          <span aria-hidden="true" className="text-rm-border-strong">·</span>
+                          <span className="text-rm-amber">LOW_LIQ_CHOP</span>
                         </>
                       )}
                     </span>
@@ -2258,13 +2329,13 @@ export const App: React.FC = () => {
             </div>
 
             {snapshot && latestBar && (
-              <div className="flex flex-wrap items-baseline justify-between gap-3 border-t border-[#2F2A24] pt-2.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-3 border-t border-rm-border pt-2.5">
                 <div className="flex flex-wrap items-baseline gap-3">
-                  <h1 dir="ltr" className="text-lg font-semibold tracking-tight text-[#D4A44A] font-mono">
+                  <h1 dir="ltr" className="text-lg font-semibold tracking-tight text-rm-accent font-mono">
                     {snapshot.symbol}
                   </h1>
-                  <span className="text-xs text-[#A69B8A]">{symbolLabel}</span>
-                  <span dir="ltr" className="text-xl font-semibold font-mono tabular-nums text-[#F2ECE1]">
+                  <span className="text-xs text-rm-muted">{symbolLabel}</span>
+                  <span dir="ltr" className="text-xl font-semibold font-mono tabular-nums text-rm-ink">
                     {classifyAssetClass(snapshot.symbol) === "FOREX" ? "" : "$"}
                     {latestBar.close.toLocaleString("en-US", {
                       minimumFractionDigits:
@@ -2276,7 +2347,7 @@ export const App: React.FC = () => {
                   <span
                     dir="ltr"
                     className={`text-xs font-mono tabular-nums font-medium ${
-                      pctChange >= 0 ? "text-[#2F9E7F]" : "text-[#C85A4E]"
+                      pctChange >= 0 ? "text-rm-jade" : "text-rm-crimson"
                     }`}
                   >
                     {pctChange >= 0 ? "+" : ""}
@@ -2290,7 +2361,7 @@ export const App: React.FC = () => {
           {/* Sub-navigation bar when inside "تحلیل و ابزارها" */}
           {isToolsTabActive && (
             <div
-              className="flex flex-wrap items-center gap-1 rounded-lg border border-[#2F2A24] bg-[#1A1816] p-1"
+              className="flex flex-wrap items-center gap-1 rounded-lg border border-rm-border bg-rm-surface p-1"
               role="tablist"
               aria-label={isFa ? "زیربخش‌های تحلیل و ابزارها" : "Tools subsections"}
             >
@@ -2324,7 +2395,7 @@ export const App: React.FC = () => {
                     data-testid={sub.testId}
                     onClick={() => setActiveTab(sub.id)}
                     className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      active ? "bg-[#221F1C] text-[#D4A44A]" : "text-[#A69B8A] hover:text-[#F2ECE1]"
+                      active ? "bg-rm-elevated text-rm-accent" : "text-rm-muted hover:text-rm-ink"
                     }`}
                   >
                     {isFa ? sub.fa : sub.en}
@@ -2340,15 +2411,15 @@ export const App: React.FC = () => {
               {snapshot.weekendNotice && (
                 <div
                   data-testid="weekend-notice-banner"
-                  className="flex items-start gap-2 rounded-md border border-[#D4A44A]/35 bg-[#D4A44A]/10 px-4 py-2 text-xs text-[#F2DFBE]"
+                  className="flex items-start gap-2 rounded-md border border-rm-accent/35 bg-rm-accent/10 px-4 py-2 text-xs text-rm-body"
                 >
-                  <Info className="h-4 w-4 mt-0.5 shrink-0 text-[#D4A44A]" />
+                  <Info className="h-4 w-4 mt-0.5 shrink-0 text-rm-accent" />
                   <span>{snapshot.weekendNotice}</span>
                 </div>
               )}
               {snapshot.fallbackReason && (
-                <div className="flex items-start gap-2 rounded-md border border-[#D18A3B]/35 bg-[#D18A3B]/10 px-4 py-2 text-xs text-[#EBD6B4]">
-                  <Info className="h-4 w-4 mt-0.5 shrink-0 text-[#D18A3B]" />
+                <div className="flex items-start gap-2 rounded-md border border-rm-amber/35 bg-rm-amber/10 px-4 py-2 text-xs text-rm-body">
+                  <Info className="h-4 w-4 mt-0.5 shrink-0 text-rm-amber" />
                   <span>{snapshot.fallbackReason}</span>
                 </div>
               )}
@@ -2357,7 +2428,7 @@ export const App: React.FC = () => {
 
           {/* Loading skeleton */}
           {!snapshot && activeTab !== "arena" && activeTab !== "aat" && (
-            <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-10 text-center text-sm text-[#A69B8A]">
+            <div className="rounded-lg border border-rm-border bg-rm-surface p-10 text-center text-sm text-rm-muted">
               {isFa
                 ? "در حال اجرای اسکن تکنیکال، مدل ML و داده‌های فاندامنتال طلا..."
                 : "Running deterministic Gold structure, ML, and fundamental scan..."}
@@ -2477,12 +2548,12 @@ export const App: React.FC = () => {
               {primaryAlert && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="font-display text-base text-[#F2ECE1]">
+                    <h2 className="font-display text-base text-rm-ink">
                       {isFa
                         ? "سناریوی اصلی هم‌جهت با تصمیم نهایی"
                         : "Primary Aligned Entry & Risk Watch"}
                     </h2>
-                    <span dir="ltr" className="text-xs font-mono text-[#A69B8A]">
+                    <span dir="ltr" className="text-xs font-mono text-rm-muted">
                       {primaryAlert.direction} · {primaryAlert.confidencePct}%
                     </span>
                   </div>
@@ -2508,11 +2579,11 @@ export const App: React.FC = () => {
                     lang={lang}
                   />
                 ) : (
-                  <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816]">
+                  <div className="rounded-lg border border-rm-border bg-rm-surface">
                     <button
                       type="button"
                       onClick={() => setShowQuantPanel((v) => !v)}
-                      className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-medium text-[#D6CCBD] hover:bg-[#221F1C] transition-colors"
+                      className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-medium text-rm-body hover:bg-rm-elevated transition-colors"
                     >
                       <span>
                         {isFa
@@ -2520,9 +2591,9 @@ export const App: React.FC = () => {
                           : "Advanced Quantitative Models for This Asset"}
                       </span>
                       {showQuantPanel ? (
-                        <ChevronUp className="h-4 w-4 text-[#A69B8A] shrink-0" />
+                        <ChevronUp className="h-4 w-4 text-rm-muted shrink-0" />
                       ) : (
-                        <ChevronDown className="h-4 w-4 text-[#A69B8A] shrink-0" />
+                        <ChevronDown className="h-4 w-4 text-rm-muted shrink-0" />
                       )}
                     </button>
                     {showQuantPanel && (
@@ -2540,12 +2611,12 @@ export const App: React.FC = () => {
 
               {/* Collapsible 4-Pillar Confluence Details */}
               {confluence && (
-                <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816]">
+                <div className="rounded-lg border border-rm-border bg-rm-surface">
                   <button
                     type="button"
                     data-testid="toggle-confluence-details-btn"
                     onClick={() => setShowConfluenceDetails((v) => !v)}
-                    className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-[#F2ECE1] hover:bg-[#221F1C] transition-colors"
+                    className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-rm-ink hover:bg-rm-elevated transition-colors"
                   >
                     <span className="flex flex-wrap items-center gap-2">
                       <span>
@@ -2553,14 +2624,14 @@ export const App: React.FC = () => {
                           ? "جزئیات ارکان چهارگانه و تضادها (Confluence Breakdown)"
                           : "4-Pillar Confluence Details & Contradictions"}
                       </span>
-                      <span dir="ltr" className="font-mono text-[11px] text-[#D4A44A] font-normal">
+                      <span dir="ltr" className="font-mono text-[11px] text-rm-accent font-normal">
                         {confluence.score}/100 · {confluence.tier.replace(/_/g, " ")}
                       </span>
                     </span>
                     {showConfluenceDetails ? (
-                      <ChevronUp className="h-4 w-4 text-[#A69B8A] shrink-0" />
+                      <ChevronUp className="h-4 w-4 text-rm-muted shrink-0" />
                     ) : (
-                      <ChevronDown className="h-4 w-4 text-[#A69B8A] shrink-0" />
+                      <ChevronDown className="h-4 w-4 text-rm-muted shrink-0" />
                     )}
                   </button>
                   {showConfluenceDetails && (
@@ -2578,12 +2649,12 @@ export const App: React.FC = () => {
 
               {/* Collapsible Alternate / Counter-Verdict Scenarios */}
               {alternateAlerts.length > 0 && (
-                <div className="rounded-lg border border-[#2F2A24] bg-[#1A1816]">
+                <div className="rounded-lg border border-rm-border bg-rm-surface">
                   <button
                     type="button"
                     data-testid="toggle-alt-scenarios-btn"
                     onClick={() => setShowAltScenarios((v) => !v)}
-                    className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-[#D6CCBD] hover:bg-[#221F1C] transition-colors"
+                    className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-rm-body hover:bg-rm-elevated transition-colors"
                   >
                     <span>
                       {isFa
@@ -2591,9 +2662,9 @@ export const App: React.FC = () => {
                         : `Alternate / Counter-Verdict Scenarios (${alternateAlerts.length})`}
                     </span>
                     {showAltScenarios ? (
-                      <ChevronUp className="h-4 w-4 text-[#A69B8A] shrink-0" />
+                      <ChevronUp className="h-4 w-4 text-rm-muted shrink-0" />
                     ) : (
-                      <ChevronDown className="h-4 w-4 text-[#A69B8A] shrink-0" />
+                      <ChevronDown className="h-4 w-4 text-rm-muted shrink-0" />
                     )}
                   </button>
                   {showAltScenarios && (
@@ -2817,9 +2888,17 @@ export const App: React.FC = () => {
           isFirstRun={!config.wizardCompleted}
           onComplete={handleCompleteWizard}
           onSkip={handleSkipWizard}
-          onClose={() => setShowSettings(false)}
+          onClose={() => {
+            handleRevertTheme();
+            setShowSettings(false);
+          }}
           isAdmin={isAdmin}
           lang={lang}
+          themeId={activeThemeId}
+          customPalette={activeCustomPalette}
+          onPreviewTheme={handlePreviewTheme}
+          onCommitTheme={handleCommitTheme}
+          onRevertTheme={handleRevertTheme}
         />
       )}
 

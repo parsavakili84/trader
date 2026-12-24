@@ -30,7 +30,7 @@ export const RadarBrandMark: React.FC<RadarBrandMarkProps> = ({
       }`}
     >
       <div
-        className={`${iconBox} shrink-0 flex items-center justify-center rounded-lg border border-[#D4A44A]/40 bg-[#1F1C18]`}
+        className={`${iconBox} shrink-0 flex items-center justify-center rounded-lg border border-rm-accent/40 bg-rm-elevated`}
         aria-hidden="true"
       >
         <svg
@@ -42,7 +42,7 @@ export const RadarBrandMark: React.FC<RadarBrandMarkProps> = ({
             cx="18"
             cy="18"
             r="14"
-            stroke="#D4A44A"
+            stroke="var(--accent-primary)"
             strokeOpacity="0.32"
             strokeWidth="1.25"
           />
@@ -50,33 +50,33 @@ export const RadarBrandMark: React.FC<RadarBrandMarkProps> = ({
             cx="18"
             cy="18"
             r="9"
-            stroke="#D4A44A"
+            stroke="var(--accent-primary)"
             strokeOpacity="0.58"
             strokeWidth="1.25"
           />
           <path
             d="M18 4V32M4 18H32"
-            stroke="#A69B8A"
+            stroke="var(--text-muted)"
             strokeOpacity="0.28"
             strokeWidth="1"
           />
           <path
             d="M18 18L27.5 8.5"
-            stroke="#D4A44A"
+            stroke="var(--accent-primary)"
             strokeWidth="1.9"
             strokeLinecap="round"
           />
-          <circle cx="25.2" cy="10.8" r="2.1" fill="#2F9E7F" />
-          <circle cx="18" cy="18" r="2" fill="#D4A44A" />
+          <circle cx="25.2" cy="10.8" r="2.1" fill="var(--accent-jade)" />
+          <circle cx="18" cy="18" r="2" fill="var(--accent-primary)" />
         </svg>
       </div>
 
       <div className="min-w-0">
-        <div className={`font-display text-[#F2ECE1] tracking-normal ${titleClass}`}>
+        <div className={`font-display text-rm-ink tracking-normal ${titleClass}`}>
           {isFa ? "رادار مارکت" : "Radar Market"}
         </div>
         {showSubtitle && (
-          <div className="mt-1 text-[11px] font-medium text-[#A69B8A] truncate">
+          <div className="mt-1 text-[11px] font-medium text-rm-muted truncate">
             {isFa ? "اتاق تحلیل و ربات معاملاتی" : "Quantitative Trading Desk"}
           </div>
         )}

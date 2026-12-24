@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import { ShieldCheck, Sliders, X, Check, Users } from "lucide-react";
 import { DEFAULT_USER_CONFIG, PROFILE_TIMEFRAMES } from "../quant/engine";
 import type { TimeframeProfileId, UserConfig, Venue } from "../quant/types";
+import type { CustomThemePalette, ThemeId } from "../lib/theme";
+import { ThemeSettingsSection } from "./ThemeSettingsSection";
 import { UserManagementPanel } from "./UserManagementPanel";
 
 interface SetupWizardProps {
@@ -12,6 +14,11 @@ interface SetupWizardProps {
   onClose?: () => void;
   isAdmin?: boolean;
   lang?: "en" | "fa";
+  themeId: ThemeId;
+  customPalette: CustomThemePalette;
+  onPreviewTheme: (id: ThemeId, palette: CustomThemePalette) => void;
+  onCommitTheme: (id: ThemeId, palette: CustomThemePalette) => void;
+  onRevertTheme: () => void;
 }
 
 const SCAN_INTERVAL_OPTIONS = [
@@ -28,8 +35,15 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
   onClose,
   isAdmin = false,
   lang = "en",
+  themeId,
+  customPalette,
+  onPreviewTheme,
+  onCommitTheme,
+  onRevertTheme,
 }) => {
   const [modalTab, setModalTab] = useState<"settings" | "users">("settings");
+  const [draftThemeId, setDraftThemeId] = useState<ThemeId>(themeId);
+  const [draftPalette, setDraftPalette] = useState<CustomThemePalette>(customPalette);
   const [watchlistPreset, setWatchlistPreset] = useState<
     "gold_focus" | "crypto_majors" | "custom"
   >(initialConfig.watchlistPreset);
@@ -67,8 +81,20 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
     return unique.length > 0 ? unique.slice(0, 8) : DEFAULT_USER_CONFIG.symbols;
   };
 
+  const handleThemeSelect = (nextId: ThemeId) => {
+    setDraftThemeId(nextId);
+    onPreviewTheme(nextId, draftPalette);
+  };
+
+  const handleCustomPaletteChange = (nextPalette: CustomThemePalette) => {
+    setDraftPalette(nextPalette);
+    setDraftThemeId("custom");
+    onPreviewTheme("custom", nextPalette);
+  };
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    onCommitTheme(draftThemeId, draftPalette);
     onComplete({
       ...initialConfig,
       wizardCompleted: true,
@@ -80,6 +106,16 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
     });
   };
 
+  const handleCancel = () => {
+    onRevertTheme();
+    onSkip();
+  };
+
+  const handleDismiss = () => {
+    onRevertTheme();
+    onClose?.();
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
@@ -88,16 +124,16 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
       aria-labelledby="setup-wizard-title"
       data-testid="setup-wizard"
     >
-      <div className="w-full max-w-2xl rounded-xl border border-[#2F2A24] bg-[#1A1816] shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between border-b border-[#2F2A24] bg-[#161412] px-6 py-4">
+      <div className="w-full max-w-2xl rounded-xl border border-rm-border bg-rm-surface shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between border-b border-rm-border bg-rm-header px-6 py-4">
           <div className="flex items-center gap-2.5">
             {isFirstRun ? (
-              <ShieldCheck className="h-5 w-5 text-[#2F9E7F]" />
+              <ShieldCheck className="h-5 w-5 text-rm-jade" />
             ) : (
-              <Sliders className="h-5 w-5 text-[#D4A44A]" />
+              <Sliders className="h-5 w-5 text-rm-accent" />
             )}
             <div>
-              <h2 id="setup-wizard-title" className="font-display text-lg font-bold text-[#F2ECE1]">
+              <h2 id="setup-wizard-title" className="font-display text-lg font-bold text-rm-ink">
                 {lang === "fa"
                   ? isFirstRun
                     ? "راه‌اندازی سریع رادار مارکت"
@@ -106,7 +142,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                     ? "Welcome to Radar Market — Quick Setup"
                     : "Radar Market Settings"}
               </h2>
-              <p className="text-xs text-[#847A6C]">
+              <p className="text-xs text-rm-subtle">
                 {lang === "fa"
                   ? "اسکنر پژوهشی ساختار بازار بدون اتصال به بروکر و بدون معامله واقعی"
                   : "Strictly Read-Only multi-asset market structure & research scanner."}
@@ -116,9 +152,9 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
           {!isFirstRun && onClose && (
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleDismiss}
               aria-label="Close settings"
-              className="rounded-md p-1.5 text-[#847A6C] hover:bg-[#221F1C] hover:text-[#F2ECE1] transition-colors"
+              className="rounded-md p-1.5 text-rm-subtle hover:bg-rm-elevated hover:text-rm-ink transition-colors"
             >
               <X className="h-4 w-4" />
             </button>
@@ -126,19 +162,19 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
         </div>
 
         {isAdmin && !isFirstRun && (
-          <div className="flex items-center gap-2 border-b border-[#2F2A24] bg-[#141210] px-6 py-2">
+          <div className="flex items-center gap-2 border-b border-rm-border bg-rm-header px-6 py-2">
             <button
               type="button"
               onClick={() => setModalTab("settings")}
               data-testid="settings-tab-general"
               className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 modalTab === "settings"
-                  ? "bg-[#221F1C] text-[#D4A44A] border border-[#D4A44A]/35"
-                  : "text-[#847A6C] hover:text-[#F2ECE1]"
+                  ? "bg-rm-elevated text-rm-accent border border-rm-accent/35"
+                  : "text-rm-subtle hover:text-rm-ink"
               }`}
             >
               <Sliders className="h-3.5 w-3.5" />
-              <span>{lang === "fa" ? "تنظیمات اسکنر" : "Scanner Settings"}</span>
+              <span>{lang === "fa" ? "تنظیمات اسکنر و ظاهر" : "Scanner & Theme"}</span>
             </button>
             <button
               type="button"
@@ -146,8 +182,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
               data-testid="settings-tab-users"
               className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 modalTab === "users"
-                  ? "bg-[#221F1C] text-[#D4A44A] border border-[#D4A44A]/35"
-                  : "text-[#847A6C] hover:text-[#F2ECE1]"
+                  ? "bg-rm-elevated text-rm-accent border border-rm-accent/35"
+                  : "text-rm-subtle hover:text-rm-ink"
               }`}
             >
               <Users className="h-3.5 w-3.5" />
@@ -163,8 +199,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
         ) : (
         <form onSubmit={handleSave} className="max-h-[80vh] overflow-y-auto px-6 py-5 space-y-5">
           {/* Read-only commitment */}
-          <div className="rounded-md border border-[#2F9E7F]/30 bg-[#2F9E7F]/10 px-4 py-3 text-xs leading-relaxed text-[#E7E0D3]">
-            <span className="font-semibold text-[#6FD4B8]">
+          <div className="rounded-md border border-rm-jade/30 bg-rm-jade/10 px-4 py-3 text-xs leading-relaxed text-rm-body">
+            <span className="font-semibold text-rm-jade-ink">
               {lang === "fa" ? "تعهد ایمنی و شبیه‌سازی:" : "Read-Only Safety Commitment:"}
             </span>{" "}
             {lang === "fa"
@@ -172,10 +208,19 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
               : "Radar Market never places real trades, never connects to brokerage accounts, and never asks for private exchange API keys. All indicators, market regimes, and outcome metrics are computed deterministically from public OHLCV data."}
           </div>
 
-          {/* Step 1: Watchlist */}
-          <div className="space-y-2.5">
-            <label className="block text-xs font-semibold uppercase tracking-wider text-[#847A6C]">
-              {lang === "fa" ? "۱. فهرست پیگیری (Watchlist)" : "1. Watchlist"}
+          {/* Step 1: Theme & Appearance */}
+          <ThemeSettingsSection
+            themeId={draftThemeId}
+            customPalette={draftPalette}
+            onChangeThemeId={handleThemeSelect}
+            onChangeCustomPalette={handleCustomPaletteChange}
+            lang={lang}
+          />
+
+          {/* Step 2: Watchlist */}
+          <div className="space-y-2.5 border-t border-rm-border pt-4">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-rm-subtle">
+              {lang === "fa" ? "۲. فهرست پیگیری (Watchlist)" : "2. Watchlist"}
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
               <button
@@ -184,15 +229,15 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                 onClick={() => setWatchlistPreset("gold_focus")}
                 className={`rounded-md border px-3 py-2.5 text-left transition-colors ${
                   watchlistPreset === "gold_focus"
-                    ? "border-[#D4A44A] bg-[#D4A44A]/12 text-[#F2ECE1]"
-                    : "border-[#2F2A24] bg-[#141210] text-[#A69B8A] hover:border-[#3D362E]"
+                    ? "border-rm-accent bg-rm-accent/12 text-rm-ink"
+                    : "border-rm-border bg-rm-header text-rm-muted hover:border-rm-border-strong"
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium text-[#E2B862]">Gold Focus</span>
-                  {watchlistPreset === "gold_focus" && <Check className="h-4 w-4 text-[#D4A44A]" />}
+                  <span className="text-sm font-medium text-rm-accent-hover">Gold Focus</span>
+                  {watchlistPreset === "gold_focus" && <Check className="h-4 w-4 text-rm-accent" />}
                 </div>
-                <span className="mt-0.5 block text-[11px] text-[#847A6C] font-mono">
+                <span className="mt-0.5 block text-[11px] text-rm-subtle font-mono">
                   XAUUSD · PAXG · XAUT
                 </span>
               </button>
@@ -207,17 +252,17 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                 }}
                 className={`rounded-md border px-3 py-2.5 text-left transition-colors ${
                   watchlistPreset === "custom" && customSubPreset === "forex_majors"
-                    ? "border-[#2F9E7F] bg-[#2F9E7F]/12 text-[#F2ECE1]"
-                    : "border-[#2F2A24] bg-[#141210] text-[#A69B8A] hover:border-[#3D362E]"
+                    ? "border-rm-jade bg-rm-jade/12 text-rm-ink"
+                    : "border-rm-border bg-rm-header text-rm-muted hover:border-rm-border-strong"
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium text-[#6FD4B8]">Forex Majors</span>
+                  <span className="text-sm font-medium text-rm-jade-ink">Forex Majors</span>
                   {watchlistPreset === "custom" && customSubPreset === "forex_majors" && (
-                    <Check className="h-4 w-4 text-[#2F9E7F]" />
+                    <Check className="h-4 w-4 text-rm-jade" />
                   )}
                 </div>
-                <span className="mt-0.5 block text-[11px] text-[#847A6C] font-mono">
+                <span className="mt-0.5 block text-[11px] text-rm-subtle font-mono">
                   EURUSD · GBP · JPY
                 </span>
               </button>
@@ -228,15 +273,15 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                 onClick={() => setWatchlistPreset("crypto_majors")}
                 className={`rounded-md border px-3 py-2.5 text-left transition-colors ${
                   watchlistPreset === "crypto_majors"
-                    ? "border-[#D4A44A] bg-[#D4A44A]/12 text-[#F2ECE1]"
-                    : "border-[#2F2A24] bg-[#141210] text-[#A69B8A] hover:border-[#3D362E]"
+                    ? "border-rm-accent bg-rm-accent/12 text-rm-ink"
+                    : "border-rm-border bg-rm-header text-rm-muted hover:border-rm-border-strong"
                 }`}
               >
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium">Crypto Majors</span>
-                  {watchlistPreset === "crypto_majors" && <Check className="h-4 w-4 text-[#D4A44A]" />}
+                  {watchlistPreset === "crypto_majors" && <Check className="h-4 w-4 text-rm-accent" />}
                 </div>
-                <span className="mt-0.5 block text-[11px] text-[#847A6C] font-mono">
+                <span className="mt-0.5 block text-[11px] text-rm-subtle font-mono">
                   BTC · ETH · SOL
                 </span>
               </button>
@@ -262,17 +307,17 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                 }}
                 className={`rounded-md border px-3 py-2.5 text-left transition-colors ${
                   watchlistPreset === "custom" && customSubPreset !== "forex_majors"
-                    ? "border-[#D4A44A] bg-[#D4A44A]/12 text-[#F2ECE1]"
-                    : "border-[#2F2A24] bg-[#141210] text-[#A69B8A] hover:border-[#3D362E]"
+                    ? "border-rm-accent bg-rm-accent/12 text-rm-ink"
+                    : "border-rm-border bg-rm-header text-rm-muted hover:border-rm-border-strong"
                 }`}
               >
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium">All-In-One / Custom</span>
                   {watchlistPreset === "custom" && customSubPreset !== "forex_majors" && (
-                    <Check className="h-4 w-4 text-[#D4A44A]" />
+                    <Check className="h-4 w-4 text-rm-accent" />
                   )}
                 </div>
-                <span className="mt-0.5 block text-[11px] text-[#847A6C] font-mono">
+                <span className="mt-0.5 block text-[11px] text-rm-subtle font-mono">
                   XAU · EURUSD · BTC
                 </span>
               </button>
@@ -290,19 +335,19 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                   placeholder="XAUUSD, EURUSD, GBPUSD, BTCUSDT, ETHUSDT"
                   aria-label="Custom watchlist symbols"
                   data-testid="custom-symbols-input"
-                  className="w-full rounded-md border border-[#2F2A24] bg-[#121110] px-3 py-2 text-sm font-mono text-[#F2ECE1] placeholder:text-[#847A6C] focus:border-[#D4A44A] focus:outline-none"
+                  className="w-full rounded-md border border-rm-border bg-rm-input px-3 py-2 text-sm font-mono text-rm-ink placeholder:text-rm-subtle focus:border-rm-accent focus:outline-none"
                 />
-                <p className="text-[11px] text-[#847A6C]">
+                <p className="text-[11px] text-rm-subtle">
                   Supported feeds: Gold/Silver (XAUUSD, PAXGUSDT, XAUTUSDT, XAGUSD), Forex (EURUSD, GBPUSD, USDJPY, AUDUSD, USDCHF, USDCAD), Crypto (BTCUSDT, ETHUSDT, SOLUSDT, etc.).
                 </p>
               </div>
             )}
           </div>
 
-          {/* Step 2: Public Venue Priority */}
+          {/* Step 3: Public Venue Priority */}
           <div className="space-y-2.5">
-            <label className="block text-xs font-semibold uppercase tracking-wider text-[#847A6C]">
-              {lang === "fa" ? "۲. اولویت منبع داده عمومی (بدون کلید API)" : "2. Public Data Venue Priority (No API Key Needed)"}
+            <label className="block text-xs font-semibold uppercase tracking-wider text-rm-subtle">
+              {lang === "fa" ? "۳. اولویت منبع داده عمومی (بدون کلید API)" : "3. Public Data Venue Priority (No API Key Needed)"}
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
@@ -310,15 +355,15 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                 onClick={() => setPrimaryVenue("binance")}
                 className={`rounded-md border px-3.5 py-2.5 text-left transition-colors ${
                   primaryVenue === "binance"
-                    ? "border-[#D4A44A] bg-[#D4A44A]/12 text-[#F2ECE1]"
-                    : "border-[#2F2A24] bg-[#141210] text-[#A69B8A] hover:border-[#3D362E]"
+                    ? "border-rm-accent bg-rm-accent/12 text-rm-ink"
+                    : "border-rm-border bg-rm-header text-rm-muted hover:border-rm-border-strong"
                 }`}
               >
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium">Binance Primary</span>
-                  {primaryVenue === "binance" && <Check className="h-4 w-4 text-[#D4A44A]" />}
+                  {primaryVenue === "binance" && <Check className="h-4 w-4 text-rm-accent" />}
                 </div>
-                <span className="mt-0.5 block text-xs text-[#847A6C]">
+                <span className="mt-0.5 block text-xs text-rm-subtle">
                   Public REST · Bybit automatic backup
                 </span>
               </button>
@@ -328,25 +373,25 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                 onClick={() => setPrimaryVenue("bybit")}
                 className={`rounded-md border px-3.5 py-2.5 text-left transition-colors ${
                   primaryVenue === "bybit"
-                    ? "border-[#D4A44A] bg-[#D4A44A]/12 text-[#F2ECE1]"
-                    : "border-[#2F2A24] bg-[#141210] text-[#A69B8A] hover:border-[#3D362E]"
+                    ? "border-rm-accent bg-rm-accent/12 text-rm-ink"
+                    : "border-rm-border bg-rm-header text-rm-muted hover:border-rm-border-strong"
                 }`}
               >
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium">Bybit Primary</span>
-                  {primaryVenue === "bybit" && <Check className="h-4 w-4 text-[#D4A44A]" />}
+                  {primaryVenue === "bybit" && <Check className="h-4 w-4 text-rm-accent" />}
                 </div>
-                <span className="mt-0.5 block text-xs text-[#847A6C]">
+                <span className="mt-0.5 block text-xs text-rm-subtle">
                   Public REST · Binance automatic backup
                 </span>
               </button>
             </div>
           </div>
 
-          {/* Step 3: Timeframe Profile */}
+          {/* Step 4: Timeframe Profile */}
           <div className="space-y-2.5">
-            <label className="block text-xs font-semibold uppercase tracking-wider text-[#847A6C]">
-              {lang === "fa" ? "۳. پروفایل تایم‌فریم" : "3. Timeframe Profile"}
+            <label className="block text-xs font-semibold uppercase tracking-wider text-rm-subtle">
+              {lang === "fa" ? "۴. پروفایل تایم‌فریم" : "4. Timeframe Profile"}
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {(Object.keys(PROFILE_TIMEFRAMES) as TimeframeProfileId[]).map((pid) => {
@@ -359,12 +404,12 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                     onClick={() => setTimeframeProfile(pid)}
                     className={`rounded-md border px-3 py-2.5 text-left transition-colors ${
                       active
-                        ? "border-[#D4A44A] bg-[#D4A44A]/12 text-[#F2ECE1]"
-                        : "border-[#2F2A24] bg-[#141210] text-[#A69B8A] hover:border-[#3D362E]"
+                        ? "border-rm-accent bg-rm-accent/12 text-rm-ink"
+                        : "border-rm-border bg-rm-header text-rm-muted hover:border-rm-border-strong"
                     }`}
                   >
                     <span className="block text-sm font-medium capitalize">{pid}</span>
-                    <span className="mt-0.5 block text-xs text-[#847A6C] font-mono">
+                    <span className="mt-0.5 block text-xs text-rm-subtle font-mono">
                       {info.timeframes.map((t) => t.toUpperCase()).join(" / ")}
                     </span>
                   </button>
@@ -373,10 +418,10 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
             </div>
           </div>
 
-          {/* Step 4: Auto-Scan Interval */}
+          {/* Step 5: Auto-Scan Interval */}
           <div className="space-y-2.5">
-            <label className="block text-xs font-semibold uppercase tracking-wider text-[#847A6C]">
-              {lang === "fa" ? "۴. بازه اسکن خودکار" : "4. Auto-Scan Interval"}
+            <label className="block text-xs font-semibold uppercase tracking-wider text-rm-subtle">
+              {lang === "fa" ? "۵. بازه اسکن خودکار" : "5. Auto-Scan Interval"}
             </label>
             <div className="grid grid-cols-3 gap-2.5">
               {SCAN_INTERVAL_OPTIONS.map((opt) => {
@@ -388,8 +433,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                     onClick={() => setScanIntervalSec(opt.value)}
                     className={`rounded-md border px-3 py-2 text-center text-sm font-medium transition-colors ${
                       active
-                        ? "border-[#D4A44A] bg-[#D4A44A]/12 text-[#F2ECE1]"
-                        : "border-[#2F2A24] bg-[#141210] text-[#A69B8A] hover:border-[#3D362E]"
+                        ? "border-rm-accent bg-rm-accent/12 text-rm-ink"
+                        : "border-rm-border bg-rm-header text-rm-muted hover:border-rm-border-strong"
                     }`}
                   >
                     {opt.label}
@@ -400,19 +445,19 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
           </div>
 
           {/* Actions */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#2F2A24] pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rm-border pt-4">
             <button
               type="button"
-              onClick={onSkip}
+              onClick={handleCancel}
               data-testid="wizard-skip-btn"
-              className="rounded-md border border-[#2F2A24] px-4 py-2 text-sm text-[#A69B8A] hover:bg-[#221F1C] hover:text-[#F2ECE1] transition-colors"
+              className="rounded-md border border-rm-border px-4 py-2 text-sm text-rm-muted hover:bg-rm-elevated hover:text-rm-ink transition-colors"
             >
               {lang === "fa" ? (isFirstRun ? "رد شدن با پیش‌فرض" : "انصراف") : isFirstRun ? "Skip & Use Defaults" : "Cancel"}
             </button>
             <button
               type="submit"
               data-testid="wizard-finish-btn"
-              className="rounded-md bg-[#D4A44A] px-5 py-2 text-sm font-semibold text-[#121110] hover:bg-[#E2B862] transition-colors"
+              className="rounded-md bg-rm-accent px-5 py-2 text-sm font-semibold text-rm-accent-contrast hover:bg-rm-accent-hover transition-colors"
             >
               {lang === "fa" ? (isFirstRun ? "شروع اسکن" : "ذخیره تنظیمات") : isFirstRun ? "Finish & Start Scanning" : "Save Settings"}
             </button>
@@ -423,3 +468,4 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
     </div>
   );
 };
+

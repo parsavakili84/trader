@@ -19,7 +19,7 @@ export const GoldFundamentalPanel: React.FC<GoldFundamentalPanelProps> = ({
 
   if (!macro) {
     return (
-      <section className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 text-xs text-[#A69B8A]">
+      <section className="rounded-lg border border-rm-border bg-rm-surface p-4 text-xs text-rm-muted">
         {isFa ? "در حال دریافت داده‌های فاندامنتال و اخبار طلا..." : "Loading Gold fundamental drivers & headlines..."}
       </section>
     );
@@ -40,24 +40,24 @@ export const GoldFundamentalPanel: React.FC<GoldFundamentalPanelProps> = ({
 
   const biasColor =
     macro.overallBias === "SUPPORTIVE_GOLD"
-      ? "text-[#2F9E7F]"
+      ? "text-rm-jade"
       : macro.overallBias === "HEADWIND_BEARISH"
-        ? "text-[#C85A4E]"
-        : "text-[#E5B87A]";
+        ? "text-rm-crimson"
+        : "text-rm-amber-ink";
 
   return (
     <section
-      className="rounded-lg border border-[#2F2A24] bg-[#1A1816] p-4 space-y-3.5"
+      className="rounded-lg border border-rm-border bg-rm-surface p-4 space-y-3.5"
       data-testid="gold-fundamental-panel"
     >
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#2F2A24]/80">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-rm-border/80">
         <div className="flex items-center gap-2">
-          <Globe className="h-4 w-4 text-[#D4A44A]" />
-          <h3 className="text-sm font-semibold text-[#F2ECE1]">
+          <Globe className="h-4 w-4 text-rm-accent" />
+          <h3 className="text-sm font-semibold text-rm-ink">
             {isFa ? "تحلیل فاندامنتال و اخبار بازار طلا (فارکس)" : "Gold Forex Fundamentals & News"}
           </h3>
-          <span className="text-xs text-[#A69B8A]">
+          <span className="text-xs text-rm-muted">
             · {macro.dataSource === "live" ? "Live Macro" : "Offline Reference"}
           </span>
         </div>
@@ -71,7 +71,7 @@ export const GoldFundamentalPanel: React.FC<GoldFundamentalPanelProps> = ({
             onClick={onRefresh}
             disabled={loading}
             aria-label="Refresh Gold fundamentals"
-            className="rounded-md border border-[#3D362E] bg-[#141210] p-1.5 text-[#E7E0D3] hover:border-[#D4A44A]/50 hover:text-[#F2ECE1] disabled:opacity-50"
+            className="rounded-md border border-rm-border-strong bg-rm-header p-1.5 text-rm-body hover:border-rm-accent/50 hover:text-rm-ink disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
           </button>
@@ -79,10 +79,10 @@ export const GoldFundamentalPanel: React.FC<GoldFundamentalPanelProps> = ({
       </div>
 
       {/* Macro Summary */}
-      <p className="text-xs leading-relaxed text-[#E7E0D3]">
+      <p className="text-xs leading-relaxed text-rm-body">
         {macro.summary}
         {macro.goldSilverRatio !== null && (
-          <span className="ml-2 font-mono text-[#E5B87A]">
+          <span className="ml-2 font-mono text-rm-amber-ink">
             · Gold/Silver Ratio: {macro.goldSilverRatio.toFixed(1)}x
           </span>
         )}
@@ -93,10 +93,10 @@ export const GoldFundamentalPanel: React.FC<GoldFundamentalPanelProps> = ({
         {macro.drivers.map((d) => {
           const impactColor =
             d.goldImpact === "BULLISH_GOLD"
-              ? "text-[#2F9E7F]"
+              ? "text-rm-jade"
               : d.goldImpact === "BEARISH_GOLD"
-                ? "text-[#C85A4E]"
-                : "text-[#A69B8A]";
+                ? "text-rm-crimson"
+                : "text-rm-muted";
           const impactLabel =
             d.goldImpact === "BULLISH_GOLD"
               ? isFa
@@ -113,20 +113,20 @@ export const GoldFundamentalPanel: React.FC<GoldFundamentalPanelProps> = ({
           return (
             <div
               key={d.id}
-              className="rounded-md border border-[#2F2A24] bg-[#141210] p-2.5 space-y-1"
+              className="rounded-md border border-rm-border bg-rm-header p-2.5 space-y-1"
             >
-              <div className="flex items-center justify-between text-[11px] text-[#A69B8A]">
-                <span className="font-semibold text-[#E7E0D3]">{d.id}</span>
+              <div className="flex items-center justify-between text-[11px] text-rm-muted">
+                <span className="font-semibold text-rm-body">{d.id}</span>
                 <span
                   className={`font-mono tabular-nums ${
-                    d.changePct >= 0 ? "text-[#2F9E7F]" : "text-[#C85A4E]"
+                    d.changePct >= 0 ? "text-rm-jade" : "text-rm-crimson"
                   }`}
                 >
                   {d.changePct >= 0 ? "+" : ""}
                   {d.changePct.toFixed(2)}%
                 </span>
               </div>
-              <div className="text-sm font-semibold font-mono tabular-nums text-[#F2ECE1]">
+              <div className="text-sm font-semibold font-mono tabular-nums text-rm-ink">
                 {d.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 {d.id === "US10Y" ? "%" : ""}
               </div>
@@ -138,24 +138,24 @@ export const GoldFundamentalPanel: React.FC<GoldFundamentalPanelProps> = ({
 
       {/* Live Gold News Feed */}
       <div className="space-y-2 pt-1">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#E7E0D3]">
-          <Newspaper className="h-3.5 w-3.5 text-[#D4A44A]" />
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-rm-body">
+          <Newspaper className="h-3.5 w-3.5 text-rm-accent" />
           <span>{isFa ? "تازه‌ترین اخبار و محرک‌های طلا و فدرال رزرو" : "Latest Gold & Federal Reserve Headlines"}</span>
         </div>
 
-        <div className="divide-y divide-[#2F2A24]/70 rounded-md border border-[#2F2A24] bg-[#141210]">
+        <div className="divide-y divide-rm-border/70 rounded-md border border-rm-border bg-rm-header">
           {macro.news.length === 0 ? (
-            <div className="px-3 py-2.5 text-xs text-[#A69B8A]">
+            <div className="px-3 py-2.5 text-xs text-rm-muted">
               {isFa ? "خبری در دسترس نیست." : "No recent headlines available."}
             </div>
           ) : (
             macro.news.slice(0, 5).map((item, idx) => {
               const toneColor =
                 item.tone === "BULLISH_GOLD"
-                  ? "text-[#2F9E7F]"
+                  ? "text-rm-jade"
                   : item.tone === "BEARISH_GOLD"
-                    ? "text-[#C85A4E]"
-                    : "text-[#A69B8A]";
+                    ? "text-rm-crimson"
+                    : "text-rm-muted";
               const toneLabel =
                 item.tone === "BULLISH_GOLD"
                   ? "Bullish Gold"
@@ -174,15 +174,15 @@ export const GoldFundamentalPanel: React.FC<GoldFundamentalPanelProps> = ({
                         href={item.link}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-[#E7E0D3] hover:text-[#E2B862] transition-colors inline-flex items-start gap-1"
+                        className="text-rm-body hover:text-rm-accent-hover transition-colors inline-flex items-start gap-1"
                       >
                         <span className="line-clamp-2">{item.title}</span>
                         <ExternalLink className="h-3 w-3 shrink-0 mt-0.5 opacity-60" />
                       </a>
                     ) : (
-                      <span className="text-[#E7E0D3] line-clamp-2">{item.title}</span>
+                      <span className="text-rm-body line-clamp-2">{item.title}</span>
                     )}
-                    <div className="mt-0.5 text-[11px] text-[#847A6C]">
+                    <div className="mt-0.5 text-[11px] text-rm-subtle">
                       {item.source} ·{" "}
                       <span className={`font-medium ${toneColor}`}>{toneLabel}</span>
                     </div>

@@ -30,6 +30,13 @@ import type {
   ConfluenceVerdict,
 } from "../quant/types";
 import type { ArenaPosition } from "../quant/arenaTypes";
+import {
+  THEME_CHANGE_EVENT,
+  loadStoredThemeState,
+  pickAccessibleInk,
+  resolveThemeTokens,
+  type ThemeTokens,
+} from "../lib/theme";
 
 type LayerPreset = "clean" | "mirza" | "ifvg" | "liquidity" | "all";
 
@@ -125,6 +132,19 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const [draftStart, setDraftStart] = useState<ChartDrawingPoint | null>(null);
   const [draftPreview, setDraftPreview] = useState<ChartDrawingPoint | null>(null);
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
+  const [themeTokens, setThemeTokens] = useState<ThemeTokens>(() => {
+    const s = loadStoredThemeState();
+    return resolveThemeTokens(s.themeId, s.customPalette);
+  });
+
+  useEffect(() => {
+    const onThemeChange = (e: Event) => {
+      const detail = (e as CustomEvent<ThemeTokens>).detail;
+      if (detail) setThemeTokens(detail);
+    };
+    window.addEventListener(THEME_CHANGE_EVENT, onThemeChange);
+    return () => window.removeEventListener(THEME_CHANGE_EVENT, onThemeChange);
+  }, []);
 
   // Drag-pan state when cursor tool is "none"
   const panDragRef = useRef<{
@@ -553,9 +573,20 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     canvas.height = Math.floor(H * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    ctx.fillStyle = "#121110";
+    ctx.fillStyle = themeTokens.chartBg;
     ctx.fillRect(0, 0, W, H);
     if (count === 0) return;
+
+    const bullMain = themeTokens.chartBull;
+    const bearMain = themeTokens.chartBear;
+    const bullInk = themeTokens.accentJadeInk;
+    const bearInk = themeTokens.accentCrimsonInk;
+    const amberInk = themeTokens.accentAmberInk;
+    const labelBoxBg = themeTokens.chartLabelBg;
+    const neutralPillInk = themeTokens.isDark ? "#38BDF8" : "#0369A1";
+    const swingPillStroke = themeTokens.isDark ? "rgba(148, 163, 184, 0.45)" : themeTokens.borderStrong;
+    const rsiBorder = themeTokens.borderHairline;
+    const rsiMid = themeTokens.chartGrid;
 
     const priceToY = (p: number) => padTop + ((maxP - p) / span) * priceHeight;
     const stepX = plotW / (chartGeom.totalSlots || count);
@@ -563,7 +594,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
     // 1. Subtle Symbol Watermark
     ctx.save();
-    ctx.fillStyle = "rgba(166, 155, 138, 0.055)";
+    ctx.fillStyle = themeTokens.chartWatermark;
     ctx.font = "700 32px 'Rubik', ui-sans-serif, system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -575,10 +606,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     ctx.restore();
 
     // 2. Crisp Gridlines + Right Price Axis
-    ctx.strokeStyle = "#221E1A";
+    ctx.strokeStyle = themeTokens.chartGrid;
     ctx.lineWidth = 1;
     ctx.font = "11px 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx.fillStyle = "#847A6C";
+    ctx.fillStyle = themeTokens.chartAxisText;
     ctx.textAlign = "left";
     const gridSteps = 5;
     for (let g = 0; g <= gridSteps; g++) {
@@ -619,19 +650,19 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         if (!reserveRightTagY(y)) return;
         ctx.font = "9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
         const tw = ctx.measureText(label).width;
-        ctx.fillStyle = "rgba(11, 15, 20, 0.88)";
+        ctx.fillStyle = labelBoxBg;
         ctx.fillRect(padLeft + plotW - tw - 10, y - 12, tw + 8, 11);
         ctx.fillStyle = color;
         ctx.textAlign = "right";
         ctx.fillText(label, padLeft + plotW - 6, y - 3);
       };
 
-      drawLiq(liq.pdh, "rgba(251, 191, 36, 0.72)", `PDH ${fmtPrice(liq.pdh ?? 0)}`, [6, 4]);
-      drawLiq(liq.pdl, "rgba(251, 191, 36, 0.72)", `PDL ${fmtPrice(liq.pdl ?? 0)}`, [6, 4]);
-      drawLiq(liq.asiaHigh, "rgba(56, 189, 248, 0.65)", "Asia H", [2, 3]);
-      drawLiq(liq.asiaLow, "rgba(56, 189, 248, 0.65)", "Asia L", [2, 3]);
-      drawLiq(liq.nearestRound50Above, "rgba(148, 163, 184, 0.35)", `$${liq.nearestRound50Above}`, [2, 6]);
-      drawLiq(liq.nearestRound50Below, "rgba(148, 163, 184, 0.35)", `$${liq.nearestRound50Below}`, [2, 6]);
+      drawLiq(liq.pdh, themeTokens.accentAmberInk, `PDH ${fmtPrice(liq.pdh ?? 0)}`, [6, 4]);
+      drawLiq(liq.pdl, themeTokens.accentAmberInk, `PDL ${fmtPrice(liq.pdl ?? 0)}`, [6, 4]);
+      drawLiq(liq.asiaHigh, neutralPillInk, "Asia H", [2, 3]);
+      drawLiq(liq.asiaLow, neutralPillInk, "Asia L", [2, 3]);
+      drawLiq(liq.nearestRound50Above, themeTokens.textSubtle, `$${liq.nearestRound50Above}`, [2, 6]);
+      drawLiq(liq.nearestRound50Below, themeTokens.textSubtle, `$${liq.nearestRound50Below}`, [2, 6]);
     }
 
     // 4. Volume Profile (optional)
@@ -646,8 +677,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         if (yBot < padTop || yTop > padTop + priceHeight) continue;
         const barW = (bin.volume / maxBinVol) * vpWidth;
         ctx.fillStyle = bin.inValueArea
-          ? "rgba(56, 189, 248, 0.13)"
-          : "rgba(100, 116, 139, 0.08)";
+          ? "rgba(56, 189, 248, 0.15)"
+          : "rgba(100, 116, 139, 0.10)";
         ctx.fillRect(
           padLeft + plotW - barW,
           Math.max(padTop, yTop),
@@ -672,16 +703,16 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         if (!reserveRightTagY(y)) return;
         ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
         const tw = ctx.measureText(label).width;
-        ctx.fillStyle = "rgba(11, 15, 20, 0.88)";
+        ctx.fillStyle = labelBoxBg;
         ctx.fillRect(padLeft + plotW - tw - 8, y - 13, tw + 6, 12);
         ctx.fillStyle = color;
         ctx.textAlign = "right";
         ctx.fillText(label, padLeft + plotW - 5, y - 4);
       };
 
-      drawVpLine(vp.poc, "#F59E0B", `POC ${fmtPrice(vp.poc)}`, false);
-      drawVpLine(vp.vah, "rgba(56, 189, 248, 0.65)", "VAH", true);
-      drawVpLine(vp.val, "rgba(56, 189, 248, 0.65)", "VAL", true);
+      drawVpLine(vp.poc, themeTokens.accentAmberInk, `POC ${fmtPrice(vp.poc)}`, false);
+      drawVpLine(vp.vah, neutralPillInk, "VAH", true);
+      drawVpLine(vp.val, neutralPillInk, "VAL", true);
     }
 
     // 5. Structure-Linked FVG Boxes (Clean SMC default) + Optional Order Blocks / Raw Noise FVGs
@@ -748,12 +779,12 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           // Anchor toward the clear rightmost side of the zone box so candles near x1 never pierce the tag
           const preferredRight = Math.min(padLeft + plotW - tw - 10, x2 - tw - 8);
           const tx = Math.max(x1 + 4, preferredRight);
-          ctx.fillStyle = "rgba(11, 15, 20, 0.92)";
+          ctx.fillStyle = labelBoxBg;
           ctx.fillRect(tx - 3, lblY - 9, tw + 6, 12);
           ctx.strokeStyle = isBull ? "rgba(52, 211, 153, 0.45)" : "rgba(251, 113, 133, 0.45)";
           ctx.lineWidth = 0.75;
           ctx.strokeRect(tx - 3, lblY - 9, tw + 6, 12);
-          ctx.fillStyle = isBull ? "#6EE7B7" : "#FDA4AF";
+          ctx.fillStyle = isBull ? bullInk : bearInk;
           ctx.textAlign = "left";
           ctx.fillText(tag, tx, lblY);
         }
@@ -808,9 +839,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           const lblText = `${isBull ? "BULL" : "BEAR"} IFVG${iz.retested ? " ✓" : ""}`;
           ctx.font = "bold 9px ui-monospace, SFMono-Regular, Menlo, monospace";
           const tw = ctx.measureText(lblText).width;
-          ctx.fillStyle = "rgba(11, 15, 20, 0.84)";
+          ctx.fillStyle = labelBoxBg;
           ctx.fillRect(x1 + 2, lblY - 9, tw + 6, 11);
-          ctx.fillStyle = isBull ? "#7DD3FC" : "#D8B4FE";
+          ctx.fillStyle = isBull ? neutralPillInk : (themeTokens.isDark ? "#D8B4FE" : "#7E22CE");
           ctx.textAlign = "left";
           ctx.fillText(lblText, x1 + 4, lblY);
         }
@@ -838,9 +869,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           ctx.font = "bold 9px ui-monospace, SFMono-Regular, Menlo, monospace";
           const tw = ctx.measureText(lblText).width;
           const tx = padLeft + plotW * 0.55 + 4;
-          ctx.fillStyle = "rgba(11, 15, 20, 0.84)";
+          ctx.fillStyle = labelBoxBg;
           ctx.fillRect(tx - 2, lblY - 9, tw + 6, 11);
-          ctx.fillStyle = "#FCD34D";
+          ctx.fillStyle = amberInk;
           ctx.textAlign = "left";
           ctx.fillText(lblText, tx, lblY);
         }
@@ -891,7 +922,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       const b = slice[i];
       const x = idxToX(startIdx + i);
       const up = b.close >= b.open;
-      const color = up ? "#10B981" : "#F43F5E";
+      const color = up ? bullMain : bearMain;
       const yHigh = priceToY(b.high);
       const yLow = priceToY(b.low);
       const yOpen = priceToY(b.open);
@@ -946,7 +977,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         if (overlaps) continue;
         occupiedLabels.push({ x1: boxX, y1: boxY, x2: boxX + boxW, y2: boxY + boxH });
 
-        ctx.fillStyle = isHigh ? "#CBD5E1" : "#94A3B8";
+        ctx.fillStyle = isHigh ? themeTokens.textBody : themeTokens.textMuted;
         ctx.beginPath();
         if (isHigh) {
           ctx.moveTo(cx, anchorY - 2);
@@ -960,13 +991,13 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.closePath();
         ctx.fill();
 
-        ctx.fillStyle = "rgba(15, 23, 36, 0.92)";
+        ctx.fillStyle = labelBoxBg;
         ctx.fillRect(boxX, boxY, boxW, boxH);
-        ctx.strokeStyle = isHigh ? "rgba(148, 163, 184, 0.45)" : "rgba(100, 116, 139, 0.45)";
+        ctx.strokeStyle = swingPillStroke;
         ctx.lineWidth = 0.8;
         ctx.strokeRect(boxX, boxY, boxW, boxH);
 
-        ctx.fillStyle = "#E2E8F0";
+        ctx.fillStyle = themeTokens.textPrimary;
         ctx.textAlign = "center";
         ctx.fillText(priceText, boxX + boxW / 2, boxY + 11);
       }
@@ -1001,10 +1032,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
         const isChoch = ev.type === "CHoCH";
         const color = isChoch
-          ? "#F59E0B"
+          ? amberInk
           : ev.direction === "BULLISH"
-            ? "#34D399"
-            : "#FB7185";
+            ? bullInk
+            : bearInk;
 
         ctx.save();
         ctx.strokeStyle = color;
@@ -1035,7 +1066,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           );
           if (!overlaps) {
             occupiedLabels.push({ x1: boxX, y1: boxY, x2: boxX + boxW, y2: boxY + boxH });
-            ctx.fillStyle = "rgba(11, 15, 20, 0.9)";
+            ctx.fillStyle = labelBoxBg;
             ctx.fillRect(boxX, boxY, boxW, boxH);
             ctx.fillStyle = color;
             ctx.textAlign = "center";
@@ -1168,34 +1199,34 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       };
 
       if (highlightedAlert) {
-        queueTradeLevel(highlightedAlert.entryPrice, "#38BDF8", "rgba(11, 15, 20, 0.93)", "ENTRY", [3, 3], 1.15);
-        queueTradeLevel(highlightedAlert.invalidationLevel, "#F43F5E", "rgba(11, 15, 20, 0.93)", "SL", [6, 3], 1.3);
-        queueTradeLevel(highlightedAlert.target1R, "#34D399", "rgba(11, 15, 20, 0.93)", "TP1 1R", [4, 4], 1.15);
-        queueTradeLevel(highlightedAlert.target2R, "#10B981", "rgba(11, 15, 20, 0.93)", "TP2 2R", [5, 3], 1.25);
+        queueTradeLevel(highlightedAlert.entryPrice, neutralPillInk, labelBoxBg, "ENTRY", [3, 3], 1.15);
+        queueTradeLevel(highlightedAlert.invalidationLevel, bearInk, labelBoxBg, "SL", [6, 3], 1.3);
+        queueTradeLevel(highlightedAlert.target1R, bullInk, labelBoxBg, "TP1 1R", [4, 4], 1.15);
+        queueTradeLevel(highlightedAlert.target2R, bullMain, labelBoxBg, "TP2 2R", [5, 3], 1.25);
         flushTradeLevels();
       } else if (tradeLevels && tradeLevels.action !== "HOLD") {
         const isBull = tradeLevels.action === "BUY";
         drawPoiBand(tradeLevels.zoneLow, tradeLevels.zoneHigh, isBull);
         queueTradeLevel(
           tradeLevels.entryAnchor,
-          isBull ? "#38BDF8" : "#FBBF24",
-          "rgba(11, 15, 20, 0.94)",
+          isBull ? neutralPillInk : amberInk,
+          labelBoxBg,
           isBull ? "ENTRY BUY" : "ENTRY SELL",
           [3, 3],
           1.25
         );
-        queueTradeLevel(tradeLevels.invalidationLevel, "#F43F5E", "rgba(11, 15, 20, 0.94)", "SL", [6, 3], 1.35);
-        queueTradeLevel(tradeLevels.target1_5R, "#34D399", "rgba(11, 15, 20, 0.94)", "TP1 1.5R", [4, 4], 1.2);
-        queueTradeLevel(tradeLevels.target2R, "#10B981", "rgba(11, 15, 20, 0.94)", "TP2 2R", [5, 3], 1.3);
+        queueTradeLevel(tradeLevels.invalidationLevel, bearInk, labelBoxBg, "SL", [6, 3], 1.35);
+        queueTradeLevel(tradeLevels.target1_5R, bullInk, labelBoxBg, "TP1 1.5R", [4, 4], 1.2);
+        queueTradeLevel(tradeLevels.target2R, bullMain, labelBoxBg, "TP2 2R", [5, 3], 1.3);
         flushTradeLevels();
       } else if (unifiedVerdict && unifiedVerdict.direction !== "NEUTRAL") {
         const isBull = unifiedVerdict.direction === "BULLISH";
         drawPoiBand(unifiedVerdict.zoneLow, unifiedVerdict.zoneHigh, isBull);
         const midEntry = (unifiedVerdict.zoneLow + unifiedVerdict.zoneHigh) / 2;
-        queueTradeLevel(midEntry, "#38BDF8", "rgba(11, 15, 20, 0.93)", "ENTRY", [3, 3], 1.15);
-        queueTradeLevel(unifiedVerdict.invalidationLevel, "#F43F5E", "rgba(11, 15, 20, 0.93)", "SL", [6, 3], 1.3);
-        queueTradeLevel(unifiedVerdict.target1_5R, "#34D399", "rgba(11, 15, 20, 0.93)", "TP1 1.5R", [4, 4], 1.15);
-        queueTradeLevel(unifiedVerdict.target2R, "#10B981", "rgba(11, 15, 20, 0.93)", "TP2 2R", [5, 3], 1.25);
+        queueTradeLevel(midEntry, neutralPillInk, labelBoxBg, "ENTRY", [3, 3], 1.15);
+        queueTradeLevel(unifiedVerdict.invalidationLevel, bearInk, labelBoxBg, "SL", [6, 3], 1.3);
+        queueTradeLevel(unifiedVerdict.target1_5R, bullInk, labelBoxBg, "TP1 1.5R", [4, 4], 1.15);
+        queueTradeLevel(unifiedVerdict.target2R, bullMain, labelBoxBg, "TP2 2R", [5, 3], 1.25);
         flushTradeLevels();
       }
     }
@@ -1212,7 +1243,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.fillStyle = "rgba(245, 158, 11, 0.08)";
         ctx.fillRect(ax, padTop, Math.max(4, hx - ax), priceHeight);
 
-        ctx.strokeStyle = "#F59E0B";
+        ctx.strokeStyle = amberInk;
         ctx.lineWidth = 1.6;
         ctx.setLineDash([4, 2]);
         ctx.beginPath();
@@ -1238,9 +1269,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           ctx.fillText(`${lbl} ${fmtPrice(p)}`, ax + 4, y - 4);
         };
 
-        drawSeg(highlightedAuditSignal.entryPrice, "#38BDF8", "AUDIT ENTRY");
-        drawSeg(highlightedAuditSignal.invalidationLevel, "#F43F5E", "AUDIT SL");
-        drawSeg(highlightedAuditSignal.target2R, "#10B981", "AUDIT 2R");
+        drawSeg(highlightedAuditSignal.entryPrice, neutralPillInk, "AUDIT ENTRY");
+        drawSeg(highlightedAuditSignal.invalidationLevel, bearInk, "AUDIT SL");
+        drawSeg(highlightedAuditSignal.target2R, bullInk, "AUDIT 2R");
       }
     }
 
@@ -1304,7 +1335,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           : "10px ui-monospace, SFMono-Regular, Menlo, monospace";
         const tw = ctx.measureText(tag).width + 8;
         const lx = Math.max(padLeft + 4, xStart + 4);
-        ctx.fillStyle = "rgba(11, 15, 20, 0.88)";
+        ctx.fillStyle = labelBoxBg;
         ctx.fillRect(lx, y - 13, tw, 13);
         ctx.fillStyle = color;
         ctx.textAlign = "left";
@@ -1312,14 +1343,14 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       };
 
       const prefix = focused ? "AI" : "CHAMP";
-      drawArenaSeg(at.entryPrice, "#38BDF8", `${prefix} ${at.side} ENTRY`, focused ? [] : [5, 4], focused ? 1.8 : 1.15);
-      drawArenaSeg(at.stopPrice, "#F43F5E", `${prefix} SL${at.trailingActive ? " (TRAIL)" : ""}`, [6, 3], focused ? 1.6 : 1.1);
-      drawArenaSeg(at.takeProfitPrice, "#10B981", `${prefix} TP`, [5, 3], focused ? 1.6 : 1.1);
+      drawArenaSeg(at.entryPrice, neutralPillInk, `${prefix} ${at.side} ENTRY`, focused ? [] : [5, 4], focused ? 1.8 : 1.15);
+      drawArenaSeg(at.stopPrice, bearInk, `${prefix} SL${at.trailingActive ? " (TRAIL)" : ""}`, [6, 3], focused ? 1.6 : 1.1);
+      drawArenaSeg(at.takeProfitPrice, bullInk, `${prefix} TP`, [5, 3], focused ? 1.6 : 1.1);
       if (focused && at.liquidationPrice > 0 && at.liquidationPrice < at.entryPrice * 5) {
-        drawArenaSeg(at.liquidationPrice, "#F59E0B", "AI LIQ", [2, 3], 1.2);
+        drawArenaSeg(at.liquidationPrice, amberInk, "AI LIQ", [2, 3], 1.2);
       }
       if (focused && at.exitPrice && at.exitPrice > 0) {
-        drawArenaSeg(at.exitPrice, "#E2E8F0", `EXIT (${at.status})`, [3, 2], 1.4);
+        drawArenaSeg(at.exitPrice, themeTokens.textPrimary, `EXIT (${at.status})`, [3, 2], 1.4);
       }
     }
 
@@ -1329,9 +1360,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       const cy = Math.round(priceToY(lastClosed.close)) + 0.5;
       if (cy >= padTop && cy <= padTop + priceHeight) {
         const up = lastClosed.close >= lastClosed.open;
-        const pillColor = up ? "#10B981" : "#F43F5E";
+        const pillColor = up ? bullMain : bearMain;
         ctx.save();
-        ctx.strokeStyle = up ? "rgba(16, 185, 129, 0.75)" : "rgba(244, 63, 94, 0.75)";
+        ctx.strokeStyle = pillColor;
         ctx.lineWidth = 1.1;
         ctx.setLineDash([4, 4]);
         ctx.beginPath();
@@ -1343,7 +1374,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         // Highlighted Right-Axis Price Pill
         ctx.fillStyle = pillColor;
         ctx.fillRect(padLeft + plotW + 2, cy - 9, W - (padLeft + plotW) - 5, 18);
-        ctx.fillStyle = "#080C10";
+        ctx.fillStyle = pickAccessibleInk(pillColor, "#FFFFFF", "#080C10");
         ctx.font = "bold 10.5px ui-monospace, SFMono-Regular, Menlo, monospace";
         ctx.textAlign = "left";
         ctx.fillText(fmtPrice(lastClosed.close), padLeft + plotW + 6, cy + 3.5);
@@ -1363,7 +1394,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       const isBull = (snapshot.mlForecast.bullishProbPct ?? 50) >= 50;
       const coneFill = isBull ? "rgba(56, 189, 248, 0.12)" : "rgba(244, 63, 94, 0.12)";
       const coneStroke = isBull ? "rgba(56, 189, 248, 0.65)" : "rgba(244, 63, 94, 0.65)";
-      const midStroke = isBull ? "#38BDF8" : "#FB7185";
+      const midStroke = isBull ? neutralPillInk : bearInk;
 
       const upperPts: Array<{ x: number; y: number }> = [{ x: lastCandleX, y: lastCandleY }];
       const lowerPts: Array<{ x: number; y: number }> = [{ x: lastCandleX, y: lastCandleY }];
@@ -1423,7 +1454,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.fill();
 
         ctx.font = "bold 9px ui-monospace, SFMono-Regular, Menlo, monospace";
-        ctx.fillStyle = "#94A3B8";
+        ctx.fillStyle = themeTokens.textMuted;
         ctx.textAlign = "center";
         // Place horizon ticks cleanly below the dot so they never collide with the +12b badge above
         const tickY = Math.min(padTop + priceHeight - 4, pt.y + 13);
@@ -1438,13 +1469,13 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           const bx = Math.min(padLeft + plotW - tw / 2 - 6, Math.max(padLeft + tw / 2 + 6, pt.x));
           const by = Math.max(padTop + 14, Math.min(pt.y - 26, upperY - 14));
 
-          ctx.fillStyle = "rgba(11, 15, 20, 0.94)";
+          ctx.fillStyle = labelBoxBg;
           ctx.fillRect(bx - tw / 2 - 6, by - 9, tw + 12, 18);
           ctx.strokeStyle = coneStroke;
           ctx.lineWidth = 1;
           ctx.strokeRect(bx - tw / 2 - 6, by - 9, tw + 12, 18);
 
-          ctx.fillStyle = isBull ? "#38BDF8" : "#FB7185";
+          ctx.fillStyle = midStroke;
           ctx.textAlign = "center";
           ctx.fillText(badgeText, bx, by + 3.5);
         }
@@ -1466,7 +1497,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       ctx.save();
       if (d.type === "hline") {
         const clampedY = Math.max(padTop, Math.min(padTop + priceHeight, y1));
-        ctx.strokeStyle = isSelected ? "#FBBF24" : "#38BDF8";
+        const hColor = isSelected ? amberInk : neutralPillInk;
+        ctx.strokeStyle = hColor;
         ctx.lineWidth = isSelected ? 2 : 1.4;
         ctx.setLineDash(isDraft ? [4, 3] : [6, 3]);
         ctx.beginPath();
@@ -1475,14 +1507,14 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.stroke();
 
         // Price tag on right axis
-        ctx.fillStyle = isSelected ? "#FBBF24" : "#38BDF8";
+        ctx.fillStyle = hColor;
         ctx.fillRect(padLeft + plotW + 2, clampedY - 8, W - (padLeft + plotW) - 5, 16);
-        ctx.fillStyle = "#080C10";
+        ctx.fillStyle = pickAccessibleInk(hColor, "#FFFFFF", "#080C10");
         ctx.font = "bold 10px ui-monospace, SFMono-Regular, Menlo, monospace";
         ctx.textAlign = "left";
         ctx.fillText(fmtPrice(d.p1.price), padLeft + plotW + 6, clampedY + 3.5);
       } else if (d.type === "trendline") {
-        ctx.strokeStyle = isSelected ? "#FBBF24" : "#E2E8F0";
+        ctx.strokeStyle = isSelected ? amberInk : themeTokens.textPrimary;
         ctx.lineWidth = isSelected ? 2.2 : 1.6;
         if (isDraft) ctx.setLineDash([4, 3]);
         ctx.beginPath();
@@ -1491,7 +1523,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.stroke();
 
         if (isSelected || isDraft) {
-          ctx.fillStyle = "#FBBF24";
+          ctx.fillStyle = amberInk;
           ctx.beginPath();
           ctx.arc(x1, y1, 3.5, 0, Math.PI * 2);
           ctx.arc(x2, y2, 3.5, 0, Math.PI * 2);
@@ -1504,7 +1536,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         const rh = Math.max(4, Math.abs(y2 - y1));
         ctx.fillStyle = isSelected ? "rgba(251, 191, 36, 0.16)" : "rgba(56, 189, 248, 0.13)";
         ctx.fillRect(rx, ry, rw, rh);
-        ctx.strokeStyle = isSelected ? "#FBBF24" : "#38BDF8";
+        ctx.strokeStyle = isSelected ? amberInk : neutralPillInk;
         ctx.lineWidth = isSelected ? 1.8 : 1.1;
         ctx.strokeRect(rx, ry, rw, rh);
       } else if (d.type === "measure") {
@@ -1517,7 +1549,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         const up = priceDiff >= 0;
         ctx.fillStyle = up ? "rgba(16, 185, 129, 0.16)" : "rgba(244, 63, 94, 0.16)";
         ctx.fillRect(rx, ry, rw, rh);
-        ctx.strokeStyle = up ? "#10B981" : "#F43F5E";
+        ctx.strokeStyle = up ? bullMain : bearMain;
         ctx.lineWidth = 1.2;
         ctx.strokeRect(rx, ry, rw, rh);
 
@@ -1527,9 +1559,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         const tw = ctx.measureText(label).width;
         const lx = rx + rw / 2;
         const ly = ry + rh / 2;
-        ctx.fillStyle = "rgba(11, 15, 20, 0.92)";
+        ctx.fillStyle = labelBoxBg;
         ctx.fillRect(lx - tw / 2 - 5, ly - 8, tw + 10, 16);
-        ctx.fillStyle = up ? "#6EE7B7" : "#FDA4AF";
+        ctx.fillStyle = up ? bullInk : bearInk;
         ctx.textAlign = "center";
         ctx.fillText(label, lx, ly + 3.5);
       }
@@ -1551,14 +1583,14 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       const rsiTop = padTop + priceHeight + rsiGap;
       const rsiToY = (r: number) => rsiTop + ((100 - r) / 100) * rsiHeight;
 
-      ctx.strokeStyle = "#1E293B";
+      ctx.strokeStyle = rsiBorder;
       ctx.lineWidth = 1;
       ctx.strokeRect(padLeft, rsiTop, plotW, rsiHeight);
 
       for (const lvl of [70, 50, 30]) {
         const y = Math.round(rsiToY(lvl)) + 0.5;
         ctx.save();
-        ctx.strokeStyle = lvl === 50 ? "#182130" : "rgba(148, 163, 184, 0.25)";
+        ctx.strokeStyle = lvl === 50 ? rsiMid : "rgba(148, 163, 184, 0.28)";
         ctx.setLineDash(lvl === 50 ? [] : [3, 3]);
         ctx.beginPath();
         ctx.moveTo(padLeft, y);
@@ -1566,13 +1598,13 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.stroke();
         ctx.restore();
 
-        ctx.fillStyle = "#7D8CA3";
+        ctx.fillStyle = themeTokens.chartAxisText;
         ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
         ctx.textAlign = "left";
         ctx.fillText(String(lvl), padLeft + plotW + 6, y + 3);
       }
 
-      ctx.strokeStyle = "#38BDF8";
+      ctx.strokeStyle = neutralPillInk;
       ctx.lineWidth = 1.4;
       ctx.beginPath();
       for (let i = startIdx; i < endIdx; i++) {
@@ -1589,7 +1621,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         const y1 = rsiToY(div.rsiStart);
         const x2 = Math.min(padLeft + plotW, idxToX(div.index));
         const y2 = rsiToY(div.rsiEnd);
-        ctx.strokeStyle = div.direction === "BULLISH" ? "#10B981" : "#F43F5E";
+        ctx.strokeStyle = div.direction === "BULLISH" ? bullMain : bearMain;
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(x1, y1);
@@ -1597,7 +1629,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.stroke();
       }
 
-      ctx.fillStyle = "#94A3B8";
+      ctx.fillStyle = themeTokens.textMuted;
       ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
       ctx.textAlign = "left";
       ctx.fillText("RSI(14) + Causal Divergences", padLeft + 6, rsiTop + 12);
@@ -1605,7 +1637,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
     // 18. Bottom UTC Time Axis
     const timeY = H - 9;
-    ctx.fillStyle = "#6E7E95";
+    ctx.fillStyle = themeTokens.chartAxisText;
     ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
     const labelCount = Math.min(6, Math.max(3, Math.floor(plotW / 125)));
     const spanSec = slice[count - 1].time - slice[0].time;
@@ -1645,9 +1677,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       ctx.stroke();
       ctx.restore();
 
-      ctx.fillStyle = "#334155";
+      ctx.fillStyle = themeTokens.bgElevated;
       ctx.fillRect(padLeft + plotW + 2, y - 8, W - (padLeft + plotW) - 5, 16);
-      ctx.fillStyle = "#F8FAFC";
+      ctx.fillStyle = themeTokens.textPrimary;
       ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
       ctx.textAlign = "left";
       ctx.fillText(fmtPrice(hoverPrice), padLeft + plotW + 6, y + 3.5);
@@ -1686,6 +1718,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     draftPreview,
     selectedDrawingId,
     timeToX,
+    themeTokens,
   ]);
 
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -1861,17 +1894,17 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
   return (
     <section
-      className="rounded-xl border border-[#2F2A24] bg-[#1A1816] overflow-hidden scroll-mb-16"
+      className="rounded-xl border border-rm-border bg-rm-surface overflow-hidden scroll-mb-16"
       data-testid="candlestick-chart-section"
     >
       {/* 1-Click Layer Presets Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2F2A24] bg-[#161412] px-4 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rm-border bg-rm-sidebar px-4 py-2">
         <div
           className="flex flex-wrap items-center gap-1.5"
           role="group"
           aria-label={isFa ? "پیش‌تنظیم لایه‌های نمودار" : "Chart layer presets"}
         >
-          <span className="text-[11px] font-medium text-[#847A6C] me-1">
+          <span className="text-[11px] font-medium text-rm-subtle me-1">
             {isFa ? "چیدمان:" : "Preset:"}
           </span>
           {(
@@ -1890,8 +1923,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               data-testid={`chart-preset-${p.id}`}
               className={`rounded-md border px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
                 activePreset === p.id
-                  ? "border-[#D4A44A]/70 bg-[#D4A44A]/15 text-[#E2B862]"
-                  : "border-[#2F2A24] bg-[#121110] text-[#A69B8A] hover:text-[#F2ECE1]"
+                  ? "border-rm-accent/70 bg-rm-accent/15 text-rm-accent-hover"
+                  : "border-rm-border bg-rm-canvas text-rm-muted hover:text-rm-ink"
               }`}
             >
               {isFa ? p.labelFa : p.labelEn}
@@ -1905,7 +1938,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               type="button"
               data-testid="clear-arena-focus-btn"
               onClick={onClearArenaHighlight}
-              className="rounded border border-[#D4A44A]/60 bg-[#D4A44A]/20 px-2 py-0.5 text-[11px] text-[#E2B862] hover:bg-[#D4A44A]/30 mr-1 whitespace-nowrap"
+              className="rounded border border-rm-accent/60 bg-rm-accent/20 px-2 py-0.5 text-[11px] text-rm-accent-hover hover:bg-rm-accent/30 mr-1 whitespace-nowrap"
             >
               {isFa
                 ? `لغو تمرکز معامله AI (${highlightedArenaTrade.side} ${highlightedArenaTrade.symbol})`
@@ -1915,7 +1948,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             <button
               type="button"
               onClick={onClearAuditHighlight}
-              className="rounded border border-[#D18A3B]/50 bg-[#D18A3B]/15 px-2 py-0.5 text-[11px] text-[#E5B87A] hover:bg-[#D18A3B]/25 mr-1 whitespace-nowrap"
+              className="rounded border border-rm-amber/50 bg-rm-amber/15 px-2 py-0.5 text-[11px] text-rm-amber-ink hover:bg-rm-amber/25 mr-1 whitespace-nowrap"
             >
               {isFa
                 ? `لغو تمرکز ممیزی (#${highlightedAuditSignal.barIndex})`
@@ -1926,7 +1959,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               type="button"
               data-testid="return-unified-verdict-btn"
               onClick={onClearAlertHighlight}
-              className="rounded border border-[#D4A44A]/50 bg-[#D4A44A]/15 px-2 py-0.5 text-[11px] text-[#E2B862] hover:bg-[#D4A44A]/25 mr-1 whitespace-nowrap"
+              className="rounded border border-rm-accent/50 bg-rm-accent/15 px-2 py-0.5 text-[11px] text-rm-accent-hover hover:bg-rm-accent/25 mr-1 whitespace-nowrap"
             >
               {isFa
                 ? `نمایش: ${highlightedAlert.setupName} · بازگشت به برآیند`
@@ -1935,7 +1968,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           ) : (tradeLevels && tradeLevels.action !== "HOLD") || (unifiedVerdict && unifiedVerdict.direction !== "NEUTRAL") ? (
             <span
               data-testid="plotting-source-badge"
-              className="rounded border border-[#2F2A24] bg-[#121110] px-2 py-0.5 text-[10.5px] text-[#A69B8A] mr-1 whitespace-nowrap"
+              className="rounded border border-rm-border bg-rm-canvas px-2 py-0.5 text-[10.5px] text-rm-muted mr-1 whitespace-nowrap"
             >
               {isFa
                 ? showLevels
@@ -1953,8 +1986,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               data-testid="toggle-arena-overlay-btn"
               className={`rounded border px-2 py-0.5 text-[10.5px] mr-1 whitespace-nowrap transition-colors ${
                 showArenaOverlay
-                  ? "border-[#D4A44A]/50 bg-[#D4A44A]/15 text-[#E2B862]"
-                  : "border-[#2F2A24] bg-[#121110] text-[#847A6C] hover:text-[#F2ECE1]"
+                  ? "border-rm-accent/50 bg-rm-accent/15 text-rm-accent-hover"
+                  : "border-rm-border bg-rm-canvas text-rm-subtle hover:text-rm-ink"
               }`}
             >
               {isFa ? "لایه قهرمان AI" : "AI Champ"}
@@ -1965,7 +1998,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             onClick={() => setVisibleCount((c) => Math.max(35, c - 20))}
             title={isFa ? "بزرگ‌نمایی" : "Zoom in"}
             aria-label="Zoom in"
-            className="rounded-md border border-[#2F2A24] bg-[#121110] p-1 text-[#A69B8A] hover:border-[#3D362E] hover:text-[#F2ECE1]"
+            className="rounded-md border border-rm-border bg-rm-canvas p-1 text-rm-muted hover:border-rm-border-strong hover:text-rm-ink"
           >
             <ZoomIn className="h-3.5 w-3.5" />
           </button>
@@ -1974,7 +2007,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             onClick={() => setVisibleCount((c) => Math.min(totalBars, c + 25))}
             title={isFa ? "کوچک‌نمایی" : "Zoom out"}
             aria-label="Zoom out"
-            className="rounded-md border border-[#2F2A24] bg-[#121110] p-1 text-[#A69B8A] hover:border-[#3D362E] hover:text-[#F2ECE1]"
+            className="rounded-md border border-rm-border bg-rm-canvas p-1 text-rm-muted hover:border-rm-border-strong hover:text-rm-ink"
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
@@ -1982,7 +2015,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       </div>
 
       {/* Granular Overlay Toggles */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-[#2F2A24] px-4 py-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-rm-border px-4 py-1.5">
         {[
           {
             id: "trade-levels",
@@ -2059,8 +2092,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             aria-pressed={item.active}
             className={`rounded-md border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
               item.active
-                ? "border-[#D4A44A]/60 bg-[#D4A44A]/15 text-[#E2B862]"
-                : "border-[#2F2A24] bg-[#141210] text-[#847A6C] hover:border-[#3D362E] hover:text-[#F2ECE1]"
+                ? "border-rm-accent/60 bg-rm-accent/15 text-rm-accent-hover"
+                : "border-rm-border bg-rm-header text-rm-subtle hover:border-rm-border-strong hover:text-rm-ink"
             }`}
           >
             {item.label}
@@ -2072,25 +2105,25 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       {activeBar && (
         <div
           dir="ltr"
-          className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2F2A24]/80 bg-[#141210] px-4 py-1.5 text-xs font-mono tabular-nums text-[#847A6C]"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-rm-border/80 bg-rm-header px-4 py-1.5 text-xs font-mono tabular-nums text-rm-subtle"
         >
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-            <span className="text-[#F2ECE1] font-semibold">
+            <span className="text-rm-ink font-semibold">
               {snapshot.symbol} · {snapshot.timeframe.toUpperCase()}
             </span>
             <span>UTC {fmtTime(activeBar.time, true)}</span>
             <span>O {fmtPrice(activeBar.open)}</span>
             <span>H {fmtPrice(activeBar.high)}</span>
             <span>L {fmtPrice(activeBar.low)}</span>
-            <span className={activeBar.close >= activeBar.open ? "text-[#2F9E7F]" : "text-[#C85A4E]"}>
+            <span className={activeBar.close >= activeBar.open ? "text-rm-jade" : "text-rm-crimson"}>
               C {fmtPrice(activeBar.close)}
             </span>
-            <span className={barPctChange >= 0 ? "text-[#2F9E7F]" : "text-[#C85A4E]"}>
+            <span className={barPctChange >= 0 ? "text-rm-jade" : "text-rm-crimson"}>
               ({barPctChange >= 0 ? "+" : ""}
               {barPctChange.toFixed(2)}%)
             </span>
           </div>
-          <div className="hidden sm:flex items-center gap-2 text-[11px] text-[#847A6C]">
+          <div className="hidden sm:flex items-center gap-2 text-[11px] text-rm-subtle">
             <span>EMA20 {activeEma20 ? fmtPrice(activeEma20) : "—"}</span>
             <span>·</span>
             <span>RSI {Number.isFinite(activeRsi) ? activeRsi.toFixed(1) : "—"}</span>
@@ -2101,7 +2134,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       )}
 
       {/* High-DPI Canvas + Floating Bottom Corner Controls */}
-      <div ref={containerRef} dir="ltr" className="relative w-full select-none bg-[#121110]">
+      <div ref={containerRef} dir="ltr" className="relative w-full select-none bg-rm-canvas">
         <canvas
           ref={canvasRef}
           data-testid="candlestick-canvas"
@@ -2125,7 +2158,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
         {/* Active Drawing Prompt Pill (top-left inside canvas when tool active) */}
         {activeTool !== "none" && activeToolMeta && (
-          <div className="absolute top-2.5 left-3 z-10 flex items-center gap-2 rounded-md border border-[#D4A44A]/50 bg-[#141210]/95 px-2.5 py-1 text-[11px] text-[#E2B862] shadow-sm">
+          <div className="absolute top-2.5 left-3 z-10 flex items-center gap-2 rounded-md border border-rm-accent/50 bg-rm-header/95 px-2.5 py-1 text-[11px] text-rm-accent-hover shadow-sm">
             {activeToolMeta.icon}
             <span>
               {isFa ? activeToolMeta.labelFa : activeToolMeta.labelEn}
@@ -2157,7 +2190,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                   setSelectedDrawingId(null);
                 }}
                 aria-label="Delete selected drawing"
-                className="rounded bg-[#C85A4E]/20 px-1.5 py-0.5 text-[#E59288] hover:bg-[#C85A4E]/35"
+                className="rounded bg-rm-crimson/20 px-1.5 py-0.5 text-rm-crimson-ink hover:bg-rm-crimson/35"
               >
                 <Trash2 className="h-3 w-3" />
               </button>
@@ -2170,7 +2203,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                 setDraftPreview(null);
               }}
               aria-label="Exit drawing tool"
-              className="text-[#847A6C] hover:text-[#F2ECE1]"
+              className="text-rm-subtle hover:text-rm-ink"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -2188,8 +2221,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               title={isFa ? "ابزار ترسیم" : "Draw tools"}
               className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium backdrop-blur-xs transition-colors ${
                 activeTool !== "none" || drawMenuOpen
-                  ? "border-[#D4A44A]/70 bg-[#D4A44A]/20 text-[#E2B862]"
-                  : "border-[#2F2A24] bg-[#141210]/90 text-[#A69B8A] hover:border-[#3D362E] hover:text-[#F2ECE1]"
+                  ? "border-rm-accent/70 bg-rm-accent/20 text-rm-accent-hover"
+                  : "border-rm-border bg-rm-header/90 text-rm-muted hover:border-rm-border-strong hover:text-rm-ink"
               }`}
             >
               <Pencil className="h-3.5 w-3.5" />
@@ -2199,7 +2232,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             {drawMenuOpen && (
               <div
                 data-testid="chart-draw-popover"
-                className="absolute top-8 right-0 w-48 rounded-md border border-[#2F2A24] bg-[#141210] p-1 shadow-xl space-y-0.5"
+                className="absolute top-8 right-0 w-48 rounded-md border border-rm-border bg-rm-header p-1 shadow-xl space-y-0.5"
               >
                 {toolItems.map((tool) => (
                   <button
@@ -2214,8 +2247,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                     }}
                     className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] transition-colors ${
                       activeTool === tool.id
-                        ? "bg-[#D4A44A]/20 text-[#E2B862]"
-                        : "text-[#A69B8A] hover:bg-[#221F1C] hover:text-[#F2ECE1]"
+                        ? "bg-rm-accent/20 text-rm-accent-hover"
+                        : "text-rm-muted hover:bg-rm-elevated hover:text-rm-ink"
                     }`}
                   >
                     {tool.icon}
@@ -2233,7 +2266,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             disabled={undoStack.length === 0}
             aria-label={isFa ? "بازگردانی ترسیم (Ctrl+Z)" : "Undo drawing (Ctrl+Z)"}
             title={isFa ? "بازگردانی (Ctrl+Z)" : "Undo (Ctrl+Z)"}
-            className="inline-flex items-center gap-1 rounded-md border border-[#2F2A24] bg-[#141210]/90 px-2 py-1 text-[11px] text-[#A69B8A] hover:border-[#3D362E] hover:text-[#F2ECE1] disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-md border border-rm-border bg-rm-header/90 px-2 py-1 text-[11px] text-rm-muted hover:border-rm-border-strong hover:text-rm-ink disabled:opacity-40"
           >
             <Undo2 className="h-3.5 w-3.5" />
           </button>
@@ -2245,7 +2278,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             disabled={drawings.length === 0}
             aria-label={isFa ? "پاک کردن همه ترسیم‌ها" : "Clear drawings"}
             title={isFa ? "پاک کردن ترسیم‌ها" : "Clear drawings"}
-            className="inline-flex items-center gap-1 rounded-md border border-[#2F2A24] bg-[#141210]/90 px-2 py-1 text-[11px] text-[#A69B8A] hover:border-[#C85A4E]/60 hover:text-[#E59288] disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-md border border-rm-border bg-rm-header/90 px-2 py-1 text-[11px] text-rm-muted hover:border-rm-crimson/60 hover:text-rm-crimson-ink disabled:opacity-40"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -2258,7 +2291,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           onClick={resetView}
           aria-label={isFa ? "بازنشانی نمای نمودار" : "Reset chart view"}
           title={isFa ? "بازنشانی نما" : "Reset View"}
-          className="absolute bottom-8 right-24 z-20 inline-flex items-center gap-1.5 rounded-md border border-[#2F2A24] bg-[#141210]/90 px-2.5 py-1 text-[11px] font-medium text-[#F2ECE1] hover:border-[#D4A44A]/60 hover:text-[#E2B862] backdrop-blur-xs transition-colors"
+          className="absolute bottom-8 right-24 z-20 inline-flex items-center gap-1.5 rounded-md border border-rm-border bg-rm-header/90 px-2.5 py-1 text-[11px] font-medium text-rm-ink hover:border-rm-accent/60 hover:text-rm-accent-hover backdrop-blur-xs transition-colors"
         >
           <RotateCcw className="h-3.5 w-3.5" />
           <span>{isFa ? "بازنشانی نما" : "Reset View"}</span>
