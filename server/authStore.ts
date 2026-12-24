@@ -313,6 +313,11 @@ export class AuthAndSyncStore {
           databaseId && databaseId !== "(default)"
             ? fsMod.getFirestore(app, databaseId)
             : fsMod.getFirestore(app);
+        try {
+          dbInstance.settings({ ignoreUndefinedProperties: true });
+        } catch {
+          // Settings already applied by an earlier store instance.
+        }
         await dbInstance.collection("authConfig").doc("masterAdmin").get();
         this.db = dbInstance as unknown as FirestoreLike;
         this.backendMode = "firestore";
