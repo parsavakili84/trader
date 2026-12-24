@@ -428,6 +428,16 @@ export const AatCalibrationPanel: React.FC<AatCalibrationPanelProps> = ({
           </div>
         </div>
 
+        {resolvedCount < 10 && (
+          <div className="rounded border border-rm-amber/30 bg-rm-amber/10 px-3 py-2 text-xs text-rm-amber-ink flex items-center justify-between gap-2">
+            <span>
+              {isFa
+                ? `اخطار: نمونه کالیبراسیون کم (${resolvedCount}/10 پیش‌بینی حل‌شده).`
+                : `Calibration sample low (${resolvedCount}/10 resolved predictions).`}
+            </span>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3" role="radiogroup" aria-label={isFa ? "حالت کنترل یادگیری" : "Learning control mode"}>
           {modeOptions.map((opt) => {
             const active = draft.learningControlMode === opt.id;

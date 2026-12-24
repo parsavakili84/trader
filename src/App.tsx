@@ -2414,6 +2414,15 @@ export const App: React.FC = () => {
             )}
           </section>
 
+          {/* Data Disclosure Notice */}
+          <div className="rounded border border-rm-border/80 bg-rm-surface/60 px-3 py-2 text-[11px] text-rm-muted flex items-center justify-between gap-2">
+            <span>
+              {isFa
+                ? "توجه: پروفایل حجم (POC/VAH/VAL) تقریب مشتق‌شده از کندل‌های OHLCV است و داده‌های صرافی (Tape) نیست."
+                : "Note: Volume Profile (POC/VAH/VAL) is an OHLCV-derived approximation, not exchange tape."}
+            </span>
+          </div>
+
           {/* Sub-navigation bar when inside "تحلیل و ابزارها" */}
           {isToolsTabActive && (
             <div
