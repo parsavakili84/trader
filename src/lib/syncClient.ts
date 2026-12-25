@@ -37,7 +37,7 @@ export interface CloudUserPreferences {
   notifSettings: NotificationSettings;
 }
 
-const VALID_TABS: WorkspaceTab[] = ["overview", "arena", "ai_history", "smc_macro", "research"];
+const VALID_TABS: WorkspaceTab[] = ["overview", "aat", "fvg", "arena", "ai_history", "smc_macro", "research"];
 const VALID_PRESETS: UserConfig["watchlistPreset"][] = ["gold_focus", "crypto_majors", "custom"];
 const VALID_PROFILES: UserConfig["timeframeProfile"][] = ["swing", "intraday", "position"];
 const VALID_PAPER_STATUS = new Set<PaperTradeStatus>([

@@ -56,9 +56,15 @@ import {
   type ArenaTradeSide,
   type ArenaTradeStatus,
 } from "./arenaTypes";
+import { evaluatePureFvgStrategy } from "./fvgBotStrategy";
 import type { MarketRegime, OhlcBar, Timeframe } from "./types";
 
 export const AAT_ARENA_AGENT_ID = "agent_aat_calibrated";
+export const FVG_ARENA_AGENT_ID = "agent_fvg_only";
+
+function isRuleBasedArenaAgent(agentId: string): boolean {
+  return agentId === AAT_ARENA_AGENT_ID || agentId === FVG_ARENA_AGENT_ID;
+}
 
 export type ArenaAatEvaluator = (params: {
   symbol: string;
@@ -163,6 +169,20 @@ export const DEFAULT_ARENA_GENOMES: ArenaGenome[] = [
     entropyCoef: 0,
     lossAversion: 2.0,
     minActionConfidence: 0.52,
+    mutationRate: 0,
+    mutationStd: 0,
+  },
+  {
+    id: FVG_ARENA_AGENT_ID,
+    name: "FVG Pure Sniper",
+    nameFa: "ربات اختصاصی FVG",
+    styleTag: "FVG_ONLY",
+    riskMultiplier: 1.0,
+    leverageCapRatio: 0.67,
+    ruinVetoThreshold: 0.5,
+    entropyCoef: 0,
+    lossAversion: 1.8,
+    minActionConfidence: 0.55,
     mutationRate: 0,
     mutationStd: 0,
   },
@@ -636,7 +656,7 @@ export class TradingArenaEngine {
     this.championId = DEFAULT_ARENA_GENOMES[0].id;
     this.brains = new Map();
     this.agents = DEFAULT_ARENA_GENOMES.map((g, idx) => {
-      if (g.id !== AAT_ARENA_AGENT_ID) {
+      if (!isRuleBasedArenaAgent(g.id)) {
         this.brains.set(g.id, new ArenaNeuralBrain(20260101 + idx * 7919));
       }
       return createFreshAgentState(g, this.config.initialCapitalUsd, 1, idx === 0);
@@ -841,7 +861,7 @@ export class TradingArenaEngine {
       }
     }
 
-    if (agent.id !== AAT_ARENA_AGENT_ID) {
+    if (!isRuleBasedArenaAgent(agent.id)) {
       const tr: PerTransition = {
         seq: expandEntrySeq,
         hidden: pos.entryHidden,
@@ -959,9 +979,9 @@ export class TradingArenaEngine {
       const atr = Math.max(lastBar.close * 0.0008, prep.indicators.atr14[lastIdx] ?? lastBar.close * 0.005);
 
       for (const agent of this.agents) {
-        const isAat = agent.id === AAT_ARENA_AGENT_ID;
+        const isRule = isRuleBasedArenaAgent(agent.id);
         const brain = this.brains.get(agent.id);
-        if (!brain && !isAat) continue;
+        if (!brain && !isRule) continue;
 
         for (let pIdx = agent.openPositions.length - 1; pIdx >= 0; pIdx--) {
           const pos = agent.openPositions[pIdx];
@@ -1092,8 +1112,9 @@ export class TradingArenaEngine {
     for (const agent of this.agents) {
       if (agent.status === "BANKRUPT") continue;
       const isAat = agent.id === AAT_ARENA_AGENT_ID;
+      const isFvg = agent.id === FVG_ARENA_AGENT_ID;
       const brain = this.brains.get(agent.id);
-      if (!brain && !isAat) continue;
+      if (!brain && !isAat && !isFvg) continue;
 
       for (const { feed, prep } of preparedList) {
         const lastIdx = prep.bars.length - 1;
@@ -1340,6 +1361,268 @@ export class TradingArenaEngine {
               selectedStrategyId: aatEval.selectedStrategyId,
               proposedAction: aatEval.proposedAction,
             },
+          };
+          continue;
+        }
+
+        if (isFvg) {
+          const openPos = hasOpen ? agent.openPositions[existingIdx] : null;
+          const fvgEval = evaluatePureFvgStrategy({
+            bars: feed.bars,
+            openPosition: openPos
+              ? {
+                  side: openPos.side,
+                  entryPrice: openPos.entryPrice,
+                  stopPrice: openPos.stopPrice,
+                  unrealizedR: openPos.unrealizedR,
+                  partialTaken: openPos.partialTaken,
+                }
+              : null,
+          });
+
+          let fvgActionName: ArenaActionName = "HOLD";
+          let fvgDecisionNote = fvgEval.telemetry.reasonEn;
+          const cbMult =
+            agent.circuitBreaker === "DEFENSIVE" ? 0.35 : agent.circuitBreaker === "HALF_SIZE" ? 0.6 : 1.0;
+          const fvgLeverage =
+            agent.circuitBreaker === "DEFENSIVE"
+              ? 1.0
+              : Math.round(clamp(Math.min(2.0, this.config.maxLeverage * agent.genome.leverageCapRatio), 1.0, this.config.maxLeverage) * 100) / 100;
+          const fvgRiskPct = Math.round(clamp(1.0 * agent.genome.riskMultiplier * cbMult, 0.25, 1.5) * 100) / 100;
+
+          if (!hasOpen && canOpenMore && (fvgEval.action === "LONG" || fvgEval.action === "SHORT") && fvgEval.stopPrice !== null && fvgEval.takeProfitPrice !== null) {
+            const side: ArenaTradeSide = fvgEval.action;
+            const corrGroup = classifyCorrelationGroup(feed.symbol);
+            const effSign = effectiveExposureSign(feed.symbol, side);
+            let corrSizeMult = 1.0;
+            let corrBlockedReason: string | null = null;
+            if (this.config.correlationGuardEnabled) {
+              let sameFactorCount = 0;
+              let maxAbsCorrSame = 0;
+              for (const openP of agent.openPositions) {
+                const openGroup = openP.correlationGroup ?? classifyCorrelationGroup(openP.symbol);
+                const openEffSign = effectiveExposureSign(openP.symbol, openP.side);
+                if (openGroup === corrGroup && openEffSign === effSign && corrGroup !== "OTHER") {
+                  sameFactorCount += 1;
+                }
+                const otherFeed = preparedList.find((x) => x.feed.symbol === openP.symbol);
+                if (otherFeed) {
+                  const rCorr = computeRollingPearsonCorr(prep.bars, otherFeed.prep.bars, 30);
+                  const directionalCorr = rCorr * (openP.side === side ? 1 : -1);
+                  if (directionalCorr > maxAbsCorrSame) maxAbsCorrSame = directionalCorr;
+                }
+              }
+              if (sameFactorCount >= 2 || (corrGroup === "GOLD_SAFE_HAVEN" && sameFactorCount >= 1)) {
+                corrBlockedReason = `Correlation guard blocked FVG ${side} ${feed.symbol} (${corrGroup} exposure cap).`;
+              } else if (sameFactorCount === 1 || maxAbsCorrSame >= 0.72) {
+                corrSizeMult = 0.5;
+              }
+            }
+
+            if (corrBlockedReason) {
+              agent.correlationBlockedCount = (agent.correlationBlockedCount ?? 0) + 1;
+              agent.skippedLowQualityCount += 1;
+              fvgDecisionNote = corrBlockedReason;
+              fvgActionName = "HOLD";
+            } else {
+              const slipFactor = this.config.slippageBps / 10_000;
+              const entryPx =
+                side === "LONG"
+                  ? lastBar.close * (1 + slipFactor)
+                  : lastBar.close * (1 - slipFactor);
+              const rawSlDist = Math.abs(entryPx - fvgEval.stopPrice);
+              const slDist = Math.max(rawSlDist, entryPx * 0.0022);
+              const stopPrice = side === "LONG" ? entryPx - slDist : entryPx + slDist;
+              const rawTpDist = Math.abs(fvgEval.takeProfitPrice - entryPx);
+              const tpDist = Math.max(rawTpDist, slDist * 1.5);
+              const tpPrice = side === "LONG" ? entryPx + tpDist : entryPx - tpDist;
+              const riskUsdTarget = agent.equityUsd * ((fvgRiskPct * corrSizeMult) / 100);
+              const rawQty = riskUsdTarget / slDist;
+              const maxMarginAvailable = agent.cashUsd * 0.85;
+              const maxNotionalAllowed = maxMarginAvailable * fvgLeverage;
+              const cappedNotional = Math.min(rawQty * entryPx, maxNotionalAllowed);
+
+              if (cappedNotional >= Math.max(25, this.config.initialCapitalUsd * 0.015)) {
+                const qty = cappedNotional / entryPx;
+                const marginUsd = cappedNotional / fvgLeverage;
+                const entryFee = cappedNotional * (this.config.takerFeeBps / 10_000);
+                const liqPrice = computeLiquidationPrice(side, entryPx, fvgLeverage);
+                const rr = Math.round((tpDist / slDist) * 100) / 100;
+
+                agent.cashUsd = round2(Math.max(0, agent.cashUsd - marginUsd - entryFee));
+                agent.totalFeesUsd = round2(agent.totalFeesUsd + entryFee);
+
+                const tapped = fvgEval.telemetry.tappedZone;
+                const entryPos: ArenaPosition = {
+                  id: `ap_${agent.id}_${feed.symbol}_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+                  agentId: agent.id,
+                  symbol: feed.symbol,
+                  executionSymbol: feed.executionSymbol,
+                  venueUsed: feed.venueUsed,
+                  side,
+                  status: "OPEN",
+                  openedAtUtc: nowIso,
+                  openedBarTime: lastBar.time,
+                  closedAtUtc: null,
+                  entryPrice: roundPrice(entryPx),
+                  currentPrice: roundPrice(lastBar.close),
+                  exitPrice: null,
+                  quantity: Math.round(qty * 100000) / 100000,
+                  notionalUsd: round2(cappedNotional),
+                  marginUsd: round2(marginUsd),
+                  leverage: fvgLeverage,
+                  initialStopPrice: roundPrice(stopPrice),
+                  stopPrice: roundPrice(stopPrice),
+                  takeProfitPrice: roundPrice(tpPrice),
+                  liquidationPrice: liqPrice,
+                  riskUsd: round2(qty * slDist),
+                  feesPaidUsd: round2(entryFee),
+                  carryFeesUsd: 0,
+                  lastCarryChargedMs: nowMs,
+                  lastFundingRate8hPct: feed.micro?.fundingRate8hPct ?? null,
+                  correlationGroup: corrGroup,
+                  partialTaken: false,
+                  trailingActive: false,
+                  unrealizedPnlUsd: 0,
+                  unrealizedR: 0,
+                  realizedPnlUsd: round2(-entryFee),
+                  realizedR: 0,
+                  maxFavorableR: 0,
+                  maxAdverseR: 0,
+                  regimeAtEntry: prep.currentRegime,
+                  sessionAtEntry: session,
+                  entryConfidencePct: Math.round(fvgEval.confidence * 100),
+                  entryRuinProbPct: Math.round((1 - fvgEval.confidence) * 40),
+                  entryReason: tapped
+                    ? `Pure FVG ${tapped.direction} [${tapped.bottom}–${tapped.top}] CE ${tapped.ce} · ${tapped.displacementRatio.toFixed(2)}x · ${rr}R`
+                    : `Pure FVG ${side} · ${rr}R`,
+                  exitReason: null,
+                  entrySeqLastBar: [],
+                  entryHidden: [],
+                  entryActionIndex: side === "LONG" ? 2 : 4,
+                  entryLogProb: 0,
+                  entryExecParams: [0.5, 0.5, 0.5, 0.5],
+                  barsHeld: 0,
+                  lastUpdateBarTime: lastBar.time,
+                };
+                agent.openPositions.push(entryPos);
+                this.refreshAgentEquity(agent);
+                tradesOpened += 1;
+                this.dirty = true;
+                fvgActionName = side === "LONG" ? "OPEN_LONG_STD" : "OPEN_SHORT_STD";
+                fvgDecisionNote = fvgEval.telemetry.reasonEn;
+                this.emitEvent({
+                  tsUtc: nowIso,
+                  kind: "TRADE_OPEN",
+                  severity: side === "LONG" ? "BULLISH" : "BEARISH",
+                  agentId: agent.id,
+                  agentName: agent.genome.name,
+                  isChampion: agent.isChampion,
+                  symbol: feed.symbol,
+                  side,
+                  titleEn: `${agent.isChampion ? "Champion " : ""}${agent.genome.name} opened ${side} ${feed.symbol}`,
+                  titleFa: `${agent.isChampion ? "قهرمان " : ""}${agent.genome.nameFa}: ورود ${side === "LONG" ? "خرید" : "فروش"} ${feed.symbol}`,
+                  bodyEn: `Pure FVG Entry ${roundPrice(entryPx)} · SL ${roundPrice(stopPrice)} · TP ${roundPrice(tpPrice)} (${rr}R, ${fvgLeverage}x).`,
+                  bodyFa: `ورود اختصاصی FVG در ${roundPrice(entryPx)} · حد ضرر ${roundPrice(stopPrice)} · تارگت ${roundPrice(tpPrice)} (${rr}R).`,
+                });
+              } else {
+                fvgActionName = "HOLD";
+                fvgDecisionNote = "Insufficient free margin for FVG position allocation.";
+              }
+            }
+          } else if (hasOpen && fvgEval.action === "CLOSE") {
+            const seqZero = buildArenaSequenceTensor(prep, lastIdx, this.buildAccountContext(agent, feed.symbol));
+            const closed = this.closePositionInternal({
+              agent,
+              posIndex: existingIdx,
+              exitPriceRaw: lastBar.close,
+              status: "CLOSED_MANUAL_AI",
+              exitReason: fvgEval.telemetry.reasonEn,
+              nowIso,
+              currentSeq: seqZero,
+              currentHidden: new Float32Array(32),
+            });
+            if (closed) {
+              tradesClosed += 1;
+              fvgActionName = "CLOSE_POSITION";
+              fvgDecisionNote = fvgEval.telemetry.reasonEn;
+            }
+          } else if (hasOpen && fvgEval.action === "TRAIL_PARTIAL" && openPos && !openPos.partialTaken) {
+            fvgActionName = "TRAIL_PARTIAL_TP";
+            const closeQty = openPos.quantity * 0.5;
+            const releaseMargin = openPos.marginUsd * 0.5;
+            const exitFee = closeQty * lastBar.close * (this.config.takerFeeBps / 10_000);
+            const partPnl =
+              (openPos.side === "LONG"
+                ? lastBar.close - openPos.entryPrice
+                : openPos.entryPrice - lastBar.close) *
+                closeQty -
+              exitFee;
+            openPos.quantity = Math.round((openPos.quantity - closeQty) * 100000) / 100000;
+            openPos.marginUsd = round2(openPos.marginUsd - releaseMargin);
+            openPos.notionalUsd = round2(openPos.quantity * lastBar.close);
+            openPos.realizedPnlUsd = round2(openPos.realizedPnlUsd + partPnl);
+            openPos.feesPaidUsd = round2(openPos.feesPaidUsd + exitFee);
+            openPos.partialTaken = true;
+            openPos.trailingActive = true;
+            const newSl = fvgEval.stopPrice ?? openPos.entryPrice;
+            if (
+              (openPos.side === "LONG" && newSl > openPos.stopPrice) ||
+              (openPos.side === "SHORT" && newSl < openPos.stopPrice)
+            ) {
+              openPos.stopPrice = roundPrice(newSl);
+            }
+            agent.cashUsd = round2(agent.cashUsd + releaseMargin + partPnl);
+            agent.realizedPnlUsd = round2(agent.realizedPnlUsd + partPnl);
+            agent.totalFeesUsd = round2(agent.totalFeesUsd + exitFee);
+            this.dirty = true;
+            this.refreshAgentEquity(agent);
+            fvgDecisionNote = fvgEval.telemetry.reasonEn;
+          }
+
+          agent.lastInspection = {
+            lastSymbol: feed.symbol,
+            lastVenue: feed.venueUsed,
+            lastBarTime: lastBar.time,
+            lastAction: fvgActionName,
+            actionProbs: ARENA_ACTION_NAMES.map((name) => ({
+              action: name,
+              probPct: name === fvgActionName ? Math.round(fvgEval.confidence * 1000) / 10 : 0,
+              qMin: name === fvgActionName ? fvgEval.confidence : 0,
+            })),
+            learnedLeverage: fvgLeverage,
+            learnedRiskPct: fvgRiskPct,
+            learnedSlAtr: 0,
+            learnedTpR: fvgEval.riskRewardRatio ?? 2.2,
+            stateValue: fvgEval.confidence,
+            ruinRiskPct: Math.round((1 - fvgEval.confidence) * 400) / 10,
+            entropy: 0,
+            temporalAttention: new Array(8).fill(0.125),
+            topFeatures: [
+              {
+                index: 0,
+                label: `Active Bull FVGs`,
+                score: fvgEval.telemetry.activeBullishCount,
+              },
+              {
+                index: 1,
+                label: `Active Bear FVGs`,
+                score: fvgEval.telemetry.activeBearishCount,
+              },
+              {
+                index: 2,
+                label: `Gap Displacement (x)`,
+                score: fvgEval.telemetry.tappedZone?.displacementRatio ?? 0,
+              },
+              {
+                index: 3,
+                label: `FVG Gap Width (%)`,
+                score: fvgEval.telemetry.tappedZone?.gapPct ?? 0,
+              },
+            ],
+            lastDecisionNote: fvgDecisionNote,
+            updatedAtUtc: nowIso,
+            fvgTelemetry: fvgEval.telemetry,
           };
           continue;
         }
@@ -1624,7 +1907,7 @@ export class TradingArenaEngine {
       let trainedRlCount = 0;
       for (let i = 0; i < this.agents.length; i++) {
         const agent = this.agents[i];
-        if (agent.status === "BANKRUPT" || agent.id === AAT_ARENA_AGENT_ID) continue;
+        if (agent.status === "BANKRUPT" || isRuleBasedArenaAgent(agent.id)) continue;
         const brain = this.brains.get(agent.id);
         if (!brain) continue;
         const { indices, samples } = this.replay.sample(
@@ -1708,7 +1991,7 @@ export class TradingArenaEngine {
       const stride = Math.max(1, Math.floor((n - 70) / maxStepsPerFeed));
       const startIdx = Math.max(60, n - 1 - maxStepsPerFeed * stride - 12);
 
-      const rlAgents = this.agents.filter((a) => a.id !== AAT_ARENA_AGENT_ID && this.brains.has(a.id));
+      const rlAgents = this.agents.filter((a) => !isRuleBasedArenaAgent(a.id) && this.brains.has(a.id));
       for (let idx = startIdx; idx < n - 10; idx += stride) {
         const entryBar = prep.bars[idx];
         const atr = Math.max(entryBar.close * 0.0008, prep.indicators.atr14[idx] ?? entryBar.close * 0.005);
@@ -1879,7 +2162,7 @@ export class TradingArenaEngine {
       this.generationHistory.length = MAX_GEN_HISTORY;
     }
 
-    const rankedRl = ranked.filter((a) => a.id !== AAT_ARENA_AGENT_ID && this.brains.has(a.id));
+    const rankedRl = ranked.filter((a) => !isRuleBasedArenaAgent(a.id) && this.brains.has(a.id));
     const rlBest = rankedRl[0] ?? champion;
     const rlRunner = rankedRl[1] ?? rlBest;
     const champBrain = this.brains.get(rlBest.id)!;
@@ -1902,7 +2185,7 @@ export class TradingArenaEngine {
     this.agents = DEFAULT_ARENA_GENOMES.map((g, idx) => {
       const oldAgent = this.agents.find((a) => a.id === g.id);
       const isChamp = g.id === champion.id;
-      if (g.id === AAT_ARENA_AGENT_ID) {
+      if (isRuleBasedArenaAgent(g.id)) {
         const fresh = createFreshAgentState(g, this.config.initialCapitalUsd, nextGen, isChamp);
         fresh.bankruptciesCount = oldAgent?.bankruptciesCount ?? 0;
         return fresh;
@@ -1971,7 +2254,7 @@ export class TradingArenaEngine {
       this.replay = new PrioritizedReplayBuffer(512);
     }
     this.agents = DEFAULT_ARENA_GENOMES.map((g, idx) => {
-      if (g.id !== AAT_ARENA_AGENT_ID) {
+      if (!isRuleBasedArenaAgent(g.id)) {
         if (!keepBrains) {
           this.brains.set(g.id, new ArenaNeuralBrain(20260101 + idx * 7919));
         } else {
@@ -2092,7 +2375,7 @@ export class TradingArenaEngine {
     if (snap.weightsDoc && snap.weightsDoc.brains) {
       for (let i = 0; i < DEFAULT_ARENA_GENOMES.length; i++) {
         const g = DEFAULT_ARENA_GENOMES[i];
-        if (g.id === AAT_ARENA_AGENT_ID) continue;
+        if (isRuleBasedArenaAgent(g.id)) continue;
         const cp = snap.weightsDoc.brains[g.id];
         this.brains.set(g.id, ArenaNeuralBrain.deserialize(cp, 20260101 + i * 7919));
       }

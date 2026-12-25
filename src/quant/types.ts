@@ -466,7 +466,7 @@ export interface PersistedMultiYearMlModel {
   trainedAtUtc: string;
 }
 
-export type WorkspaceTab = "overview" | "aat" | "arena" | "ai_history" | "smc_macro" | "research";
+export type WorkspaceTab = "overview" | "aat" | "fvg" | "arena" | "ai_history" | "smc_macro" | "research";
 
 export interface UsdMacroEvent {
   id: string;

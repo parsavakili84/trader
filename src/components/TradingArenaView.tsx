@@ -51,6 +51,7 @@ const AGENT_COLORS: Record<string, string> = {
   agent_meanrev: "var(--accent-amber)",
   agent_guardian: "var(--text-muted)",
   agent_aat_calibrated: "var(--text-primary)",
+  agent_fvg_only: "var(--accent-fvg)",
 };
 
 const SESSION_LABELS: Record<ArenaSessionName, { en: string; fa: string }> = {
@@ -594,8 +595,8 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
             <h3 className="text-sm font-semibold text-rm-ink flex items-center gap-2">
               <Trophy className="h-4 w-4 text-rm-accent" />
               {isFa
-                ? `جدول رقابت ${arena.agents.length} مدل هوش مصنوعی و سیستم AAT`
-                : `${arena.agents.length}-Contender AI & Calibrated AAT Leaderboard`}
+                ? `جدول رقابت ${arena.agents.length} مدل (RL + AAT + FVG)`
+                : `${arena.agents.length}-Contender AI, AAT & FVG Leaderboard`}
             </h3>
             <span className="text-xs text-rm-muted">
               {isFa ? "برای بازرسی کلیک کنید" : "Click row to inspect"}
@@ -781,9 +782,17 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                     d={p.d}
                     fill="none"
                     stroke={p.color}
-                    strokeWidth={p.isChamp ? 2.4 : p.id === "agent_aat_calibrated" ? 2.0 : 1.5}
-                    strokeDasharray={p.id === "agent_aat_calibrated" && !p.isChamp ? "5 3" : undefined}
-                    opacity={p.isChamp || p.id === "agent_aat_calibrated" ? 1 : 0.78}
+                    strokeWidth={p.isChamp ? 2.4 : p.id === "agent_aat_calibrated" || p.id === "agent_fvg_only" ? 2.0 : 1.5}
+                    strokeDasharray={
+                      p.isChamp
+                        ? undefined
+                        : p.id === "agent_aat_calibrated"
+                          ? "5 3"
+                          : p.id === "agent_fvg_only"
+                            ? "2 2"
+                            : undefined
+                    }
+                    opacity={p.isChamp || p.id === "agent_aat_calibrated" || p.id === "agent_fvg_only" ? 1 : 0.78}
                   />
                 ))}
                 {/* Crosshair */}
@@ -870,9 +879,13 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                   ? isFa
                     ? "بازرس سیستم کالیبره‌شده ربات (AAT)"
                     : "Calibrated AAT System Inspector"
-                  : isFa
-                    ? "بازرس مغز شبکه عصبی"
-                    : "Neural Brain Inspector"}{" "}
+                  : selectedAgent.genome.styleTag === "FVG_ONLY"
+                    ? isFa
+                      ? "بازرس ربات اختصاصی FVG"
+                      : "Pure FVG Strategy Inspector"
+                    : isFa
+                      ? "بازرس مغز شبکه عصبی"
+                      : "Neural Brain Inspector"}{" "}
                 ·{" "}
                 <span style={{ color: AGENT_COLORS[selectedAgent.id] }}>
                   {isFa ? selectedAgent.genome.nameFa : selectedAgent.genome.name}
@@ -881,6 +894,12 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
               {selectedAgent.genome.styleTag === "AAT_SYSTEM" ? (
                 <p className="text-xs text-rm-muted mt-0.5 font-mono tabular-nums">
                   {isFa ? "اسپات 1x کالیبره‌شده · محافظه‌کاری غیرجهشی" : "1x Spot Calibrated Pipeline · Immune to RL Mutation"}
+                </p>
+              ) : selectedAgent.genome.styleTag === "FVG_ONLY" ? (
+                <p className="text-xs text-rm-muted mt-0.5">
+                  {isFa
+                    ? "فقط پرایس‌اکشن گپ ارزش منصفانه (FVG سه‌کندلی) · بدون اندیکاتور یا جهش شبکه عصبی"
+                    : "Pure 3-Candle Fair Value Gap Strategy · Zero Indicators · Zero RL Mutation"}
                 </p>
               ) : (
                 <p className="text-xs text-rm-muted mt-0.5 font-mono tabular-nums">
@@ -957,6 +976,80 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
               )}
             </div>
           )}
+
+          {selectedAgent.lastInspection?.fvgTelemetry && (() => {
+            const ft = selectedAgent.lastInspection.fvgTelemetry;
+            const sigTone =
+              ft.signal === "LONG"
+                ? "text-rm-jade"
+                : ft.signal === "SHORT"
+                  ? "text-rm-crimson"
+                  : ft.signal === "CLOSE" || ft.signal === "TRAIL_PARTIAL"
+                    ? "text-rm-amber-ink"
+                    : "text-rm-ink";
+            return (
+              <div
+                data-testid="arena-fvg-telemetry"
+                className="rounded-md border border-rm-border bg-rm-canvas p-3 space-y-2.5 text-xs"
+              >
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                  <div>
+                    <div className="text-[11px] text-rm-muted">{isFa ? "سیگنال FVG" : "FVG Signal"}</div>
+                    <div className={`font-mono font-semibold ${sigTone}`}>
+                      <span dir="ltr" className="inline-block">{ft.signal}</span>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-rm-muted">{isFa ? "تعداد FVG فعال" : "Active FVGs"}</div>
+                    <div className="font-mono tabular-nums text-rm-ink font-medium">
+                      <span dir="ltr" className="inline-block">
+                        <span className="text-rm-jade">{ft.activeBullishCount}↑</span> /{" "}
+                        <span className="text-rm-crimson">{ft.activeBearishCount}↓</span>
+                      </span>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-rm-muted">{isFa ? "محدوده FVG منتخب" : "Active Zone"}</div>
+                    <div className="font-mono tabular-nums text-rm-ink font-medium">
+                      <span dir="ltr" className="inline-block">
+                        {ft.tappedZone ? `${fmtPrice(ft.tappedZone.bottom)}–${fmtPrice(ft.tappedZone.top)}` : "—"}
+                      </span>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-rm-muted">{isFa ? "میانه CE (50%)" : "CE Midpoint"}</div>
+                    <div className="font-mono tabular-nums text-rm-ink font-medium">
+                      <span dir="ltr" className="inline-block">
+                        {ft.tappedZone ? fmtPrice(ft.tappedZone.ce) : "—"}
+                      </span>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-rm-muted">{isFa ? "قدرت / عرض گپ" : "Disp. / Width"}</div>
+                    <div className="font-mono tabular-nums text-rm-ink font-medium">
+                      <span dir="ltr" className="inline-block">
+                        {ft.tappedZone
+                          ? `${ft.tappedZone.displacementRatio.toFixed(2)}x · ${ft.tappedZone.gapPct.toFixed(2)}%`
+                          : "—"}
+                      </span>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-rm-muted">{isFa ? "SL / TP ساختاری" : "SL / TP"}</div>
+                    <div className="font-mono tabular-nums text-rm-ink font-medium">
+                      <span dir="ltr" className="inline-block">
+                        {ft.structuralStopPrice ? fmtPrice(ft.structuralStopPrice) : "—"} /{" "}
+                        {ft.targetPrice ? fmtPrice(ft.targetPrice) : "—"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <div className="border-t border-rm-border/60 pt-1.5 text-[11px] text-rm-body">
+                  {isFa ? ft.reasonFa : ft.reasonEn}
+                </div>
+              </div>
+            );
+          })()}
 
           {!selectedAgent.lastInspection ? (
             <p className="text-xs text-rm-muted py-4 text-center">

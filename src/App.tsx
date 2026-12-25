@@ -18,6 +18,7 @@ import {
   Bot,
   Trophy,
   Wrench,
+  Crosshair,
 } from "lucide-react";
 import { RadarBrandMark } from "./components/RadarBrandMark";
 import {
@@ -164,6 +165,9 @@ import { WatchlistRadarStrip } from "./components/WatchlistRadarStrip";
 import { MultiAssetQuantPanel } from "./components/MultiAssetQuantPanel";
 import { TradingArenaView } from "./components/TradingArenaView";
 import { AatDashboardView } from "./components/AatDashboardView";
+import { FvgBotView } from "./components/FvgBotView";
+import { UnifiedBotStatusStrip } from "./components/UnifiedBotStatusStrip";
+import { CrossBotAnalyticsPanel } from "./components/CrossBotAnalyticsPanel";
 import { AdvancedTechDrawer } from "./components/AdvancedTechDrawer";
 import { fetchAatStatus } from "./lib/aatApi";
 import type { AatStatusPayload } from "./aat/types";
@@ -176,6 +180,7 @@ import {
   type UiMode,
 } from "./lib/uxLabels";
 import { fetchArenaState } from "./lib/arenaApi";
+import { fetchFvgServerState, saveFvgServerConfig, type FvgStateDto } from "./lib/fvgApi";
 import type { ArenaChampionAdvisoryInfo } from "./components/ExecutiveDecisionBanner";
 import type { ArenaPosition, ArenaStatePayload } from "./quant/arenaTypes";
 import { ThemeSwitcherMenu } from "./components/ThemeSwitcherMenu";
@@ -193,7 +198,7 @@ const NOTIF_SETTINGS_KEY = "market_radar_notif_settings_v1";
 const LANG_STORAGE_KEY = "market_radar_lang_v1";
 const WORKSPACE_TAB_KEY = "market_radar_tab_v1";
 
-const VALID_WORKSPACE_TABS: WorkspaceTab[] = ["overview", "aat", "arena", "ai_history", "smc_macro", "research"];
+const VALID_WORKSPACE_TABS: WorkspaceTab[] = ["overview", "aat", "fvg", "arena", "ai_history", "smc_macro", "research"];
 
 const DEFAULT_NOTIF_SETTINGS: NotificationSettings = {
   minTier: "TIER_1_AND_2",
@@ -370,8 +375,11 @@ export const App: React.FC = () => {
   const [highlightedAuditRow, setHighlightedAuditRow] = useState<AuditedSignalRow | null>(null);
   const [highlightedArenaTrade, setHighlightedArenaTrade] = useState<ArenaPosition | null>(null);
   const [arenaState, setArenaState] = useState<ArenaStatePayload | null>(null);
+  const [fvgState, setFvgState] = useState<FvgStateDto | null>(null);
   const seenArenaEventIdsRef = useRef<Set<string>>(new Set());
   const arenaEventsInitializedRef = useRef(false);
+  const seenFvgEventIdsRef = useRef<Set<string>>(new Set());
+  const fvgEventsInitializedRef = useRef(false);
 
   // Gold Macro & USD Blackout state
   const [macro, setMacro] = useState<GoldMacroSnapshot | null>(null);
@@ -731,7 +739,46 @@ export const App: React.FC = () => {
     [dispatchNotification, lang]
   );
 
-  // Gentle 60s background poll for Arena Champion advisory badge + Notification Center events
+  // Sync FVG 24/7 server trigger & TP/SL events into Notification Center + audio chime
+  const ingestFvgState = useCallback(
+    (nextState: FvgStateDto) => {
+      setFvgState(nextState);
+      const events = nextState.recentEvents ?? [];
+      if (!fvgEventsInitializedRef.current) {
+        fvgEventsInitializedRef.current = true;
+        for (const ev of events) seenFvgEventIdsRef.current.add(ev.id);
+        return;
+      }
+      const unseen = events.filter((ev) => !seenFvgEventIdsRef.current.has(ev.id));
+      for (const ev of unseen.slice(0, 4).reverse()) {
+        seenFvgEventIdsRef.current.add(ev.id);
+        const kind: RadarNotificationItem["kind"] =
+          ev.severity === "BEARISH"
+            ? "BEARISH_WARNING"
+            : ev.severity === "BULLISH"
+              ? "BULLISH_WATCH"
+              : "MACRO_ALERT";
+        dispatchNotification({
+          kind,
+          title: lang === "fa" ? ev.titleFa : ev.titleEn,
+          body: lang === "fa" ? ev.bodyFa : ev.bodyEn,
+        });
+      }
+    },
+    [dispatchNotification, lang]
+  );
+
+  const handlePauseFvgAutoFromGuard = useCallback(() => {
+    void saveFvgServerConfig({ config: { autoPaperTrade: false }, flushNow: true })
+      .then((st) => {
+        ingestFvgState(st);
+      })
+      .catch(() => {
+        // silent fallback if offline
+      });
+  }, [ingestFvgState]);
+
+  // Gentle 60s background poll for Arena Champion advisory badge + FVG 24/7 trigger alerts
   useEffect(() => {
     if (!isAuthenticated) return;
     let active = true;
@@ -743,6 +790,13 @@ export const App: React.FC = () => {
         .catch(() => {
           // ignore silent background poll failure
         });
+      fetchFvgServerState()
+        .then((st) => {
+          if (active) ingestFvgState(st);
+        })
+        .catch(() => {
+          // ignore silent background poll failure
+        });
     };
     poll();
     const timer = window.setInterval(poll, 60_000);
@@ -750,7 +804,7 @@ export const App: React.FC = () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [isAuthenticated, ingestArenaState]);
+  }, [isAuthenticated, ingestArenaState, ingestFvgState]);
 
   const handleInspectArenaTradeOnChart = useCallback((trade: ArenaPosition) => {
     setHighlightedAlertId(null);
@@ -1830,7 +1884,7 @@ export const App: React.FC = () => {
   const regimeInfo = labelRegime(snapshot?.regime.current, lang);
 
   const topNavItems: Array<{
-    key: "overview" | "aat" | "arena" | "tools";
+    key: "overview" | "aat" | "fvg" | "arena" | "tools";
     testId: string;
     active: boolean;
     labelFa: string;
@@ -1865,6 +1919,20 @@ export const App: React.FC = () => {
       icon: <Bot className="h-4 w-4 shrink-0" />,
       onClick: () => {
         setActiveTab("aat");
+        setMobileNavOpen(false);
+      },
+    },
+    {
+      key: "fvg",
+      testId: "tab-fvg",
+      active: activeTab === "fvg",
+      labelFa: "ربات FVG",
+      labelEn: "FVG Bot",
+      descFa: "ورود، حد ضرر و تارگت FVG",
+      descEn: "Pure FVG entry, SL & TP",
+      icon: <Crosshair className="h-4 w-4 shrink-0" />,
+      onClick: () => {
+        setActiveTab("fvg");
         setMobileNavOpen(false);
       },
     },
@@ -1940,7 +2008,7 @@ export const App: React.FC = () => {
           </button>
         </div>
 
-        {/* 4 Clean Vertical Nav Items */}
+        {/* Main Vertical Nav Items */}
         <nav
           className="px-2.5 space-y-1"
           aria-label={isFa ? "بخش‌های اصلی" : "Main sections"}
@@ -2492,7 +2560,7 @@ export const App: React.FC = () => {
           )}
 
           {/* Loading skeleton */}
-          {!snapshot && activeTab !== "arena" && activeTab !== "aat" && (
+          {!snapshot && activeTab !== "arena" && activeTab !== "aat" && activeTab !== "fvg" && (
             <div className="rounded-lg border border-rm-border bg-rm-surface p-10 text-center text-sm text-rm-muted">
               {isFa
                 ? "در حال اجرای اسکن تکنیکال، مدل ML و داده‌های فاندامنتال طلا..."
@@ -2511,6 +2579,31 @@ export const App: React.FC = () => {
                 openDeskRequestNonce={aatDeskRequestNonce}
                 openCalibrationRequestNonce={aatCalibrationRequestNonce}
                 onOpenArena={() => setActiveTab("arena")}
+              />
+            </div>
+          )}
+
+          {/* TAB: STANDALONE FVG LIQUIDITY-VOID BOT */}
+          {activeTab === "fvg" && (
+            <div data-testid="workspace-fvg">
+              <FvgBotView
+                symbol={selectedSymbol}
+                timeframe={selectedTimeframe}
+                bars={snapshot?.bars ?? []}
+                availableSymbols={config.symbols}
+                onChangeSymbol={(sym) => {
+                  setSelectedSymbol(sym);
+                  setHighlightedAlertId(null);
+                  setHighlightedAuditRow(null);
+                  setHighlightedArenaTrade(null);
+                }}
+                onChangeTimeframe={(tf) => setSelectedTimeframe(tf)}
+                onRefreshData={() => void runScan()}
+                isRefreshing={scanning}
+                primaryVenue={config.primaryVenue}
+                dataMode={dataMode}
+                onFvgStateSync={ingestFvgState}
+                lang={lang}
               />
             </div>
           )}
@@ -2550,6 +2643,16 @@ export const App: React.FC = () => {
 
           return (
             <div data-testid="workspace-overview" className="space-y-3.5">
+              <UnifiedBotStatusStrip
+                aatStatus={cachedAatStatus}
+                arenaState={arenaState}
+                fvgState={fvgState}
+                lang={lang}
+                onNavigate={(tab) => setActiveTab(tab)}
+                onOpenAnalytics={() => setActiveTab("research")}
+                onPauseFvgAll={handlePauseFvgAutoFromGuard}
+              />
+
               <ExecutiveDecisionBanner
                 snapshot={snapshot}
                 confluence={confluence}
@@ -2869,6 +2972,13 @@ export const App: React.FC = () => {
         {/* TAB 4: RESEARCH & AUDIT */}
         {snapshot && activeTab === "research" && (
           <div data-testid="workspace-research" className="space-y-4">
+            <CrossBotAnalyticsPanel
+              aatStatus={cachedAatStatus}
+              arenaState={arenaState}
+              fvgState={fvgState}
+              lang={lang}
+            />
+
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
               <div className="xl:col-span-7 space-y-4">
                 {signalAudit && (

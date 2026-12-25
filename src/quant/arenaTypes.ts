@@ -4,6 +4,7 @@
  */
 
 import type { ArenaActionName, NeuralTrainMetrics, SerializedBrainCheckpoint } from "./arenaNeuralNet";
+import type { FvgBotTelemetry } from "./fvgBotStrategy";
 import type { MarketRegime, Timeframe } from "./types";
 
 export type ArenaSessionName = "ASIA" | "LONDON" | "NEW_YORK" | "OVERLAP" | "WEEKEND_CRYPTO";
@@ -101,7 +102,7 @@ export interface ArenaGenome {
   id: string;
   name: string;
   nameFa: string;
-  styleTag: "SNIPER" | "TREND" | "MEAN_REV" | "GUARDIAN" | "AAT_SYSTEM";
+  styleTag: "SNIPER" | "TREND" | "MEAN_REV" | "GUARDIAN" | "AAT_SYSTEM" | "FVG_ONLY";
   riskMultiplier: number; // scales learned riskPct (0.6..1.25)
   leverageCapRatio: number; // fraction of config.maxLeverage (0.5..1.0)
   ruinVetoThreshold: number; // max P(ruin) allowed before blocking new entry (0.42..0.72)
@@ -197,6 +198,7 @@ export interface ArenaBrainInspection {
     selectedStrategyId: string;
     proposedAction: string;
   };
+  fvgTelemetry?: FvgBotTelemetry;
 }
 
 export interface ArenaAgentState {

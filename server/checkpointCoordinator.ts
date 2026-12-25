@@ -16,6 +16,7 @@ import type { AuthAndSyncStore, FirestoreWriteGuardStats } from "./authStore";
 import type { MlStore } from "./ml/mlStore";
 import type { AatService } from "./aat/aatService";
 import type { ArenaService } from "./arena/arenaService";
+import type { FvgBotService } from "./fvg/fvgService";
 import type { AuthMiddlewareBundle, ServerSessionRecord } from "./authRoutes";
 import { sha256Hex } from "./authSecurity";
 import { logger } from "./logger";
@@ -29,10 +30,12 @@ export interface ServerCheckpointStatus {
     ml: boolean;
     arena: boolean;
     aat: boolean;
+    fvg: boolean;
   };
   dirtyCounts: {
     ml: number;
     aat: number;
+    fvg: number;
   };
   writeGuard: FirestoreWriteGuardStats | null;
 }
@@ -44,6 +47,7 @@ export interface FlushSummary {
   ml: { flushedDocs: number; skippedClean?: boolean; throttled?: boolean; error?: string };
   arena: { flushed: boolean; skippedClean?: boolean; throttled?: boolean; error?: string };
   aat: { flushedAccounts: number; skippedClean?: boolean; throttled?: boolean; errors?: Record<string, string> };
+  fvg?: { flushedAccounts: number; skippedClean?: boolean; errors?: Record<string, string> };
   writeGuard: FirestoreWriteGuardStats | null;
 }
 
@@ -59,6 +63,7 @@ export class ServerCheckpointCoordinator {
       mlStore?: MlStore | null;
       aatService?: AatService | null;
       arenaService?: ArenaService | null;
+      fvgService?: FvgBotService | null;
     }
   ) {}
 
@@ -66,7 +71,8 @@ export class ServerCheckpointCoordinator {
     return Boolean(
       (this.components.mlStore ? this.components.mlStore.hasDirtyState() : false) ||
       (this.components.arenaService ? this.components.arenaService.isDirty() : false) ||
-      (this.components.aatService ? this.components.aatService.hasDirtyAccounts() : false)
+      (this.components.aatService ? this.components.aatService.hasDirtyAccounts() : false) ||
+      (this.components.fvgService ? this.components.fvgService.hasDirtyAccounts() : false)
     );
   }
 
@@ -80,10 +86,12 @@ export class ServerCheckpointCoordinator {
         ml: this.components.mlStore ? this.components.mlStore.hasDirtyState() : false,
         arena: this.components.arenaService ? this.components.arenaService.isDirty() : false,
         aat: this.components.aatService ? this.components.aatService.hasDirtyAccounts() : false,
+        fvg: this.components.fvgService ? this.components.fvgService.hasDirtyAccounts() : false,
       },
       dirtyCounts: {
         ml: this.components.mlStore ? this.components.mlStore.getDirtyCount() : 0,
         aat: this.components.aatService ? this.components.aatService.getDirtyAccountIds().length : 0,
+        fvg: this.components.fvgService ? this.components.fvgService.getDirtyAccountIds().length : 0,
       },
       writeGuard: this.components.authStore ? this.components.authStore.getWriteGuardStats() : null,
     };
@@ -133,11 +141,12 @@ export class ServerCheckpointCoordinator {
           ml: { flushedDocs: 0, skippedClean: true },
           arena: { flushed: false, skippedClean: true },
           aat: { flushedAccounts: 0, skippedClean: true },
+          fvg: { flushedAccounts: 0, skippedClean: true },
           writeGuard: this.components.authStore ? this.components.authStore.getWriteGuardStats() : null,
         };
       }
 
-      const [mlRes, arenaRes, aatRes] = await Promise.all([
+      const [mlRes, arenaRes, aatRes, fvgRes] = await Promise.all([
         this.components.mlStore
           ? this.components.mlStore.flushDirtyToStorage(force).catch((err) => {
               logger.syncError("ML flush error", err, { reason });
@@ -159,12 +168,19 @@ export class ServerCheckpointCoordinator {
               return { flushedAccounts: 0, errors: { global: String(err) } };
             })
           : Promise.resolve({ flushedAccounts: 0, errors: undefined }),
+        this.components.fvgService
+          ? this.components.fvgService.flushDirtyAccountsToStorage(force).catch((err) => {
+              logger.syncError("FVG flush error", err, { reason });
+              console.warn("[checkpointCoordinator] FVG flush error:", err instanceof Error ? err.message : err);
+              return { flushedAccounts: 0, errors: { global: String(err) } };
+            })
+          : Promise.resolve({ flushedAccounts: 0, skippedClean: true, errors: undefined }),
       ]);
 
       const nowIso = new Date().toISOString();
       const durationMs = Date.now() - startMs;
       this.totalFlushes += 1;
-      if (mlRes.flushedDocs > 0 || arenaRes.flushed || aatRes.flushedAccounts > 0 || force) {
+      if (mlRes.flushedDocs > 0 || arenaRes.flushed || aatRes.flushedAccounts > 0 || fvgRes.flushedAccounts > 0 || force) {
         this.lastFlushAtUtc = nowIso;
       }
 
@@ -178,7 +194,8 @@ export class ServerCheckpointCoordinator {
         }
       }
 
-      const totalDocsWritten = mlRes.flushedDocs + (arenaRes.flushed ? 1 : 0) + aatRes.flushedAccounts;
+      const totalDocsWritten =
+        mlRes.flushedDocs + (arenaRes.flushed ? 1 : 0) + aatRes.flushedAccounts + fvgRes.flushedAccounts;
 
       logger.syncFlush("Database flush completed", {
         reason,
@@ -187,6 +204,7 @@ export class ServerCheckpointCoordinator {
         mlDocs: mlRes.flushedDocs,
         arenaFlushed: arenaRes.flushed,
         aatAccounts: aatRes.flushedAccounts,
+        fvgAccounts: fvgRes.flushedAccounts,
         durationMs,
       });
 
@@ -199,6 +217,9 @@ export class ServerCheckpointCoordinator {
       if ("errors" in aatRes && aatRes.errors) {
         logger.syncError("AAT flush errors detected", JSON.stringify(aatRes.errors), { reason });
       }
+      if ("errors" in fvgRes && fvgRes.errors) {
+        logger.syncError("FVG flush errors detected", JSON.stringify(fvgRes.errors), { reason });
+      }
 
       return {
         flushedAtUtc: nowIso,
@@ -207,6 +228,7 @@ export class ServerCheckpointCoordinator {
         ml: mlRes,
         arena: arenaRes,
         aat: aatRes,
+        fvg: fvgRes,
         writeGuard: this.components.authStore ? this.components.authStore.getWriteGuardStats() : null,
       };
     };

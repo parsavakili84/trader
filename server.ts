@@ -17,6 +17,7 @@ import { registerAuthAndSyncRoutes } from "./server/authRoutes";
 import { registerMlRoutes } from "./server/ml/mlRoutes";
 import { registerArenaRoutes } from "./server/arena/arenaRoutes";
 import { registerAatRoutes } from "./server/aat/aatRoutes";
+import { registerFvgRoutes } from "./server/fvg/fvgService";
 import { ServerCheckpointCoordinator, registerCheckpointRoutes } from "./server/checkpointCoordinator";
 import { isAllowedRequestOrigin } from "./server/authSecurity";
 import { logger } from "./server/logger";
@@ -582,12 +583,15 @@ async function createServer() {
   const aatService = registerAatRoutes(app, authGate, authGate.store);
   // Autonomous Real-Market Multi-Generation Deep RL Trading Arena (4 RL bots + Calibrated AAT System)
   const arenaService = registerArenaRoutes(app, authGate, authGate.store, () => aatService.getArenaAatEvaluator());
+  // Standalone 24/7 FVG Bot (Turso-synced config, paper trades, HTF 4H/1D trend filter & trigger alerts)
+  const fvgService = registerFvgRoutes(app, authGate, authGate.store);
 
   const checkpointCoordinator = new ServerCheckpointCoordinator({
     authStore: authGate.store,
     mlStore,
     aatService,
     arenaService,
+    fvgService,
   });
   checkpointCoordinator.startPeriodicLoop();
   registerCheckpointRoutes(app, authGate, checkpointCoordinator, authGate.store);
@@ -616,6 +620,7 @@ async function createServer() {
     // Non-blocking wake hook for continuous 24/7 background learning in RAM (<0.1ms, zero DB I/O on the HTTP ping thread)
     arenaService.wakeFromHealthPing(true);
     aatService.wakeFromHealthPing(true);
+    fvgService.wakeFromHealthPing(true);
     void authGate.store
       .getStatus()
       .then((status) => {
@@ -1610,6 +1615,7 @@ export class ErrorOverlay {}
       await checkpointCoordinator.flushAll({ force: true, reason });
       checkpointCoordinator.stopPeriodicLoop();
       aatService.stopBackgroundSchedulerLoop();
+      fvgService.stopBackgroundLoop();
     } catch (err) {
       logger.syncError("Shutdown flush error", err, { signal });
       console.error("[server] Shutdown flush error:", err);

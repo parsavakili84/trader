@@ -153,6 +153,19 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     startOffset: number;
   }>({ active: false, startX: 0, startOffset: 0 });
 
+  // Prevent stuck panning if user releases mouse button outside the canvas
+  useEffect(() => {
+    const endDrag = () => {
+      panDragRef.current.active = false;
+    };
+    window.addEventListener("mouseup", endDrag);
+    window.addEventListener("touchend", endDrag);
+    return () => {
+      window.removeEventListener("mouseup", endDrag);
+      window.removeEventListener("touchend", endDrag);
+    };
+  }, []);
+
   // Sync persisted drawings when symbol, timeframe, or cloud sync nonce changes
   useEffect(() => {
     setDrawings(loadDrawingsForScope(snapshot.symbol, snapshot.timeframe));
@@ -346,7 +359,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     const W = size.width;
     const H = size.height;
     const padLeft = 12;
-    const padRight = 82;
+    const padRight = 92;
     const padTop = 22;
     const padBottom = 28;
     const rsiHeight = showRsiPane ? 96 : 0;
@@ -493,6 +506,20 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const activeRsi = snapshot.indicators.rsi14[activeBarIndex];
   const activeRvol = snapshot.indicators.rvol20[activeBarIndex];
   const activeEma20 = snapshot.indicators.ema20[activeBarIndex];
+  const activeEma50 = snapshot.indicators.ema50[activeBarIndex];
+
+  // Mouse-wheel zoom on canvas (non-passive so page doesn't scroll while zooming chart)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || totalBars === 0) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const delta = e.deltaY > 0 ? 15 : -15;
+      setVisibleCount((prev) => Math.max(30, Math.min(totalBars, prev + delta)));
+    };
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", onWheel);
+  }, [totalBars]);
 
   // Coordinate helpers for drawings & hover
   const timeToX = useCallback(
@@ -605,9 +632,33 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     );
     ctx.restore();
 
-    // 2. Crisp Gridlines + Right Price Axis
+    // 2. Crisp Horizontal + Subtle Vertical Gridlines + Right Price Axis (collision-guarded against live/hover pills)
+    const lastClosedForGrid = bars[totalBars - 1];
+    const currentPriceY = lastClosedForGrid ? Math.round(priceToY(lastClosedForGrid.close)) + 0.5 : null;
+    const hoverAxisY =
+      hoverIdx !== null && hoverIdx >= startIdx && hoverIdx < endIdx && hoverCoords
+        ? Math.round(Math.max(padTop, Math.min(padTop + priceHeight, hoverCoords.y))) + 0.5
+        : null;
+
     ctx.strokeStyle = themeTokens.chartGrid;
     ctx.lineWidth = 1;
+    // Subtle vertical time guides
+    const vCount = Math.min(6, Math.max(3, Math.floor(plotW / 125)));
+    if (count > 2) {
+      ctx.save();
+      ctx.globalAlpha = 0.45;
+      for (let t = 0; t < vCount; t++) {
+        const localIdx = Math.min(count - 1, Math.round((t * (count - 1)) / (vCount - 1)));
+        const vx = Math.round(idxToX(startIdx + localIdx)) + 0.5;
+        if (vx <= padLeft + 4 || vx >= padLeft + plotW - 4) continue;
+        ctx.beginPath();
+        ctx.moveTo(vx, padTop);
+        ctx.lineTo(vx, H - padBottom);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     ctx.font = "11px 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
     ctx.fillStyle = themeTokens.chartAxisText;
     ctx.textAlign = "left";
@@ -619,8 +670,24 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       ctx.moveTo(padLeft, y);
       ctx.lineTo(padLeft + plotW, y);
       ctx.stroke();
-      ctx.fillText(fmtPrice(p), padLeft + plotW + 6, y + 3.5);
+      const nearLive = currentPriceY !== null && Math.abs(y - currentPriceY) < 13;
+      const nearHover = hoverAxisY !== null && Math.abs(y - hoverAxisY) < 13;
+      if (!nearLive && !nearHover) {
+        ctx.fillText(fmtPrice(p), padLeft + plotW + 6, y + 3.5);
+      }
     }
+
+    // Clean vertical divider between plot area and right price axis
+    ctx.save();
+    ctx.strokeStyle = themeTokens.borderHairline;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padLeft + plotW + 0.5, padTop);
+    ctx.lineTo(padLeft + plotW + 0.5, H - padBottom);
+    ctx.moveTo(padLeft, H - padBottom + 0.5);
+    ctx.lineTo(W - 4, H - padBottom + 0.5);
+    ctx.stroke();
+    ctx.restore();
 
     // Shared vertical collision tracker for right-side price tags (Liquidity + Volume Profile)
     const rightTagYs: number[] = [];
@@ -1315,42 +1382,52 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.restore();
       }
 
-      const drawArenaSeg = (price: number, color: string, label: string, dash: number[], lw: number) => {
-        if (!Number.isFinite(price) || price <= 0) return;
-        const y = Math.round(priceToY(price)) + 0.5;
-        if (y < padTop + 4 || y > padTop + priceHeight - 4) return;
+      const arenaSegs: Array<{ price: number; color: string; label: string; dash: number[]; lw: number }> = [];
+      const prefix = focused ? "AI" : "CHAMP";
+      arenaSegs.push({ price: at.entryPrice, color: neutralPillInk, label: `${prefix} ${at.side} ENTRY`, dash: focused ? [] : [5, 4], lw: focused ? 1.8 : 1.15 });
+      arenaSegs.push({ price: at.stopPrice, color: bearInk, label: `${prefix} SL${at.trailingActive ? " (TRAIL)" : ""}`, dash: [6, 3], lw: focused ? 1.6 : 1.1 });
+      arenaSegs.push({ price: at.takeProfitPrice, color: bullInk, label: `${prefix} TP`, dash: [5, 3], lw: focused ? 1.6 : 1.1 });
+      if (focused && at.liquidationPrice > 0 && at.liquidationPrice < at.entryPrice * 5) {
+        arenaSegs.push({ price: at.liquidationPrice, color: amberInk, label: "AI LIQ", dash: [2, 3], lw: 1.2 });
+      }
+      if (focused && at.exitPrice && at.exitPrice > 0) {
+        arenaSegs.push({ price: at.exitPrice, color: themeTokens.textPrimary, label: `EXIT (${at.status})`, dash: [3, 2], lw: 1.4 });
+      }
+
+      const arenaPlacedYs: number[] = [];
+      const visibleArenaSegs = arenaSegs
+        .map((s) => ({ ...s, y: Math.round(priceToY(s.price)) + 0.5 }))
+        .filter((s) => Number.isFinite(s.price) && s.price > 0 && s.y >= padTop + 4 && s.y <= padTop + priceHeight - 4)
+        .sort((a, b) => a.y - b.y);
+
+      for (const s of visibleArenaSegs) {
         ctx.save();
-        ctx.strokeStyle = color;
-        ctx.lineWidth = lw;
-        ctx.setLineDash(dash);
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = s.lw;
+        ctx.setLineDash(s.dash);
         ctx.beginPath();
-        ctx.moveTo(xStart, y);
-        ctx.lineTo(xEnd, y);
+        ctx.moveTo(xStart, s.y);
+        ctx.lineTo(xEnd, s.y);
         ctx.stroke();
         ctx.restore();
 
-        const tag = `${label} ${fmtPrice(price)}`;
+        let boxTop = Math.max(padTop + 2, s.y - 13);
+        while (arenaPlacedYs.some((py) => Math.abs(py - boxTop) < 15) && boxTop < padTop + priceHeight - 15) {
+          boxTop += 15;
+        }
+        arenaPlacedYs.push(boxTop);
+
+        const tag = `${s.label} ${fmtPrice(s.price)}`;
         ctx.font = focused
           ? "bold 10px ui-monospace, SFMono-Regular, Menlo, monospace"
           : "10px ui-monospace, SFMono-Regular, Menlo, monospace";
         const tw = ctx.measureText(tag).width + 8;
-        const lx = Math.max(padLeft + 4, xStart + 4);
+        const lx = Math.max(padLeft + 4, Math.min(xEnd - tw - 4, xStart + 4));
         ctx.fillStyle = labelBoxBg;
-        ctx.fillRect(lx, y - 13, tw, 13);
-        ctx.fillStyle = color;
+        ctx.fillRect(lx, boxTop, tw, 13);
+        ctx.fillStyle = s.color;
         ctx.textAlign = "left";
-        ctx.fillText(tag, lx + 4, y - 3.5);
-      };
-
-      const prefix = focused ? "AI" : "CHAMP";
-      drawArenaSeg(at.entryPrice, neutralPillInk, `${prefix} ${at.side} ENTRY`, focused ? [] : [5, 4], focused ? 1.8 : 1.15);
-      drawArenaSeg(at.stopPrice, bearInk, `${prefix} SL${at.trailingActive ? " (TRAIL)" : ""}`, [6, 3], focused ? 1.6 : 1.1);
-      drawArenaSeg(at.takeProfitPrice, bullInk, `${prefix} TP`, [5, 3], focused ? 1.6 : 1.1);
-      if (focused && at.liquidationPrice > 0 && at.liquidationPrice < at.entryPrice * 5) {
-        drawArenaSeg(at.liquidationPrice, amberInk, "AI LIQ", [2, 3], 1.2);
-      }
-      if (focused && at.exitPrice && at.exitPrice > 0) {
-        drawArenaSeg(at.exitPrice, themeTokens.textPrimary, `EXIT (${at.status})`, [3, 2], 1.4);
+        ctx.fillText(tag, lx + 4, boxTop + 9.5);
       }
     }
 
@@ -1462,7 +1539,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
         if (pt.pred.horizonBars === 12) {
           const moveSign = pt.pred.expectedMovePct >= 0 ? "+" : "";
-          const badgeText = `PREDICT +12b: $${pt.pred.predictedPriceMid.toFixed(1)} (${moveSign}${pt.pred.expectedMovePct}%)`;
+          const ccy = classifyAssetClass(snapshot.symbol) === "FOREX" ? "" : "$";
+          const badgeText = `PREDICT +12b: ${ccy}${fmtPrice(pt.pred.predictedPriceMid)} (${moveSign}${pt.pred.expectedMovePct.toFixed(2)}%)`;
           ctx.font = "bold 10px ui-monospace, SFMono-Regular, Menlo, monospace";
           const tw = ctx.measureText(badgeText).width;
           const upperY = upperPts[i]?.y ?? pt.y;
@@ -1554,7 +1632,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.strokeRect(rx, ry, rw, rh);
 
         const barsEst = Math.max(1, Math.round(Math.abs(x2 - x1) / Math.max(1, stepX)));
-        const label = `${up ? "+" : ""}$${priceDiff.toFixed(2)} (${up ? "+" : ""}${pctDiff.toFixed(2)}%) · ${barsEst}b`;
+        const mCcy = classifyAssetClass(snapshot.symbol) === "FOREX" ? "" : "$";
+        const label = `${up ? "+" : "-"}${mCcy}${fmtPrice(Math.abs(priceDiff))} (${up ? "+" : ""}${pctDiff.toFixed(2)}%) · ${barsEst}b`;
         ctx.font = "bold 10px ui-monospace, SFMono-Regular, Menlo, monospace";
         const tw = ctx.measureText(label).width;
         const lx = rx + rw / 2;
@@ -1658,15 +1737,16 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       ctx.fillText(fmtTime(b.time, showDate), x, timeY);
     }
 
-    // 19. Hover Crosshair + Axis Price Pill
+    // 19. Hover Crosshair + Right Price Pill + Bottom UTC Timestamp Pill
     if (hoverIdx !== null && hoverIdx >= startIdx && hoverIdx < endIdx && hoverCoords) {
       const x = Math.round(idxToX(hoverIdx)) + 0.5;
       const clampedY = Math.max(padTop, Math.min(padTop + priceHeight, hoverCoords.y));
       const y = Math.round(clampedY) + 0.5;
       const hoverPrice = maxP - ((clampedY - padTop) / priceHeight) * span;
+      const hBar = bars[hoverIdx];
 
       ctx.save();
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.38)";
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.45)";
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
@@ -1677,12 +1757,31 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       ctx.stroke();
       ctx.restore();
 
+      // Right axis hover price pill
       ctx.fillStyle = themeTokens.bgElevated;
-      ctx.fillRect(padLeft + plotW + 2, y - 8, W - (padLeft + plotW) - 5, 16);
+      ctx.strokeStyle = themeTokens.borderStrong;
+      ctx.lineWidth = 0.8;
+      ctx.fillRect(padLeft + plotW + 2, y - 9, W - (padLeft + plotW) - 5, 18);
+      ctx.strokeRect(padLeft + plotW + 2, y - 9, W - (padLeft + plotW) - 5, 18);
       ctx.fillStyle = themeTokens.textPrimary;
-      ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.font = "bold 10px ui-monospace, SFMono-Regular, Menlo, monospace";
       ctx.textAlign = "left";
       ctx.fillText(fmtPrice(hoverPrice), padLeft + plotW + 6, y + 3.5);
+
+      // Bottom axis hover timestamp pill
+      if (hBar) {
+        const tsText = fmtTime(hBar.time, true);
+        ctx.font = "bold 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+        const tsW = ctx.measureText(tsText).width + 12;
+        const tsX = Math.max(padLeft + 2, Math.min(padLeft + plotW - tsW - 2, x - tsW / 2));
+        ctx.fillStyle = themeTokens.bgElevated;
+        ctx.strokeStyle = themeTokens.borderStrong;
+        ctx.fillRect(tsX, H - padBottom + 3, tsW, 18);
+        ctx.strokeRect(tsX, H - padBottom + 3, tsW, 18);
+        ctx.fillStyle = themeTokens.textPrimary;
+        ctx.textAlign = "center";
+        ctx.fillText(tsText, tsX + tsW / 2, H - padBottom + 15);
+      }
     }
   }, [
     bars,
@@ -2126,9 +2225,13 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           <div className="hidden sm:flex items-center gap-2 text-[11px] text-rm-subtle">
             <span>EMA20 {activeEma20 ? fmtPrice(activeEma20) : "—"}</span>
             <span>·</span>
+            <span>EMA50 {activeEma50 ? fmtPrice(activeEma50) : "—"}</span>
+            <span>·</span>
             <span>RSI {Number.isFinite(activeRsi) ? activeRsi.toFixed(1) : "—"}</span>
             <span>·</span>
             <span>RVOL {Number.isFinite(activeRvol) ? `${activeRvol.toFixed(2)}x` : "—"}</span>
+            <span>·</span>
+            <span>Vol {activeBar ? (activeBar.volume >= 1000 ? `${(activeBar.volume / 1000).toFixed(1)}K` : activeBar.volume.toFixed(0)) : "—"}</span>
           </div>
         </div>
       )}
@@ -2138,12 +2241,30 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         <canvas
           ref={canvasRef}
           data-testid="candlestick-canvas"
-          style={{ width: size.width, height: size.height }}
+          style={{ width: size.width, height: size.height, touchAction: "none" }}
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
+          onDoubleClick={resetView}
+          onTouchStart={(e) => {
+            if (e.touches.length === 1 && activeTool === "none") {
+              panDragRef.current = {
+                active: true,
+                startX: e.touches[0].clientX,
+                startOffset: panOffset,
+              };
+            }
+          }}
+          onTouchMove={(e) => {
+            if (e.touches.length === 1 && panDragRef.current.active && activeTool === "none") {
+              const dx = e.touches[0].clientX - panDragRef.current.startX;
+              const stepX = chartGeom.plotW / Math.max(1, chartGeom.totalSlots || chartGeom.count);
+              const barShift = Math.round(dx / Math.max(2, stepX));
+              const maxOffset = Math.max(0, totalBars - Math.min(totalBars, Math.max(35, visibleCount)));
+              setPanOffset(Math.max(0, Math.min(maxOffset, panDragRef.current.startOffset + barShift)));
+            }
+          }}
           onMouseLeave={() => {
-            panDragRef.current.active = false;
             setHoverIdx(null);
             setHoverCoords(null);
           }}
