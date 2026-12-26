@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from "react";
+import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import {
   Crosshair,
   Play,
@@ -16,6 +16,14 @@ import {
   Plus,
   X,
   StickyNote,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  Maximize2,
+  Minimize2,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsRight,
 } from "lucide-react";
 import type { DataMode, OhlcBar, Timeframe, Venue } from "../quant/types";
 import { calculatePositionRisk } from "../quant/paperAndRisk";
@@ -26,6 +34,12 @@ import {
   buildChartPositionBox,
   type ChartPositionBox,
 } from "../quant/liquidityGrab";
+import {
+  MIN_VISIBLE_BARS,
+  applyVerticalPriceTransform,
+  clampViewport,
+  zoomViewportAtAnchor,
+} from "../quant/chartViewport";
 import {
   DEFAULT_FVG_BOT_CONFIG,
   aggregateBarsToHigherTf,
@@ -154,11 +168,168 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
   const [draftNote, setDraftNote] = useState("");
   const [draftTags, setDraftTags] = useState<string[]>([]);
   const [savingNote, setSavingNote] = useState(false);
-  const [chartWindowSize, setChartWindowSize] = useState<40 | 64 | 100 | 160>(64);
+  const [chartVisibleBars, setChartVisibleBars] = useState<number>(64);
+  const [fvgPanOffset, setFvgPanOffset] = useState<number>(0);
+  const [fvgAutoScale, setFvgAutoScale] = useState<boolean>(true);
+  const [fvgYScale, setFvgYScale] = useState<number>(1);
+  const [fvgYPanFrac, setFvgYPanFrac] = useState<number>(0);
+  const [fvgFullscreen, setFvgFullscreen] = useState<boolean>(false);
   const [fvgHoverIdx, setFvgHoverIdx] = useState<number | null>(null);
   const [fvgHoverY, setFvgHoverY] = useState<number | null>(null);
+  const [fvgHoverZone, setFvgHoverZone] = useState<"plot" | "yaxis" | "none">("none");
+  const [fvgIsDragging, setFvgIsDragging] = useState<boolean>(false);
   const [showTradeBox, setShowTradeBox] = useState(true);
   const [showLiquidityGrabs, setShowLiquidityGrabs] = useState(true);
+
+  const fvgSvgRef = useRef<SVGSVGElement | null>(null);
+  const fvgViewportRef = useRef({
+    visibleCount: 64,
+    panOffset: 0,
+    totalBars: bars.length,
+    autoScale: true,
+    yScale: 1,
+    yPanFrac: 0,
+  });
+  const fvgDragRef = useRef<{
+    mode: "pan" | "yaxis";
+    startX: number;
+    startY: number;
+    startPanOffset: number;
+    startYScale: number;
+    startYPanFrac: number;
+    visibleAtStart: number;
+    plotWidthPx: number;
+    plotHeightPx: number;
+    moved: boolean;
+  } | null>(null);
+  const fvgPinchRef = useRef<{
+    dist: number;
+    visibleAtStart: number;
+    panOffsetAtStart: number;
+    anchorFraction: number;
+  } | null>(null);
+
+  useEffect(() => {
+    fvgViewportRef.current = {
+      visibleCount: chartVisibleBars,
+      panOffset: fvgPanOffset,
+      totalBars: bars.length,
+      autoScale: fvgAutoScale,
+      yScale: fvgYScale,
+      yPanFrac: fvgYPanFrac,
+    };
+  }, [chartVisibleBars, fvgPanOffset, bars.length, fvgAutoScale, fvgYScale, fvgYPanFrac]);
+
+  // Reset pan/scale cleanly when switching symbol or timeframe
+  useEffect(() => {
+    setFvgPanOffset(0);
+    setFvgAutoScale(true);
+    setFvgYScale(1);
+    setFvgYPanFrac(0);
+    setFvgHoverIdx(null);
+    setFvgHoverY(null);
+  }, [symbol, timeframe]);
+
+  // Escape key closes FVG chart fullscreen
+  useEffect(() => {
+    if (!fvgFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setFvgFullscreen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [fvgFullscreen]);
+
+  // Non-passive native wheel listener for smooth cursor-anchored zoom & trackpad horizontal pan
+  const hasFvgBars = bars.length >= 5;
+  useEffect(() => {
+    const el = fvgSvgRef.current;
+    if (!el || !hasFvgBars) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const vp = fvgViewportRef.current;
+      if (vp.totalBars <= 0) return;
+
+      const isHorizontalPan = Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey;
+      if (isHorizontalPan) {
+        const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        const step = Math.max(1, Math.round(vp.visibleCount * 0.08));
+        const nextPan = vp.panOffset + (delta > 0 ? -step : step);
+        const clamped = clampViewport(vp.visibleCount, nextPan, vp.totalBars, MIN_VISIBLE_BARS);
+        setFvgPanOffset(clamped.panOffset);
+        return;
+      }
+
+      const rect = el.getBoundingClientRect();
+      const svgW = 820;
+      const padL = 10;
+      const padR = 84;
+      const innerW = svgW - padL - padR;
+      const svgX = rect.width > 0 ? ((e.clientX - rect.left) / rect.width) * svgW : padL + innerW * 0.5;
+      const anchorFraction = Math.max(0, Math.min(1, (svgX - padL) / Math.max(1, innerW)));
+      const zoomFactor = Math.exp(e.deltaY * 0.0016);
+      const next = zoomViewportAtAnchor({
+        visibleCount: vp.visibleCount,
+        panOffset: vp.panOffset,
+        totalBars: vp.totalBars,
+        zoomFactor,
+        anchorFraction,
+        minBars: MIN_VISIBLE_BARS,
+      });
+      setChartVisibleBars(next.visibleCount);
+      setFvgPanOffset(next.panOffset);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [hasFvgBars, fvgFullscreen, activeSubView]);
+
+  const handleFvgZoom = useCallback((factor: number, anchorFraction = 0.5) => {
+    const vp = fvgViewportRef.current;
+    if (vp.totalBars <= 0) return;
+    const next = zoomViewportAtAnchor({
+      visibleCount: vp.visibleCount,
+      panOffset: vp.panOffset,
+      totalBars: vp.totalBars,
+      zoomFactor: factor,
+      anchorFraction,
+      minBars: MIN_VISIBLE_BARS,
+    });
+    setChartVisibleBars(next.visibleCount);
+    setFvgPanOffset(next.panOffset);
+  }, []);
+
+  const handleFvgPanStep = useCallback((direction: -1 | 1) => {
+    const vp = fvgViewportRef.current;
+    if (vp.totalBars <= 0) return;
+    const step = Math.max(3, Math.round(vp.visibleCount * 0.22));
+    const nextPan = vp.panOffset + (direction === -1 ? step : -step);
+    const clamped = clampViewport(vp.visibleCount, nextPan, vp.totalBars, MIN_VISIBLE_BARS);
+    setFvgPanOffset(clamped.panOffset);
+  }, []);
+
+  const handleFvgResetAutoScale = useCallback(() => {
+    setFvgAutoScale(true);
+    setFvgYScale(1);
+    setFvgYPanFrac(0);
+  }, []);
+
+  const handleFvgResetView = useCallback(() => {
+    setChartVisibleBars(64);
+    setFvgPanOffset(0);
+    setFvgAutoScale(true);
+    setFvgYScale(1);
+    setFvgYPanFrac(0);
+  }, []);
+
+  const handleFvgPresetBars = useCallback((count: number) => {
+    const total = fvgViewportRef.current.totalBars;
+    const target = total > 0 ? Math.min(total, count) : count;
+    const clamped = clampViewport(target, 0, Math.max(total, target), MIN_VISIBLE_BARS);
+    setChartVisibleBars(clamped.visibleCount);
+    setFvgPanOffset(0);
+  }, []);
 
   // Hydrate 24/7 server state (Turso) on mount
   useEffect(() => {
@@ -531,20 +702,23 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
     return lgAnalysis.setupBox;
   }, [selectedPlan, activeZones, bars.length, lgAnalysis.setupBox]);
 
-  // Interactive SVG Chart Data (configurable window + FVG boxes + TradingView Position Box & tp1.5 + Liquidity Grabs)
+  // Interactive SVG Chart Data (zoom/pan viewport + vertical scaling + FVG boxes + TradingView Position Box & tp1.5 + Liquidity Grabs)
   const chartGeom = useMemo(() => {
     if (bars.length < 5) return null;
-    const windowSize = chartWindowSize;
-    const startIdx = Math.max(0, bars.length - windowSize);
-    const viewBars = bars.slice(startIdx);
-    let minP = Infinity;
-    let maxP = -Infinity;
+    const clamped = clampViewport(chartVisibleBars, fvgPanOffset, bars.length, MIN_VISIBLE_BARS);
+    const endIdx = bars.length - clamped.panOffset;
+    const startIdx = Math.max(0, endIdx - clamped.visibleCount);
+    const viewBars = bars.slice(startIdx, endIdx);
+    if (viewBars.length === 0) return null;
+
+    let baseMinP = Infinity;
+    let baseMaxP = -Infinity;
     for (const b of viewBars) {
-      if (b.low < minP) minP = b.low;
-      if (b.high > maxP) maxP = b.high;
+      if (b.low < baseMinP) baseMinP = b.low;
+      if (b.high > baseMaxP) baseMaxP = b.high;
     }
     const extraLevels: number[] = [];
-    if (selectedPlan) {
+    if (selectedPlan && clamped.panOffset === 0) {
       extraLevels.push(
         selectedPlan.entryPrice,
         selectedPlan.stopPrice,
@@ -554,7 +728,7 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
         selectedPlan.zoneTop
       );
     }
-    if (fvgPositionBox) {
+    if (fvgPositionBox && clamped.panOffset === 0) {
       extraLevels.push(
         fvgPositionBox.entryPrice,
         fvgPositionBox.stopPrice,
@@ -564,13 +738,20 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
     }
     for (const lv of extraLevels) {
       if (Number.isFinite(lv) && lv > 0) {
-        if (lv < minP) minP = lv;
-        if (lv > maxP) maxP = lv;
+        if (lv < baseMinP) baseMinP = lv;
+        if (lv > baseMaxP) baseMaxP = lv;
       }
     }
-    const pad = Math.max((maxP - minP) * 0.1, maxP * 0.002);
-    minP -= pad;
-    maxP += pad;
+    const pad = Math.max((baseMaxP - baseMinP) * 0.1, baseMaxP * 0.002);
+    baseMinP -= pad;
+    baseMaxP += pad;
+
+    const { minP, maxP } = applyVerticalPriceTransform({
+      baseMinP,
+      baseMaxP,
+      yScale: fvgAutoScale ? 1 : fvgYScale,
+      yPanFrac: fvgAutoScale ? 0 : fvgYPanFrac,
+    });
 
     const W = 820;
     const H = 380;
@@ -584,9 +765,9 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
     const yOf = (price: number) => padT + (1 - (price - minP) / Math.max(1e-8, maxP - minP)) * innerH;
     const priceOfY = (y: number) =>
       maxP - ((y - padT) / Math.max(1, innerH)) * Math.max(1e-8, maxP - minP);
-    const candleW = Math.max(2.2, Math.min(10, (innerW / viewBars.length) * 0.68));
+    const candleW = Math.max(2.2, Math.min(14, (innerW / viewBars.length) * 0.68));
 
-    const lastBar = viewBars[viewBars.length - 1];
+    const lastBar = bars[bars.length - 1];
     const livePrice = lastBar.close;
     const liveY = yOf(livePrice);
     const liveUp = lastBar.close >= lastBar.open;
@@ -649,12 +830,14 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
         })()
       : [];
 
-    const visibleZones = activeZones.filter((z) => z.confirmedIndex >= startIdx - 12);
+    const visibleZones = activeZones.filter(
+      (z) => z.confirmedIndex >= startIdx - 12 && z.middleIndex < endIdx
+    );
     const visibleSwings = lgAnalysis.swingMarkers.filter(
-      (s) => s.index >= startIdx && s.index < bars.length
+      (s) => s.index >= startIdx && s.index < endIdx
     );
     const visibleGrabs = lgAnalysis.grabs
-      .filter((g) => g.sweepIndex >= startIdx && g.pivotIndex < bars.length)
+      .filter((g) => g.sweepIndex >= startIdx && g.pivotIndex < endIdx)
       .slice(-3);
 
     return {
@@ -674,6 +857,9 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
       candleW,
       viewBars,
       startIdx,
+      endIdx,
+      visibleCount: clamped.visibleCount,
+      panOffset: clamped.panOffset,
       visibleZones,
       visibleSwings,
       visibleGrabs,
@@ -684,7 +870,18 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
       overlayLevels,
       formatBarUtc,
     };
-  }, [bars, activeZones, selectedPlan, fvgPositionBox, lgAnalysis, chartWindowSize]);
+  }, [
+    bars,
+    activeZones,
+    selectedPlan,
+    fvgPositionBox,
+    lgAnalysis,
+    chartVisibleBars,
+    fvgPanOffset,
+    fvgAutoScale,
+    fvgYScale,
+    fvgYPanFrac,
+  ]);
 
   // Mini SVG Equity Curve for Backtest
   const btCurvePath = useMemo(() => {
@@ -1429,12 +1626,18 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
         </section>
 
         {/* Interactive FVG Zone Candlestick SVG Chart */}
-        <section className="xl:col-span-7 rounded-lg border border-rm-border bg-rm-surface p-4 flex flex-col space-y-2.5">
+        <section
+          className={
+            fvgFullscreen
+              ? "fixed inset-0 z-50 flex flex-col space-y-2.5 bg-rm-surface p-4 overflow-y-auto"
+              : "xl:col-span-7 rounded-lg border border-rm-border bg-rm-surface p-4 flex flex-col space-y-2.5"
+          }
+        >
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-rm-border/80">
             <h3 className="text-sm font-semibold text-rm-ink">
               {isFa ? "نمودار FVG، باکس ورود/خروج (tp1.5) و گرب سقف و کف" : "FVG Chart, Position Box (tp1.5) & Liquidity Grabs"}
             </h3>
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-rm-muted">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-rm-muted">
               <button
                 type="button"
                 data-testid="fvg-toggle-trade-box"
@@ -1459,22 +1662,96 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
               >
                 {isFa ? "گرب سقف و کف" : "Liquidity Grabs"}
               </button>
-              <div className="flex items-center gap-0.5 rounded border border-rm-border bg-rm-canvas p-0.5 text-[10px] font-mono">
-                {([40, 64, 100, 160] as const).map((sz) => (
-                  <button
-                    key={sz}
-                    type="button"
-                    onClick={() => setChartWindowSize(sz)}
-                    className={`rounded px-1.5 py-0.5 transition-colors ${
-                      chartWindowSize === sz
-                        ? "bg-rm-accent/20 text-rm-accent-hover font-semibold"
-                        : "text-rm-subtle hover:text-rm-ink"
-                    }`}
-                    title={isFa ? `نمایش ${sz} کندل آخر` : `Show last ${sz} bars`}
-                  >
-                    {sz}
-                  </button>
-                ))}
+              <div className="flex items-center gap-0.5 rounded border border-rm-border bg-rm-canvas p-0.5 text-[10px] font-mono tabular-nums">
+                {([
+                  { label: "30", count: 30 },
+                  { label: "64", count: 64 },
+                  { label: "100", count: 100 },
+                  { label: isFa ? "همه" : "All", count: Math.max(bars.length, 200) },
+                ] as const).map((preset) => {
+                  const isActive =
+                    preset.count >= bars.length && bars.length > 0
+                      ? chartGeom !== null && chartGeom.visibleCount >= bars.length && chartGeom.panOffset === 0
+                      : chartGeom !== null &&
+                        Math.abs(chartGeom.visibleCount - preset.count) <= 1 &&
+                        chartGeom.panOffset === 0;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => handleFvgPresetBars(preset.count)}
+                      className={`rounded px-1.5 py-0.5 whitespace-nowrap transition-colors ${
+                        isActive
+                          ? "bg-rm-accent/20 text-rm-accent-hover font-semibold"
+                          : "text-rm-subtle hover:text-rm-ink"
+                      }`}
+                      title={
+                        preset.count >= bars.length
+                          ? isFa
+                            ? "نمایش تمام کندل‌ها"
+                            : "Fit all bars"
+                          : isFa
+                          ? `نمایش ${preset.count} کندل آخر`
+                          : `Show last ${preset.count} bars`
+                      }
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-center gap-0.5 rounded border border-rm-border bg-rm-canvas p-0.5">
+                <button
+                  type="button"
+                  onClick={() => handleFvgZoom(0.75)}
+                  className="rounded p-1 text-rm-subtle hover:bg-rm-surface hover:text-rm-ink transition-colors"
+                  title={isFa ? "بزرگ‌نمایی (Zoom In)" : "Zoom In"}
+                  aria-label={isFa ? "بزرگ‌نمایی" : "Zoom In"}
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleFvgZoom(1.33)}
+                  className="rounded p-1 text-rm-subtle hover:bg-rm-surface hover:text-rm-ink transition-colors"
+                  title={isFa ? "کوچک‌نمایی (Zoom Out)" : "Zoom Out"}
+                  aria-label={isFa ? "کوچک‌نمایی" : "Zoom Out"}
+                >
+                  <ZoomOut className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleFvgResetAutoScale}
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-mono tabular-nums whitespace-nowrap transition-colors ${
+                    fvgAutoScale
+                      ? "bg-rm-accent/15 text-rm-accent-hover font-semibold"
+                      : "text-rm-amber hover:bg-rm-surface"
+                  }`}
+                  title={
+                    isFa
+                      ? "تنظیم خودکار مقیاس عمودی (یا کشیدن محور قیمت)"
+                      : "Auto-fit vertical price scale (or drag price axis)"
+                  }
+                >
+                  {fvgAutoScale ? "Auto" : `${fvgYScale.toFixed(1)}x`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFvgFullscreen((v) => !v)}
+                  className="rounded p-1 text-rm-subtle hover:bg-rm-surface hover:text-rm-ink transition-colors"
+                  title={
+                    fvgFullscreen
+                      ? isFa
+                        ? "خروج از تمام‌صفحه (Esc)"
+                        : "Exit Fullscreen (Esc)"
+                      : isFa
+                      ? "نمایش تمام‌صفحه"
+                      : "Fullscreen Chart"
+                  }
+                  aria-label={fvgFullscreen ? "Exit Fullscreen" : "Fullscreen Chart"}
+                >
+                  {fvgFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                </button>
               </div>
             </div>
           </div>
@@ -1500,9 +1777,18 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
               fvgHoverIdx !== null && fvgHoverIdx >= 0 && fvgHoverIdx < chartGeom.viewBars.length
                 ? chartGeom.xOf(fvgHoverIdx)
                 : null;
+            const liveYInPlot =
+              chartGeom.liveY >= chartGeom.padT && chartGeom.liveY <= chartGeom.H - chartGeom.padB;
+            const svgCursorClass = fvgIsDragging
+              ? fvgHoverZone === "yaxis"
+                ? "cursor-ns-resize"
+                : "cursor-grabbing"
+              : fvgHoverZone === "yaxis"
+              ? "cursor-ns-resize"
+              : "cursor-crosshair";
 
             return (
-              <div dir="ltr" className="w-full space-y-1.5">
+              <div dir="ltr" className={`w-full flex flex-col space-y-1.5 ${fvgFullscreen ? "flex-1 min-h-0" : ""}`}>
                 {/* OHLC Inspection Strip */}
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-rm-border/70 bg-rm-canvas/70 px-2.5 py-1 text-[10.5px] font-mono tabular-nums">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
@@ -1523,22 +1809,93 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
                       {barPct.toFixed(2)}%)
                     </span>
                   </div>
-                  <span className="text-rm-subtle text-[10px]">
-                    {chartGeom.formatBarUtc(bar.time)} UTC
-                  </span>
+                  <div className="flex items-center gap-2 text-rm-subtle text-[10px]">
+                    <span>
+                      {chartGeom.visibleCount}/{bars.length}
+                      {chartGeom.panOffset > 0 ? ` · -${chartGeom.panOffset}` : ""}
+                    </span>
+                    <span>·</span>
+                    <span>{chartGeom.formatBarUtc(bar.time)} UTC</span>
+                  </div>
                 </div>
 
-                <div className="w-full overflow-x-auto">
+                <div className={`relative w-full overflow-hidden rounded border border-rm-border/40 bg-rm-canvas/30 ${fvgFullscreen ? "flex-1 min-h-[380px]" : ""}`}>
                   <svg
+                    ref={fvgSvgRef}
                     viewBox={`0 0 ${chartGeom.W} ${chartGeom.H}`}
-                    className="w-full h-[380px] cursor-crosshair select-none"
+                    preserveAspectRatio={fvgFullscreen ? "xMidYMid meet" : undefined}
+                    className={`w-full ${fvgFullscreen ? "h-full min-h-[420px]" : "h-[380px]"} ${svgCursorClass} select-none touch-none`}
                     role="img"
                     aria-label="FVG candlestick chart with shaded liquidity gaps and exact entry, stop-loss, and take-profit levels"
-                    onMouseMove={(e) => {
+                    onMouseDown={(e) => {
+                      if (e.button !== 0) return;
                       const rect = e.currentTarget.getBoundingClientRect();
                       if (rect.width <= 0 || rect.height <= 0) return;
                       const svgX = ((e.clientX - rect.left) / rect.width) * chartGeom.W;
+                      const isYAxis = svgX >= chartGeom.W - chartGeom.padR;
+                      const vp = fvgViewportRef.current;
+                      fvgDragRef.current = {
+                        mode: isYAxis ? "yaxis" : "pan",
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        startPanOffset: vp.panOffset,
+                        startYScale: vp.autoScale ? 1 : vp.yScale,
+                        startYPanFrac: vp.autoScale ? 0 : vp.yPanFrac,
+                        visibleAtStart: chartGeom.visibleCount,
+                        plotWidthPx: (chartGeom.innerW / chartGeom.W) * rect.width,
+                        plotHeightPx: (chartGeom.innerH / chartGeom.H) * rect.height,
+                        moved: false,
+                      };
+                      setFvgHoverZone(isYAxis ? "yaxis" : "plot");
+                      setFvgIsDragging(true);
+                    }}
+                    onMouseMove={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      if (rect.width <= 0 || rect.height <= 0) return;
+                      const drag = fvgDragRef.current;
+                      if (drag) {
+                        const dx = e.clientX - drag.startX;
+                        const dy = e.clientY - drag.startY;
+                        if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
+                          drag.moved = true;
+                        }
+                        if (drag.mode === "yaxis") {
+                          const nextScale = Math.max(
+                            0.35,
+                            Math.min(3.5, drag.startYScale * Math.exp(dy * 0.008))
+                          );
+                          setFvgAutoScale(false);
+                          setFvgYScale(nextScale);
+                          return;
+                        }
+                        const pxPerBar = Math.max(1, drag.plotWidthPx / Math.max(1, drag.visibleAtStart));
+                        const deltaBars = Math.round(dx / pxPerBar);
+                        const clamped = clampViewport(
+                          drag.visibleAtStart,
+                          drag.startPanOffset + deltaBars,
+                          bars.length,
+                          MIN_VISIBLE_BARS
+                        );
+                        setFvgPanOffset(clamped.panOffset);
+                        if (!fvgViewportRef.current.autoScale && drag.plotHeightPx > 0) {
+                          const nextYPan = Math.max(
+                            -1.5,
+                            Math.min(1.5, drag.startYPanFrac + dy / drag.plotHeightPx)
+                          );
+                          setFvgYPanFrac(nextYPan);
+                        }
+                        return;
+                      }
+
+                      const svgX = ((e.clientX - rect.left) / rect.width) * chartGeom.W;
                       const svgY = ((e.clientY - rect.top) / rect.height) * chartGeom.H;
+                      if (svgX >= chartGeom.W - chartGeom.padR) {
+                        setFvgHoverZone("yaxis");
+                        setFvgHoverIdx(null);
+                        setFvgHoverY(null);
+                        return;
+                      }
+                      setFvgHoverZone("plot");
                       const ratio = (svgX - chartGeom.padL) / Math.max(1, chartGeom.innerW);
                       const idx = Math.floor(ratio * chartGeom.viewBars.length);
                       if (idx >= 0 && idx < chartGeom.viewBars.length) {
@@ -1549,11 +1906,130 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
                         setFvgHoverY(null);
                       }
                     }}
+                    onMouseUp={() => {
+                      fvgDragRef.current = null;
+                      setFvgIsDragging(false);
+                    }}
                     onMouseLeave={() => {
+                      fvgDragRef.current = null;
+                      setFvgIsDragging(false);
+                      setFvgHoverZone("none");
                       setFvgHoverIdx(null);
                       setFvgHoverY(null);
                     }}
+                    onDoubleClick={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      if (rect.width <= 0) return;
+                      const svgX = ((e.clientX - rect.left) / rect.width) * chartGeom.W;
+                      if (svgX >= chartGeom.W - chartGeom.padR) {
+                        handleFvgResetAutoScale();
+                      } else {
+                        handleFvgResetView();
+                      }
+                    }}
+                    onTouchStart={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      if (rect.width <= 0 || rect.height <= 0) return;
+                      const vp = fvgViewportRef.current;
+                      if (e.touches.length === 2) {
+                        fvgDragRef.current = null;
+                        const t0 = e.touches[0];
+                        const t1 = e.touches[1];
+                        const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+                        const midX = (t0.clientX + t1.clientX) / 2;
+                        const svgX = ((midX - rect.left) / rect.width) * chartGeom.W;
+                        const anchorFraction = Math.max(
+                          0,
+                          Math.min(1, (svgX - chartGeom.padL) / Math.max(1, chartGeom.innerW))
+                        );
+                        fvgPinchRef.current = {
+                          dist: Math.max(10, dist),
+                          visibleAtStart: chartGeom.visibleCount,
+                          panOffsetAtStart: vp.panOffset,
+                          anchorFraction,
+                        };
+                        return;
+                      }
+                      if (e.touches.length === 1) {
+                        const t = e.touches[0];
+                        const svgX = ((t.clientX - rect.left) / rect.width) * chartGeom.W;
+                        const isYAxis = svgX >= chartGeom.W - chartGeom.padR;
+                        fvgPinchRef.current = null;
+                        fvgDragRef.current = {
+                          mode: isYAxis ? "yaxis" : "pan",
+                          startX: t.clientX,
+                          startY: t.clientY,
+                          startPanOffset: vp.panOffset,
+                          startYScale: vp.autoScale ? 1 : vp.yScale,
+                          startYPanFrac: vp.autoScale ? 0 : vp.yPanFrac,
+                          visibleAtStart: chartGeom.visibleCount,
+                          plotWidthPx: (chartGeom.innerW / chartGeom.W) * rect.width,
+                          plotHeightPx: (chartGeom.innerH / chartGeom.H) * rect.height,
+                          moved: false,
+                        };
+                      }
+                    }}
+                    onTouchMove={(e) => {
+                      if (e.touches.length === 2 && fvgPinchRef.current) {
+                        const t0 = e.touches[0];
+                        const t1 = e.touches[1];
+                        const dist = Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+                        const pinch = fvgPinchRef.current;
+                        const zoomFactor = pinch.dist / dist;
+                        const next = zoomViewportAtAnchor({
+                          visibleCount: pinch.visibleAtStart,
+                          panOffset: pinch.panOffsetAtStart,
+                          totalBars: bars.length,
+                          zoomFactor,
+                          anchorFraction: pinch.anchorFraction,
+                          minBars: MIN_VISIBLE_BARS,
+                        });
+                        setChartVisibleBars(next.visibleCount);
+                        setFvgPanOffset(next.panOffset);
+                        return;
+                      }
+                      if (e.touches.length === 1 && fvgDragRef.current) {
+                        const t = e.touches[0];
+                        const drag = fvgDragRef.current;
+                        const dx = t.clientX - drag.startX;
+                        const dy = t.clientY - drag.startY;
+                        if (drag.mode === "yaxis") {
+                          const nextScale = Math.max(
+                            0.35,
+                            Math.min(3.5, drag.startYScale * Math.exp(dy * 0.008))
+                          );
+                          setFvgAutoScale(false);
+                          setFvgYScale(nextScale);
+                          return;
+                        }
+                        const pxPerBar = Math.max(1, drag.plotWidthPx / Math.max(1, drag.visibleAtStart));
+                        const deltaBars = Math.round(dx / pxPerBar);
+                        const clamped = clampViewport(
+                          drag.visibleAtStart,
+                          drag.startPanOffset + deltaBars,
+                          bars.length,
+                          MIN_VISIBLE_BARS
+                        );
+                        setFvgPanOffset(clamped.panOffset);
+                      }
+                    }}
+                    onTouchEnd={() => {
+                      fvgDragRef.current = null;
+                      fvgPinchRef.current = null;
+                      setFvgIsDragging(false);
+                    }}
                   >
+                    <defs>
+                      <clipPath id="fvg-plot-clip">
+                        <rect
+                          x={chartGeom.padL}
+                          y={chartGeom.padT}
+                          width={chartGeom.innerW}
+                          height={chartGeom.innerH}
+                        />
+                      </clipPath>
+                    </defs>
+
                     {/* Axis dividers */}
                     <line
                       x1={chartGeom.W - chartGeom.padR}
@@ -1604,7 +2080,7 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
                     {[0, 0.25, 0.5, 0.75, 1].map((t) => {
                       const p = chartGeom.minP + (chartGeom.maxP - chartGeom.minP) * t;
                       const y = chartGeom.yOf(p);
-                      const collideLive = Math.abs(y - chartGeom.liveY) < 12;
+                      const collideLive = liveYInPlot && Math.abs(y - chartGeom.liveY) < 12;
                       const collideHover = hoverClampedY !== null && Math.abs(y - hoverClampedY) < 12;
                       return (
                         <g key={t}>
@@ -1632,109 +2108,121 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
                       );
                     })}
 
-                    {/* Shaded FVG zones */}
-                    {chartGeom.visibleZones.map((z) => {
-                      const localStart = Math.max(0, z.middleIndex - chartGeom.startIdx);
-                      const x1 = chartGeom.xOf(localStart);
-                      const x2 = chartGeom.W - chartGeom.padR;
-                      const yTop = chartGeom.yOf(z.top);
-                      const yBot = chartGeom.yOf(z.bottom);
-                      const yCe = chartGeom.yOf(z.ce);
-                      const isBull = z.direction === "BULLISH";
-                      const isSel = selectedPlan?.zoneId === z.id;
-                      const color = isBull ? "var(--accent-jade)" : "var(--accent-crimson)";
-                      return (
-                        <g
-                          key={z.id}
-                          onClick={() => setSelectedZoneId(z.id)}
-                          style={{ cursor: "pointer" }}
-                        >
-                          <rect
-                            x={x1}
-                            y={Math.min(yTop, yBot)}
-                            width={Math.max(4, x2 - x1)}
-                            height={Math.max(2, Math.abs(yBot - yTop))}
-                            fill={color}
-                            fillOpacity={isSel ? 0.28 : 0.13}
-                            stroke={color}
-                            strokeWidth={isSel ? 1.4 : 0.6}
-                            strokeOpacity={isSel ? 0.95 : 0.5}
-                          />
-                          <line
-                            x1={x1}
-                            x2={x2}
-                            y1={yCe}
-                            y2={yCe}
-                            stroke={color}
-                            strokeDasharray="3 3"
-                            strokeWidth={0.8}
-                            opacity={isSel ? 0.9 : 0.4}
-                          />
-                        </g>
-                      );
-                    })}
+                    {/* Clipped plot area: FVG zones, Candles, Live Line */}
+                    <g clipPath="url(#fvg-plot-clip)">
+                      {/* Shaded FVG zones */}
+                      {chartGeom.visibleZones.map((z) => {
+                        const localStart = Math.max(0, z.middleIndex - chartGeom.startIdx);
+                        const x1 = chartGeom.xOf(localStart);
+                        const x2 = chartGeom.W - chartGeom.padR;
+                        const yTop = chartGeom.yOf(z.top);
+                        const yBot = chartGeom.yOf(z.bottom);
+                        const yCe = chartGeom.yOf(z.ce);
+                        const isBull = z.direction === "BULLISH";
+                        const isSel = selectedPlan?.zoneId === z.id;
+                        const color = isBull ? "var(--accent-jade)" : "var(--accent-crimson)";
+                        return (
+                          <g
+                            key={z.id}
+                            onClick={() => {
+                              if (!fvgDragRef.current?.moved) setSelectedZoneId(z.id);
+                            }}
+                            style={{ cursor: "pointer" }}
+                          >
+                            <rect
+                              x={x1}
+                              y={Math.min(yTop, yBot)}
+                              width={Math.max(4, x2 - x1)}
+                              height={Math.max(2, Math.abs(yBot - yTop))}
+                              fill={color}
+                              fillOpacity={isSel ? 0.28 : 0.13}
+                              stroke={color}
+                              strokeWidth={isSel ? 1.4 : 0.6}
+                              strokeOpacity={isSel ? 0.95 : 0.5}
+                            />
+                            <line
+                              x1={x1}
+                              x2={x2}
+                              y1={yCe}
+                              y2={yCe}
+                              stroke={color}
+                              strokeDasharray="3 3"
+                              strokeWidth={0.8}
+                              opacity={isSel ? 0.9 : 0.4}
+                            />
+                          </g>
+                        );
+                      })}
 
-                    {/* Candles */}
-                    {chartGeom.viewBars.map((b, i) => {
-                      const x = chartGeom.xOf(i);
-                      const up = b.close >= b.open;
-                      const col = up ? "var(--accent-jade)" : "var(--accent-crimson)";
-                      const yH = chartGeom.yOf(b.high);
-                      const yL = chartGeom.yOf(b.low);
-                      const yO = chartGeom.yOf(b.open);
-                      const yC = chartGeom.yOf(b.close);
-                      const bodyTop = Math.min(yO, yC);
-                      const bodyH = Math.max(1.5, Math.abs(yC - yO));
-                      return (
-                        <g key={b.time}>
-                          <line x1={x} x2={x} y1={yH} y2={yL} stroke={col} strokeWidth={1.1} />
-                          <rect
-                            x={x - chartGeom.candleW / 2}
-                            y={bodyTop}
-                            width={chartGeom.candleW}
-                            height={bodyH}
-                            fill={col}
-                            rx={0.8}
-                          />
-                        </g>
-                      );
-                    })}
+                      {/* Candles */}
+                      {chartGeom.viewBars.map((b, i) => {
+                        const x = chartGeom.xOf(i);
+                        const up = b.close >= b.open;
+                        const col = up ? "var(--accent-jade)" : "var(--accent-crimson)";
+                        const yH = chartGeom.yOf(b.high);
+                        const yL = chartGeom.yOf(b.low);
+                        const yO = chartGeom.yOf(b.open);
+                        const yC = chartGeom.yOf(b.close);
+                        const bodyTop = Math.min(yO, yC);
+                        const bodyH = Math.max(1.5, Math.abs(yC - yO));
+                        return (
+                          <g key={b.time}>
+                            <line x1={x} x2={x} y1={yH} y2={yL} stroke={col} strokeWidth={1.1} />
+                            <rect
+                              x={x - chartGeom.candleW / 2}
+                              y={bodyTop}
+                              width={chartGeom.candleW}
+                              height={bodyH}
+                              fill={col}
+                              rx={0.8}
+                            />
+                          </g>
+                        );
+                      })}
 
-                    {/* Live spot price line + right-axis pill */}
-                    <g pointerEvents="none">
-                      <line
-                        x1={chartGeom.padL}
-                        x2={chartGeom.W - chartGeom.padR}
-                        y1={chartGeom.liveY}
-                        y2={chartGeom.liveY}
-                        stroke={chartGeom.liveUp ? "var(--accent-jade)" : "var(--accent-crimson)"}
-                        strokeDasharray="3 3"
-                        strokeWidth={1}
-                        opacity={0.75}
-                      />
-                      <rect
-                        x={chartGeom.W - chartGeom.padR + 2}
-                        y={chartGeom.liveY - 8}
-                        width={chartGeom.padR - 4}
-                        height={16}
-                        rx={3}
-                        fill={chartGeom.liveUp ? "var(--accent-jade)" : "var(--accent-crimson)"}
-                      />
-                      <text
-                        x={chartGeom.W - chartGeom.padR + 6}
-                        y={chartGeom.liveY + 3.2}
-                        fill="var(--bg-canvas)"
-                        fontSize={9}
-                        fontWeight={700}
-                        fontFamily="var(--font-mono)"
-                      >
-                        {fmtPrice(chartGeom.livePrice)}
-                      </text>
+                      {/* Live spot price horizontal line */}
+                      {liveYInPlot && (
+                        <line
+                          x1={chartGeom.padL}
+                          x2={chartGeom.W - chartGeom.padR}
+                          y1={chartGeom.liveY}
+                          y2={chartGeom.liveY}
+                          stroke={chartGeom.liveUp ? "var(--accent-jade)" : "var(--accent-crimson)"}
+                          strokeDasharray="3 3"
+                          strokeWidth={1}
+                          opacity={0.75}
+                          pointerEvents="none"
+                        />
+                      )}
                     </g>
+
+                    {/* Live spot price right-axis pill */}
+                    {liveYInPlot && (
+                      <g pointerEvents="none">
+                        <rect
+                          x={chartGeom.W - chartGeom.padR + 2}
+                          y={chartGeom.liveY - 8}
+                          width={chartGeom.padR - 4}
+                          height={16}
+                          rx={3}
+                          fill={chartGeom.liveUp ? "var(--accent-jade)" : "var(--accent-crimson)"}
+                        />
+                        <text
+                          x={chartGeom.W - chartGeom.padR + 6}
+                          y={chartGeom.liveY + 3.2}
+                          fill="var(--bg-canvas)"
+                          fontSize={9}
+                          fontWeight={700}
+                          fontFamily="var(--font-mono)"
+                        >
+                          {fmtPrice(chartGeom.livePrice)}
+                        </text>
+                      </g>
+                    )}
 
                     {/* Swing Triangles (▲ cyan / ▼ coral) & Horizontal Sky-Blue Liquidity Grab Lines ("گرب سقف و کف") */}
                     {showLiquidityGrabs && (
-                      <g pointerEvents="none">
+                      <g pointerEvents="none" clipPath="url(#fvg-plot-clip)">
                         {chartGeom.visibleSwings.map((sm) => {
                           const x = chartGeom.xOf(sm.index - chartGeom.startIdx);
                           const y = chartGeom.yOf(sm.price);
@@ -2029,6 +2517,90 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
                       </g>
                     )}
                   </svg>
+
+                  {/* Floating TradingView-style Bottom Navigation Dock */}
+                  <div className="pointer-events-none absolute bottom-7 left-1/2 -translate-x-1/2 flex items-center gap-1 rounded-md border border-rm-border/80 bg-rm-surface/90 px-1.5 py-1 shadow-sm backdrop-blur-sm">
+                    <button
+                      type="button"
+                      onClick={() => handleFvgZoom(1.33)}
+                      className="pointer-events-auto rounded p-1 text-rm-muted hover:bg-rm-canvas hover:text-rm-ink transition-colors"
+                      title={isFa ? "کوچک‌نمایی" : "Zoom Out"}
+                      aria-label={isFa ? "کوچک‌نمایی" : "Zoom Out"}
+                    >
+                      <ZoomOut className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleFvgZoom(0.75)}
+                      className="pointer-events-auto rounded p-1 text-rm-muted hover:bg-rm-canvas hover:text-rm-ink transition-colors"
+                      title={isFa ? "بزرگ‌نمایی" : "Zoom In"}
+                      aria-label={isFa ? "بزرگ‌نمایی" : "Zoom In"}
+                    >
+                      <ZoomIn className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="h-3.5 w-px bg-rm-border/80" />
+                    <button
+                      type="button"
+                      onClick={() => handleFvgPanStep(-1)}
+                      className="pointer-events-auto rounded p-1 text-rm-muted hover:bg-rm-canvas hover:text-rm-ink transition-colors"
+                      title={isFa ? "حرکت به کندل‌های قدیمی‌تر" : "Pan Earlier"}
+                      aria-label={isFa ? "حرکت به چپ" : "Pan Earlier"}
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleFvgPanStep(1)}
+                      disabled={chartGeom.panOffset <= 0}
+                      className="pointer-events-auto rounded p-1 text-rm-muted hover:bg-rm-canvas hover:text-rm-ink disabled:opacity-35 transition-colors"
+                      title={isFa ? "حرکت به کندل‌های جدیدتر" : "Pan Newer"}
+                      aria-label={isFa ? "حرکت به راست" : "Pan Newer"}
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                    {chartGeom.panOffset > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setFvgPanOffset(0)}
+                        className="pointer-events-auto inline-flex items-center gap-0.5 rounded bg-rm-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-rm-accent-hover hover:bg-rm-accent/25 whitespace-nowrap transition-colors"
+                        title={isFa ? "پرش به آخرین کندل زنده" : "Jump to Latest"}
+                      >
+                        <ChevronsRight className="h-3.5 w-3.5" />
+                        <span>{isFa ? "آخرین" : "Live"}</span>
+                      </button>
+                    )}
+                    <span className="h-3.5 w-px bg-rm-border/80" />
+                    <button
+                      type="button"
+                      onClick={handleFvgResetView}
+                      className="pointer-events-auto rounded p-1 text-rm-muted hover:bg-rm-canvas hover:text-rm-ink transition-colors"
+                      title={isFa ? "بازنشانی نما و مقیاس" : "Reset View"}
+                      aria-label={isFa ? "بازنشانی نما" : "Reset View"}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Clean Unboxed Interaction Hint */}
+                <div
+                  dir={isFa ? "rtl" : "ltr"}
+                  className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-rm-subtle"
+                >
+                  <span>
+                    {isFa
+                      ? "اسکرول موس: زوم روی نشانگر · کشیدن: جابجایی نمودار · کشیدن محور قیمت: تغییر مقیاس عمودی · دابل‌کلیک: بازنشانی"
+                      : "Wheel: Zoom at cursor · Drag: Pan chart · Drag right axis: Scale price · Pinch: Touch zoom · Double-click: Reset"}
+                  </span>
+                  {!fvgAutoScale && (
+                    <button
+                      type="button"
+                      onClick={handleFvgResetAutoScale}
+                      className="text-rm-accent-hover hover:underline whitespace-nowrap"
+                    >
+                      {isFa ? "بازگشت به مقیاس خودکار" : "Reset Auto Scale"}
+                    </button>
+                  )}
                 </div>
               </div>
             );

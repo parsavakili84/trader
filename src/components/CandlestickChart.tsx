@@ -13,6 +13,13 @@ import {
   MousePointer2,
   X,
   SlidersHorizontal,
+  Maximize2,
+  Minimize2,
+  Magnet,
+  Camera,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsRight,
 } from "lucide-react";
 import { selectMajorSwingCallouts } from "../quant/structure";
 import {
@@ -20,6 +27,13 @@ import {
   buildChartPositionBox,
   type ChartPositionBox,
 } from "../quant/liquidityGrab";
+import {
+  MIN_VISIBLE_BARS,
+  DEFAULT_VISIBLE_BARS,
+  applyVerticalPriceTransform,
+  clampViewport,
+  zoomViewportAtAnchor,
+} from "../quant/chartViewport";
 import {
   type ChartDrawing,
   type ChartDrawingPoint,
@@ -125,11 +139,20 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const [showPredictCone, setShowPredictCone] = useState(false);
   const [showArenaOverlay, setShowArenaOverlay] = useState(true);
 
-  const [visibleCount, setVisibleCount] = useState(95);
+  const [visibleCount, setVisibleCount] = useState(DEFAULT_VISIBLE_BARS);
   const [panOffset, setPanOffset] = useState(0);
+  const [yScale, setYScale] = useState(1);
+  const [yPanFrac, setYPanFrac] = useState(0);
+  const [autoScale, setAutoScale] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [magnetEnabled, setMagnetEnabled] = useState(true);
+  const [hoverZone, setHoverZone] = useState<"plot" | "yaxis" | "none">("none");
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [hoverCoords, setHoverCoords] = useState<{ x: number; y: number } | null>(null);
   const [size, setSize] = useState({ width: 820, height: 510 });
+
+  const viewportRef = useRef({ visibleCount: DEFAULT_VISIBLE_BARS, panOffset: 0, yScale: 1, yPanFrac: 0, autoScale: true });
+  viewportRef.current = { visibleCount, panOffset, yScale, yPanFrac, autoScale };
 
   // Interactive Drawing Tools state (persisted per symbol + timeframe)
   const [drawings, setDrawings] = useState<ChartDrawing[]>(() =>
@@ -155,23 +178,53 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     return () => window.removeEventListener(THEME_CHANGE_EVENT, onThemeChange);
   }, []);
 
-  // Drag-pan state when cursor tool is "none"
+  // Drag-pan & right price-axis vertical zoom refs
   const panDragRef = useRef<{
     active: boolean;
+    mode: "plot" | "yaxis";
     startX: number;
+    startY: number;
     startOffset: number;
-  }>({ active: false, startX: 0, startOffset: 0 });
+    startYScale: number;
+    startYPanFrac: number;
+  }>({
+    active: false,
+    mode: "plot",
+    startX: 0,
+    startY: 0,
+    startOffset: 0,
+    startYScale: 1,
+    startYPanFrac: 0,
+  });
 
-  // Prevent stuck panning if user releases mouse button outside the canvas
+  // 2-finger touch pinch-to-zoom state
+  const pinchRef = useRef<{
+    active: boolean;
+    startDist: number;
+    startVisibleCount: number;
+    startPanOffset: number;
+    anchorFraction: number;
+  }>({
+    active: false,
+    startDist: 0,
+    startVisibleCount: DEFAULT_VISIBLE_BARS,
+    startPanOffset: 0,
+    anchorFraction: 0.5,
+  });
+
+  // Prevent stuck panning/pinching if user releases pointer outside the canvas
   useEffect(() => {
     const endDrag = () => {
       panDragRef.current.active = false;
+      pinchRef.current.active = false;
     };
     window.addEventListener("mouseup", endDrag);
     window.addEventListener("touchend", endDrag);
+    window.addEventListener("touchcancel", endDrag);
     return () => {
       window.removeEventListener("mouseup", endDrag);
       window.removeEventListener("touchend", endDrag);
+      window.removeEventListener("touchcancel", endDrag);
     };
   }, []);
 
@@ -213,7 +266,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     setSelectedDrawingId(null);
   }, [drawings.length, commitDrawings]);
 
-  // Keyboard shortcuts: Ctrl+Z / Cmd+Z undo, Delete/Backspace selected drawing, Escape cancel
+  // Keyboard shortcuts: +/- zoom, Left/Right pan, 0/Home reset, F fullscreen, M magnet, Ctrl+Z undo, Delete/Escape
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -221,7 +274,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         target &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT")
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
       ) {
         return;
       }
@@ -229,20 +283,74 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         e.preventDefault();
         handleUndo();
       } else if (e.key === "Escape") {
-        setDraftStart(null);
-        setDraftPreview(null);
-        setDrawMenuOpen(false);
-        setActiveTool("none");
-        setSelectedDrawingId(null);
+        if (activeTool !== "none" || drawMenuOpen) {
+          setDraftStart(null);
+          setDraftPreview(null);
+          setDrawMenuOpen(false);
+          setActiveTool("none");
+          setSelectedDrawingId(null);
+        } else if (isFullscreen) {
+          setIsFullscreen(false);
+        }
       } else if ((e.key === "Delete" || e.key === "Backspace") && selectedDrawingId) {
         e.preventDefault();
         commitDrawings(drawings.filter((d) => d.id !== selectedDrawingId));
         setSelectedDrawingId(null);
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const total = snapshot.bars.length;
+        if (total <= 0) return;
+        if (e.key === "+" || e.key === "=") {
+          e.preventDefault();
+          const cur = viewportRef.current;
+          const next = zoomViewportAtAnchor({
+            visibleCount: cur.visibleCount,
+            panOffset: cur.panOffset,
+            totalBars: total,
+            zoomFactor: 0.8,
+            anchorFraction: 0.85,
+          });
+          setVisibleCount(next.visibleCount);
+          setPanOffset(next.panOffset);
+        } else if (e.key === "-") {
+          e.preventDefault();
+          const cur = viewportRef.current;
+          const next = zoomViewportAtAnchor({
+            visibleCount: cur.visibleCount,
+            panOffset: cur.panOffset,
+            totalBars: total,
+            zoomFactor: 1.25,
+            anchorFraction: 0.85,
+          });
+          setVisibleCount(next.visibleCount);
+          setPanOffset(next.panOffset);
+        } else if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          const cur = viewportRef.current;
+          const step = Math.max(2, Math.round(cur.visibleCount * 0.1));
+          const clamped = clampViewport(cur.visibleCount, cur.panOffset + step, total);
+          setPanOffset(clamped.panOffset);
+        } else if (e.key === "ArrowRight") {
+          e.preventDefault();
+          const cur = viewportRef.current;
+          const step = Math.max(2, Math.round(cur.visibleCount * 0.1));
+          const clamped = clampViewport(cur.visibleCount, cur.panOffset - step, total);
+          setPanOffset(clamped.panOffset);
+        } else if (e.key === "0" || e.key === "Home") {
+          setVisibleCount(DEFAULT_VISIBLE_BARS);
+          setPanOffset(0);
+          setYScale(1);
+          setYPanFrac(0);
+          setAutoScale(true);
+        } else if (e.key.toLowerCase() === "f") {
+          setIsFullscreen((v) => !v);
+        } else if (e.key.toLowerCase() === "m") {
+          setMagnetEnabled((v) => !v);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleUndo, selectedDrawingId, drawings, commitDrawings]);
+  }, [handleUndo, selectedDrawingId, drawings, commitDrawings, activeTool, drawMenuOpen, isFullscreen, snapshot.bars.length]);
 
   const applyPreset = (preset: LayerPreset) => {
     setActivePreset(preset);
@@ -339,20 +447,28 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     setPanOffset(Math.max(0, total - targetEnd));
   }, [highlightedArenaTrade, snapshot.bars, snapshot.symbol]);
 
-  // Responsive ResizeObserver (dominant chart height)
+  // Responsive ResizeObserver (dominant chart height + full-viewport height in fullscreen mode)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const updateSize = () => {
       const w = Math.max(320, Math.floor(el.clientWidth));
-      const h = showRsiPane ? 590 : 510;
+      const h = isFullscreen
+        ? Math.max(420, Math.floor(window.innerHeight - 155))
+        : showRsiPane
+          ? 590
+          : 510;
       setSize({ width: w, height: h });
     };
     updateSize();
     const ro = new ResizeObserver(updateSize);
     ro.observe(el);
-    return () => ro.disconnect();
-  }, [showRsiPane]);
+    window.addEventListener("resize", updateSize);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", updateSize);
+    };
+  }, [showRsiPane, isFullscreen]);
 
   const bars = snapshot.bars;
   const totalBars = bars.length;
@@ -453,10 +569,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   ]);
 
   const { startIdx, endIdx } = useMemo(() => {
-    const count = Math.min(totalBars, Math.max(35, visibleCount));
-    const clampedOffset = Math.max(0, Math.min(Math.max(0, totalBars - count), panOffset));
-    const end = totalBars - clampedOffset;
-    const start = Math.max(0, end - count);
+    const clamped = clampViewport(visibleCount, panOffset, totalBars, MIN_VISIBLE_BARS);
+    const end = totalBars - clamped.panOffset;
+    const start = Math.max(0, end - clamped.visibleCount);
     return { startIdx: start, endIdx: end };
   }, [totalBars, visibleCount, panOffset]);
 
@@ -561,9 +676,14 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       }
     }
     const rawSpan = Math.max(1e-6, maxP - minP);
-    minP -= rawSpan * 0.12;
-    maxP += rawSpan * 0.12;
-    const span = maxP - minP;
+    const baseMinP = minP - rawSpan * 0.12;
+    const baseMaxP = maxP + rawSpan * 0.12;
+    const transformed = autoScale
+      ? { minP: baseMinP, maxP: baseMaxP, span: Math.max(1e-6, baseMaxP - baseMinP) }
+      : applyVerticalPriceTransform({ baseMinP, baseMaxP, yScale, yPanFrac });
+    minP = transformed.minP;
+    maxP = transformed.maxP;
+    const span = transformed.span;
 
     return {
       W,
@@ -592,6 +712,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     startIdx,
     endIdx,
     panOffset,
+    autoScale,
+    yScale,
+    yPanFrac,
+    showTradeBox,
+    activePositionBox,
     showPredictCone,
     snapshot.mlForecast.predictions,
     showLevels,
@@ -620,14 +745,41 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const activeEma20 = snapshot.indicators.ema20[activeBarIndex];
   const activeEma50 = snapshot.indicators.ema50[activeBarIndex];
 
-  // Mouse-wheel zoom on canvas (non-passive so page doesn't scroll while zooming chart)
+  // Cursor-anchored mouse-wheel zoom + trackpad horizontal pan (non-passive so page doesn't scroll)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || totalBars === 0) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      const delta = e.deltaY > 0 ? 15 : -15;
-      setVisibleCount((prev) => Math.max(30, Math.min(totalBars, prev + delta)));
+      const rect = canvas.getBoundingClientRect();
+      const cur = viewportRef.current;
+
+      // Horizontal trackpad swipe or Shift + Wheel pans time left/right
+      if (e.shiftKey || (Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 2)) {
+        const horizDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        const barStep = Math.max(1, Math.round((Math.abs(horizDelta) / 48) * Math.max(2, cur.visibleCount * 0.06)));
+        const dir = horizDelta > 0 ? -1 : 1; // swipe right / shift+scroll down moves toward newer bars
+        const clamped = clampViewport(cur.visibleCount, cur.panOffset + dir * barStep, totalBars, MIN_VISIBLE_BARS);
+        setPanOffset(clamped.panOffset);
+        return;
+      }
+
+      // Smooth cursor-anchored zoom (pin the exact candle under the cursor)
+      const relX = e.clientX - rect.left;
+      const plotW = Math.max(1, rect.width - 104);
+      const anchorFraction = Math.max(0.02, Math.min(0.98, (relX - 12) / plotW));
+      const clampedDelta = Math.max(-180, Math.min(180, e.deltaY));
+      const zoomFactor = Math.exp(clampedDelta * 0.0016);
+      const next = zoomViewportAtAnchor({
+        visibleCount: cur.visibleCount,
+        panOffset: cur.panOffset,
+        totalBars,
+        zoomFactor,
+        anchorFraction,
+        minBars: MIN_VISIBLE_BARS,
+      });
+      setVisibleCount(next.visibleCount);
+      setPanOffset(next.panOffset);
     };
     canvas.addEventListener("wheel", onWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", onWheel);
@@ -673,13 +825,31 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       const stepX = plotW / slots;
       const relIdx = Math.round((clampedX - padLeft) / stepX - 0.5);
       const globalIdx = Math.max(0, Math.min(totalBars - 1, startIdx + relIdx));
-      const price = maxP - ((clampedY - padTop) / priceHeight) * span;
+      let price = maxP - ((clampedY - padTop) / priceHeight) * span;
+
+      // Magnet mode: snap drawing anchor cleanly to closest candle OHLC wick/body within 16px
+      if (magnetEnabled && bars[globalIdx]) {
+        const b = bars[globalIdx];
+        const candidates = [b.high, b.low, b.open, b.close];
+        let bestPrice = price;
+        let bestDistPx = 16;
+        for (const c of candidates) {
+          const cy = padTop + ((maxP - c) / span) * priceHeight;
+          const dist = Math.abs(cy - clampedY);
+          if (dist < bestDistPx) {
+            bestDistPx = dist;
+            bestPrice = c;
+          }
+        }
+        price = bestPrice;
+      }
+
       return {
         time: bars[globalIdx].time,
         price: Math.max(minP, Math.min(maxP, price)),
       };
     },
-    [chartGeom, totalBars, startIdx, bars]
+    [chartGeom, totalBars, startIdx, bars, magnetEnabled]
   );
 
   // Main Canvas Draw Loop
@@ -2123,11 +2293,33 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     if (e.button !== 0) return;
     setDrawMenuOpen(false);
 
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = e.clientX - rect.left;
+    const isOnPriceAxis = relX > chartGeom.padLeft + chartGeom.plotW;
+
+    // Dragging on the right price axis scales candles vertically (TradingView-style)
+    if (isOnPriceAxis) {
+      panDragRef.current = {
+        active: true,
+        mode: "yaxis",
+        startX: e.clientX,
+        startY: e.clientY,
+        startOffset: panOffset,
+        startYScale: yScale,
+        startYPanFrac: yPanFrac,
+      };
+      return;
+    }
+
     if (activeTool === "none") {
       panDragRef.current = {
         active: true,
+        mode: "plot",
         startX: e.clientX,
+        startY: e.clientY,
         startOffset: panOffset,
+        startYScale: yScale,
+        startYPanFrac: yPanFrac,
       };
       return;
     }
@@ -2136,7 +2328,6 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     if (!pt) return;
 
     if (activeTool === "select") {
-      const rect = e.currentTarget.getBoundingClientRect();
       const px = e.clientX - rect.left;
       const py = e.clientY - rect.top;
       const { padTop, priceHeight, maxP, span } = chartGeom;
@@ -2211,13 +2402,36 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     setHoverCoords({ x, y });
+    const onYAxis = x > chartGeom.padLeft + chartGeom.plotW;
+    setHoverZone(onYAxis ? "yaxis" : "plot");
 
-    if (panDragRef.current.active && activeTool === "none") {
-      const dx = e.clientX - panDragRef.current.startX;
-      const stepX = chartGeom.plotW / Math.max(1, chartGeom.totalSlots || chartGeom.count);
-      const barShift = Math.round(dx / Math.max(2, stepX));
-      const maxOffset = Math.max(0, totalBars - Math.min(totalBars, Math.max(35, visibleCount)));
-      setPanOffset(Math.max(0, Math.min(maxOffset, panDragRef.current.startOffset + barShift)));
+    if (panDragRef.current.active) {
+      if (panDragRef.current.mode === "yaxis") {
+        // Dragging UP stretches price scale (taller candles), DOWN compresses
+        const dy = panDragRef.current.startY - e.clientY;
+        const nextScale = Math.max(0.35, Math.min(3.5, panDragRef.current.startYScale * Math.exp(dy * 0.006)));
+        setAutoScale(false);
+        setYScale(nextScale);
+        return;
+      }
+
+      if (activeTool === "none") {
+        const dx = e.clientX - panDragRef.current.startX;
+        const stepX = chartGeom.plotW / Math.max(1, chartGeom.totalSlots || chartGeom.count);
+        const barShift = Math.round(dx / Math.max(2, stepX));
+        const clamped = clampViewport(visibleCount, panDragRef.current.startOffset + barShift, totalBars, MIN_VISIBLE_BARS);
+        setPanOffset(clamped.panOffset);
+
+        // Free vertical panning when Auto-Scale is unlocked
+        if (!autoScale && chartGeom.priceHeight > 0) {
+          const dy = e.clientY - panDragRef.current.startY;
+          const nextPan = Math.max(
+            -2.0,
+            Math.min(2.0, panDragRef.current.startYPanFrac + (dy / chartGeom.priceHeight) / Math.max(0.35, yScale))
+          );
+          setYPanFrac(nextPan);
+        }
+      }
     }
 
     if (draftStart && activeTool !== "none" && activeTool !== "select" && activeTool !== "hline") {
@@ -2245,9 +2459,57 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     panDragRef.current.active = false;
   };
 
+  const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = e.clientX - rect.left;
+    if (relX > chartGeom.padLeft + chartGeom.plotW) {
+      // Double-click right price axis -> Auto-Scale reset only
+      setYScale(1);
+      setYPanFrac(0);
+      setAutoScale(true);
+      return;
+    }
+    resetView();
+  };
+
   const resetView = () => {
-    setVisibleCount(95);
+    setVisibleCount(DEFAULT_VISIBLE_BARS);
     setPanOffset(0);
+    setYScale(1);
+    setYPanFrac(0);
+    setAutoScale(true);
+  };
+
+  const zoomBy = (factor: number) => {
+    const next = zoomViewportAtAnchor({
+      visibleCount,
+      panOffset,
+      totalBars,
+      zoomFactor: factor,
+      anchorFraction: 0.85,
+      minBars: MIN_VISIBLE_BARS,
+    });
+    setVisibleCount(next.visibleCount);
+    setPanOffset(next.panOffset);
+  };
+
+  const panByBars = (delta: number) => {
+    const clamped = clampViewport(visibleCount, panOffset + delta, totalBars, MIN_VISIBLE_BARS);
+    setPanOffset(clamped.panOffset);
+  };
+
+  const handleDownloadPng = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    try {
+      const url = canvas.toDataURL("image/png");
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${snapshot.symbol}-${snapshot.timeframe}-chart.png`;
+      a.click();
+    } catch {
+      // ignore if canvas export unavailable
+    }
   };
 
   const toolItems: Array<{
@@ -2292,10 +2554,14 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
   return (
     <section
-      className="rounded-xl border border-rm-border bg-rm-surface overflow-hidden scroll-mb-16"
+      className={
+        isFullscreen
+          ? "fixed inset-0 z-50 flex flex-col bg-rm-surface overflow-hidden"
+          : "rounded-xl border border-rm-border bg-rm-surface overflow-hidden scroll-mb-16"
+      }
       data-testid="candlestick-chart-section"
     >
-      {/* 1-Click Layer Presets Bar */}
+      {/* 1-Click Layer Presets + Quick Zoom Range & Fullscreen Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rm-border bg-rm-sidebar px-4 py-2">
         <div
           className="flex flex-wrap items-center gap-1.5"
@@ -2363,26 +2629,14 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                 ? `نمایش: ${highlightedAlert.setupName} · بازگشت به برآیند`
                 : `Watch Plotted · Return to Unified Verdict`}
             </button>
-          ) : (tradeLevels && tradeLevels.action !== "HOLD") || (unifiedVerdict && unifiedVerdict.direction !== "NEUTRAL") ? (
-            <span
-              data-testid="plotting-source-badge"
-              className="rounded border border-rm-border bg-rm-canvas px-2 py-0.5 text-[10.5px] text-rm-muted mr-1 whitespace-nowrap"
-            >
-              {isFa
-                ? showLevels
-                  ? "سطوح فعال: ورود / حد ضرر / تارگت"
-                  : "سطوح تصمیم مخفی است"
-                : showLevels
-                  ? "Levels: Entry / SL / TP"
-                  : "Trade Levels Hidden"}
-            </span>
           ) : null}
+
           {arenaChampionPosition && arenaChampionPosition.symbol === snapshot.symbol && !highlightedArenaTrade && (
             <button
               type="button"
               onClick={() => setShowArenaOverlay((v) => !v)}
               data-testid="toggle-arena-overlay-btn"
-              className={`rounded border px-2 py-0.5 text-[10.5px] mr-1 whitespace-nowrap transition-colors ${
+              className={`rounded border px-2 py-0.5 text-[10.5px] whitespace-nowrap transition-colors ${
                 showArenaOverlay
                   ? "border-rm-accent/50 bg-rm-accent/15 text-rm-accent-hover"
                   : "border-rm-border bg-rm-canvas text-rm-subtle hover:text-rm-ink"
@@ -2391,10 +2645,46 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               {isFa ? "لایه قهرمان AI" : "AI Champ"}
             </button>
           )}
+
+          {/* Quick Zoom Window Presets (bars) */}
+          <div
+            className="hidden sm:flex items-center gap-0.5 rounded-md border border-rm-border bg-rm-canvas p-0.5 text-[10.5px] font-mono tabular-nums"
+            role="group"
+            aria-label={isFa ? "بازه تعداد کندل" : "Visible bars preset"}
+          >
+            {[
+              { label: "30", count: 30 },
+              { label: "60", count: 60 },
+              { label: "100", count: 100 },
+              { label: isFa ? "همه" : "All", count: Math.max(DEFAULT_VISIBLE_BARS, totalBars) },
+            ].map((rng) => {
+              const target = Math.min(totalBars || rng.count, rng.count);
+              const isAct = Math.abs(visibleCount - target) <= 3;
+              return (
+                <button
+                  key={rng.label}
+                  type="button"
+                  onClick={() => {
+                    const next = clampViewport(target, panOffset, totalBars, MIN_VISIBLE_BARS);
+                    setVisibleCount(next.visibleCount);
+                    setPanOffset(next.panOffset);
+                  }}
+                  className={`rounded px-1.5 py-0.5 whitespace-nowrap transition-colors ${
+                    isAct
+                      ? "bg-rm-accent/20 text-rm-accent-hover font-semibold"
+                      : "text-rm-subtle hover:text-rm-ink"
+                  }`}
+                >
+                  {rng.label}
+                </button>
+              );
+            })}
+          </div>
+
           <button
             type="button"
-            onClick={() => setVisibleCount((c) => Math.max(35, c - 20))}
-            title={isFa ? "بزرگ‌نمایی" : "Zoom in"}
+            onClick={() => zoomBy(0.78)}
+            title={isFa ? "بزرگ‌نمایی (+ یا اسکرول بالا)" : "Zoom in (+ or scroll up)"}
             aria-label="Zoom in"
             className="rounded-md border border-rm-border bg-rm-canvas p-1 text-rm-muted hover:border-rm-border-strong hover:text-rm-ink"
           >
@@ -2402,12 +2692,53 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setVisibleCount((c) => Math.min(totalBars, c + 25))}
-            title={isFa ? "کوچک‌نمایی" : "Zoom out"}
+            onClick={() => zoomBy(1.28)}
+            title={isFa ? "کوچک‌نمایی (- یا اسکرول پایین)" : "Zoom out (- or scroll down)"}
             aria-label="Zoom out"
             className="rounded-md border border-rm-border bg-rm-canvas p-1 text-rm-muted hover:border-rm-border-strong hover:text-rm-ink"
           >
             <ZoomOut className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            data-testid="chart-autoscale-btn"
+            onClick={() => {
+              setYScale(1);
+              setYPanFrac(0);
+              setAutoScale(true);
+            }}
+            title={isFa ? "تنظیم خودکار محور قیمت (یا دابل‌کلیک روی اعداد قیمت)" : "Auto-fit price scale (or double-click price axis)"}
+            className={`rounded-md border px-2 py-0.5 text-[10.5px] font-mono font-semibold whitespace-nowrap transition-colors ${
+              autoScale
+                ? "border-rm-accent/60 bg-rm-accent/15 text-rm-accent-hover"
+                : "border-rm-border bg-rm-canvas text-rm-muted hover:text-rm-ink"
+            }`}
+          >
+            Auto
+          </button>
+          <button
+            type="button"
+            data-testid="chart-snapshot-btn"
+            onClick={handleDownloadPng}
+            title={isFa ? "ذخیره تصویر نمودار (PNG)" : "Save chart PNG"}
+            aria-label="Save chart PNG"
+            className="rounded-md border border-rm-border bg-rm-canvas p-1 text-rm-muted hover:border-rm-border-strong hover:text-rm-ink"
+          >
+            <Camera className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            data-testid="chart-fullscreen-btn"
+            onClick={() => setIsFullscreen((v) => !v)}
+            title={isFa ? "تمام‌صفحه (کلید F)" : "Fullscreen (F)"}
+            aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+            className={`rounded-md border p-1 transition-colors ${
+              isFullscreen
+                ? "border-rm-accent/70 bg-rm-accent/20 text-rm-accent-hover"
+                : "border-rm-border bg-rm-canvas text-rm-muted hover:border-rm-border-strong hover:text-rm-ink"
+            }`}
+          >
+            {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
           </button>
         </div>
       </div>
@@ -2589,8 +2920,12 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         </div>
       )}
 
-      {/* High-DPI Canvas + Floating Bottom Corner Controls */}
-      <div ref={containerRef} dir="ltr" className="relative w-full select-none bg-rm-canvas">
+      {/* High-DPI Canvas + TradingView-Style Floating Controls */}
+      <div
+        ref={containerRef}
+        dir="ltr"
+        className={`relative w-full select-none bg-rm-canvas ${isFullscreen ? "flex-1" : ""}`}
+      >
         <canvas
           ref={canvasRef}
           data-testid="candlestick-canvas"
@@ -2598,35 +2933,83 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
-          onDoubleClick={resetView}
+          onDoubleClick={handleDoubleClick}
           onTouchStart={(e) => {
-            if (e.touches.length === 1 && activeTool === "none") {
+            if (e.touches.length === 2) {
+              // 2-finger pinch-to-zoom anchored at midpoint
+              panDragRef.current.active = false;
+              const dx = e.touches[0].clientX - e.touches[1].clientX;
+              const dy = e.touches[0].clientY - e.touches[1].clientY;
+              const dist = Math.max(10, Math.hypot(dx, dy));
+              const rect = e.currentTarget.getBoundingClientRect();
+              const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2 - rect.left;
+              const anchorFraction = Math.max(0.05, Math.min(0.95, (midX - 12) / Math.max(1, rect.width - 104)));
+              pinchRef.current = {
+                active: true,
+                startDist: dist,
+                startVisibleCount: visibleCount,
+                startPanOffset: panOffset,
+                anchorFraction,
+              };
+            } else if (e.touches.length === 1 && activeTool === "none") {
+              pinchRef.current.active = false;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const relX = e.touches[0].clientX - rect.left;
               panDragRef.current = {
                 active: true,
+                mode: relX > chartGeom.padLeft + chartGeom.plotW ? "yaxis" : "plot",
                 startX: e.touches[0].clientX,
+                startY: e.touches[0].clientY,
                 startOffset: panOffset,
+                startYScale: yScale,
+                startYPanFrac: yPanFrac,
               };
             }
           }}
           onTouchMove={(e) => {
-            if (e.touches.length === 1 && panDragRef.current.active && activeTool === "none") {
+            if (e.touches.length === 2 && pinchRef.current.active) {
+              const dx = e.touches[0].clientX - e.touches[1].clientX;
+              const dy = e.touches[0].clientY - e.touches[1].clientY;
+              const dist = Math.max(10, Math.hypot(dx, dy));
+              const zoomFactor = pinchRef.current.startDist / dist; // spread fingers -> smaller count (zoom in)
+              const next = zoomViewportAtAnchor({
+                visibleCount: pinchRef.current.startVisibleCount,
+                panOffset: pinchRef.current.startPanOffset,
+                totalBars,
+                zoomFactor,
+                anchorFraction: pinchRef.current.anchorFraction,
+                minBars: MIN_VISIBLE_BARS,
+              });
+              setVisibleCount(next.visibleCount);
+              setPanOffset(next.panOffset);
+            } else if (e.touches.length === 1 && panDragRef.current.active && activeTool === "none") {
+              if (panDragRef.current.mode === "yaxis") {
+                const dy = panDragRef.current.startY - e.touches[0].clientY;
+                const nextScale = Math.max(0.35, Math.min(3.5, panDragRef.current.startYScale * Math.exp(dy * 0.006)));
+                setAutoScale(false);
+                setYScale(nextScale);
+                return;
+              }
               const dx = e.touches[0].clientX - panDragRef.current.startX;
               const stepX = chartGeom.plotW / Math.max(1, chartGeom.totalSlots || chartGeom.count);
               const barShift = Math.round(dx / Math.max(2, stepX));
-              const maxOffset = Math.max(0, totalBars - Math.min(totalBars, Math.max(35, visibleCount)));
-              setPanOffset(Math.max(0, Math.min(maxOffset, panDragRef.current.startOffset + barShift)));
+              const clamped = clampViewport(visibleCount, panDragRef.current.startOffset + barShift, totalBars, MIN_VISIBLE_BARS);
+              setPanOffset(clamped.panOffset);
             }
           }}
           onMouseLeave={() => {
             setHoverIdx(null);
             setHoverCoords(null);
+            setHoverZone("none");
           }}
           className={`block ${
-            activeTool === "none"
-              ? "cursor-grab active:cursor-grabbing"
-              : activeTool === "select"
-                ? "cursor-pointer"
-                : "cursor-crosshair"
+            hoverZone === "yaxis"
+              ? "cursor-ns-resize"
+              : activeTool === "none"
+                ? "cursor-grab active:cursor-grabbing"
+                : activeTool === "select"
+                  ? "cursor-pointer"
+                  : "cursor-crosshair"
           }`}
         />
 
@@ -2684,7 +3067,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           </div>
         )}
 
-        {/* Top-Right Floating Draw Tool Menu + Undo + Clear (keeps bottom-left level labels unobstructed) */}
+        {/* Top-Right Floating Draw Tool Menu + Magnet Snap + Undo + Clear */}
         <div className="absolute top-2.5 right-24 z-20 flex items-center gap-1.5">
           <div className="relative">
             <button
@@ -2735,6 +3118,21 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
           <button
             type="button"
+            data-testid="chart-magnet-btn"
+            onClick={() => setMagnetEnabled((v) => !v)}
+            aria-pressed={magnetEnabled}
+            title={isFa ? "آهنربای چسبیدن به کندل (کلید M)" : "Magnet OHLC snap (M)"}
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] backdrop-blur-xs transition-colors ${
+              magnetEnabled
+                ? "border-rm-accent/60 bg-rm-accent/15 text-rm-accent-hover"
+                : "border-rm-border bg-rm-header/90 text-rm-muted hover:text-rm-ink"
+            }`}
+          >
+            <Magnet className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
             data-testid="chart-draw-undo-btn"
             onClick={handleUndo}
             disabled={undoStack.length === 0}
@@ -2758,18 +3156,87 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           </button>
         </div>
 
-        {/* Bottom-Right Floating Reset View Button */}
-        <button
-          type="button"
-          data-testid="chart-reset-view-btn"
-          onClick={resetView}
-          aria-label={isFa ? "بازنشانی نمای نمودار" : "Reset chart view"}
-          title={isFa ? "بازنشانی نما" : "Reset View"}
-          className="absolute bottom-8 right-24 z-20 inline-flex items-center gap-1.5 rounded-md border border-rm-border bg-rm-header/90 px-2.5 py-1 text-[11px] font-medium text-rm-ink hover:border-rm-accent/60 hover:text-rm-accent-hover backdrop-blur-xs transition-colors"
+        {/* TradingView-Style Floating Bottom Navigation Dock (Zoom, Pan, Jump to Latest, Reset) */}
+        <div
+          data-testid="chart-nav-dock"
+          className="absolute bottom-8 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 rounded-lg border border-rm-border bg-rm-header/90 px-1.5 py-1 backdrop-blur-xs shadow-md"
         >
-          <RotateCcw className="h-3.5 w-3.5" />
-          <span>{isFa ? "بازنشانی نما" : "Reset View"}</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => zoomBy(1.25)}
+            title={isFa ? "کوچک‌نمایی (-)" : "Zoom out (-)"}
+            aria-label="Zoom out"
+            className="rounded p-1 text-rm-muted hover:bg-rm-elevated hover:text-rm-ink"
+          >
+            <ZoomOut className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => zoomBy(0.8)}
+            title={isFa ? "بزرگ‌نمایی (+)" : "Zoom in (+)"}
+            aria-label="Zoom in"
+            className="rounded p-1 text-rm-muted hover:bg-rm-elevated hover:text-rm-ink"
+          >
+            <ZoomIn className="h-3.5 w-3.5" />
+          </button>
+          <span className="h-3.5 w-px bg-rm-border mx-0.5" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => panByBars(Math.max(4, Math.round(visibleCount * 0.2)))}
+            disabled={startIdx <= 0}
+            title={isFa ? "حرکت به گذشته (←)" : "Pan earlier (←)"}
+            aria-label="Pan left"
+            className="rounded p-1 text-rm-muted hover:bg-rm-elevated hover:text-rm-ink disabled:opacity-35"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => panByBars(-Math.max(4, Math.round(visibleCount * 0.2)))}
+            disabled={panOffset <= 0}
+            title={isFa ? "حرکت به کندل‌های جدیدتر (→)" : "Pan newer (→)"}
+            aria-label="Pan right"
+            className="rounded p-1 text-rm-muted hover:bg-rm-elevated hover:text-rm-ink disabled:opacity-35"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+          {panOffset > 0 && (
+            <button
+              type="button"
+              data-testid="chart-jump-latest-btn"
+              onClick={() => setPanOffset(0)}
+              title={isFa ? "پرش به آخرین کندل زنده" : "Jump to latest candle"}
+              className="inline-flex items-center gap-0.5 rounded bg-rm-accent/20 px-1.5 py-0.5 text-[10.5px] font-medium text-rm-accent-hover hover:bg-rm-accent/30 whitespace-nowrap"
+            >
+              <ChevronsRight className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{isFa ? "آخرین" : "Live"}</span>
+            </button>
+          )}
+          <span className="h-3.5 w-px bg-rm-border mx-0.5" aria-hidden="true" />
+          <button
+            type="button"
+            data-testid="chart-reset-view-btn"
+            onClick={resetView}
+            title={isFa ? "بازنشانی نما (دابل‌کلیک یا کلید 0)" : "Reset view (double-click or 0)"}
+            aria-label={isFa ? "بازنشانی نمای نمودار" : "Reset chart view"}
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-rm-ink hover:bg-rm-elevated hover:text-rm-accent-hover whitespace-nowrap"
+          >
+            <RotateCcw className="h-3 w-3" />
+            <span className="hidden sm:inline">{isFa ? "بازنشانی" : "Reset"}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Subtle Interaction Hint Footer (unboxed, clean typography) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rm-border/70 bg-rm-header px-4 py-1 text-[10.5px] text-rm-subtle">
+        <span>
+          {isFa
+            ? "اسکرول: زوم روی مکان ماوس · کشیدن: جابه‌جایی · کشیدن اعداد قیمت: تنظیم ارتفاع · دابل‌کلیک: بازنشانی"
+            : "Wheel: cursor zoom · Drag: pan · Drag price axis: scale height · Double-click: reset"}
+        </span>
+        <span dir="ltr" className="font-mono tabular-nums">
+          {visibleCount}/{totalBars} bars{!autoScale ? ` · Y ${yScale.toFixed(2)}x` : " · Auto"}
+        </span>
       </div>
     </section>
   );
