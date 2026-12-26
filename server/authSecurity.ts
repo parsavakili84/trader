@@ -193,6 +193,8 @@ export function recordFailedAttempt(
   return base;
 }
 
+export const DEFAULT_PUBLIC_SITE_URL = "https://trader-qtdq.onrender.com";
+
 export function normalizeAppOrigin(rawAppUrl: string | undefined): string | null {
   if (!rawAppUrl || typeof rawAppUrl !== "string") return null;
   const trimmed = rawAppUrl.trim().replace(/\/+$/, "");
@@ -211,15 +213,70 @@ export function isLoopbackHost(host: string | undefined): boolean {
   return /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host.trim());
 }
 
+export function isAiStudioPreviewOrigin(rawOrigin: string | undefined): boolean {
+  const normalized = normalizeAppOrigin(rawOrigin);
+  if (!normalized) return false;
+  try {
+    const host = new URL(normalized).hostname.toLowerCase();
+    return (
+      /^ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i.test(host) ||
+      host === "aistudio.google.com" ||
+      host.endsWith(".aistudio.google.com")
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves the canonical public website origin for outbound email links.
+ * Explicitly blocks AI Studio preview origins (ais-dev / ais-pre) and loopback
+ * hosts so admin approval links always open the real production site.
+ */
+export function resolvePublicSiteOrigin(params?: {
+  publicSiteUrl?: string;
+  renderExternalUrl?: string;
+  appUrl?: string;
+}): string {
+  const candidates = [
+    params?.publicSiteUrl ?? process.env.PUBLIC_SITE_URL,
+    params?.renderExternalUrl ?? process.env.RENDER_EXTERNAL_URL,
+    params?.appUrl ?? process.env.APP_URL,
+  ];
+  for (const raw of candidates) {
+    const origin = normalizeAppOrigin(raw);
+    if (!origin) continue;
+    if (isAiStudioPreviewOrigin(origin)) continue;
+    try {
+      if (isLoopbackHost(new URL(origin).host)) continue;
+    } catch {
+      continue;
+    }
+    return origin;
+  }
+  return DEFAULT_PUBLIC_SITE_URL;
+}
+
 export function isAllowedRequestOrigin(params: {
   originHeader: string | undefined;
   appUrl?: string;
+  publicSiteUrl?: string;
+  renderExternalUrl?: string;
   forwardedHost?: string;
   host?: string;
   forwardedProto?: string;
   isElectronLoopback?: boolean;
 }): boolean {
-  const { originHeader, appUrl, forwardedHost, host, forwardedProto, isElectronLoopback } = params;
+  const {
+    originHeader,
+    appUrl,
+    publicSiteUrl,
+    renderExternalUrl,
+    forwardedHost,
+    host,
+    forwardedProto,
+    isElectronLoopback,
+  } = params;
 
   if (!originHeader || typeof originHeader !== "string") {
     return false;
@@ -236,8 +293,13 @@ export function isAllowedRequestOrigin(params: {
     return false;
   }
 
-  const normalizedAppOrigin = normalizeAppOrigin(appUrl);
-  if (normalizedAppOrigin && parsedOrigin.origin === normalizedAppOrigin) {
+  const configuredOrigins = [
+    normalizeAppOrigin(appUrl),
+    normalizeAppOrigin(publicSiteUrl),
+    normalizeAppOrigin(renderExternalUrl),
+  ].filter((o): o is string => Boolean(o));
+
+  if (configuredOrigins.includes(parsedOrigin.origin)) {
     return true;
   }
 
@@ -249,7 +311,7 @@ export function isAllowedRequestOrigin(params: {
     }
   }
 
-  if (!normalizedAppOrigin && isLoopbackHost(parsedOrigin.host) && isLoopbackHost(effHost)) {
+  if (configuredOrigins.length === 0 && isLoopbackHost(parsedOrigin.host) && isLoopbackHost(effHost)) {
     return true;
   }
 

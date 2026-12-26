@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ShieldCheck, Sliders, X, Check, Users } from "lucide-react";
 import { DEFAULT_USER_CONFIG, PROFILE_TIMEFRAMES } from "../quant/engine";
 import type { TimeframeProfileId, UserConfig, Venue } from "../quant/types";
@@ -13,6 +13,8 @@ interface SetupWizardProps {
   onSkip: () => void;
   onClose?: () => void;
   isAdmin?: boolean;
+  initialTab?: "settings" | "users";
+  highlightRequestId?: string | null;
   lang?: "en" | "fa";
   themeId: ThemeId;
   customPalette: CustomThemePalette;
@@ -34,6 +36,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
   onSkip,
   onClose,
   isAdmin = false,
+  initialTab = "settings",
+  highlightRequestId = null,
   lang = "en",
   themeId,
   customPalette,
@@ -41,7 +45,15 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
   onCommitTheme,
   onRevertTheme,
 }) => {
-  const [modalTab, setModalTab] = useState<"settings" | "users">("settings");
+  const [modalTab, setModalTab] = useState<"settings" | "users">(
+    isAdmin && initialTab === "users" ? "users" : "settings"
+  );
+
+  useEffect(() => {
+    if (isAdmin && initialTab === "users") {
+      setModalTab("users");
+    }
+  }, [isAdmin, initialTab, highlightRequestId]);
   const [draftThemeId, setDraftThemeId] = useState<ThemeId>(themeId);
   const [draftPalette, setDraftPalette] = useState<CustomThemePalette>(customPalette);
   const [watchlistPreset, setWatchlistPreset] = useState<
@@ -149,7 +161,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
               </p>
             </div>
           </div>
-          {!isFirstRun && onClose && (
+          {onClose && (!isFirstRun || modalTab === "users") && (
             <button
               type="button"
               onClick={handleDismiss}
@@ -161,7 +173,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
           )}
         </div>
 
-        {isAdmin && !isFirstRun && (
+        {isAdmin && (
           <div className="flex items-center gap-2 border-b border-rm-border bg-rm-header px-6 py-2">
             <button
               type="button"
@@ -192,9 +204,9 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
           </div>
         )}
 
-        {isAdmin && !isFirstRun && modalTab === "users" ? (
+        {isAdmin && modalTab === "users" ? (
           <div className="max-h-[75vh] overflow-y-auto px-6 py-5">
-            <UserManagementPanel lang={lang} />
+            <UserManagementPanel lang={lang} highlightRequestId={highlightRequestId} />
           </div>
         ) : (
         <form onSubmit={handleSave} className="max-h-[80vh] overflow-y-auto px-6 py-5 space-y-5">

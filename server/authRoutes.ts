@@ -29,6 +29,7 @@ import {
   normalizeUsername,
   parseCookies,
   recordFailedAttempt,
+  resolvePublicSiteOrigin,
   sha256Hex,
   signSessionId,
   verifyOtp,
@@ -251,6 +252,8 @@ export function registerAuthAndSyncRoutes(
     const allowed = isAllowedRequestOrigin({
       originHeader: req.headers.origin,
       appUrl: process.env.APP_URL,
+      publicSiteUrl: process.env.PUBLIC_SITE_URL,
+      renderExternalUrl: process.env.RENDER_EXTERNAL_URL,
       forwardedHost: String(req.headers["x-forwarded-host"] || ""),
       host: String(req.headers.host || ""),
       forwardedProto: String(req.headers["x-forwarded-proto"] || ""),
@@ -523,18 +526,13 @@ export function registerAuthAndSyncRoutes(
       userAgent,
     });
 
-    // Send email alert to Administrator
-    const appOrigin = normalizeAppOrigin(process.env.APP_URL) || `${req.protocol}://${req.headers.host}`;
-    const approveToken = crypto.randomBytes(24).toString("hex");
-    const approveTokenHash = sha256Hex(approveToken);
-    const approveExpiresAtMs = Date.now() + 30 * 60 * 1000;
-    pruneApprovalTokens(mem.approvalTokens);
-    mem.approvalTokens.set(approveTokenHash, {
-      requestId: loginReq.requestId,
-      expiresAtMs: approveExpiresAtMs,
+    // Send email alert to Administrator pointing directly to the real production site's Admin Panel
+    const publicSiteOrigin = resolvePublicSiteOrigin({
+      publicSiteUrl: process.env.PUBLIC_SITE_URL,
+      renderExternalUrl: process.env.RENDER_EXTERNAL_URL,
+      appUrl: process.env.APP_URL,
     });
-    await store.saveApprovalToken(approveTokenHash, loginReq.requestId, approveExpiresAtMs);
-    const approveUrl = `${appOrigin}/api/auth/approve-magic/${loginReq.requestId}/${approveToken}`;
+    const approveUrl = `${publicSiteOrigin}/?adminPanel=approvals&requestId=${encodeURIComponent(loginReq.requestId)}`;
 
     void sendAdminLoginNotice({
       username: cleanUser,
@@ -1429,6 +1427,12 @@ function renderApprovalHtmlPage(params: {
           </form>`
         : ""
     }
+
+    <div style="text-align:center;margin-top:16px;">
+      <a href="${escapeHtml(`${resolvePublicSiteOrigin()}/?adminPanel=approvals${params.requestId || req?.requestId ? `&requestId=${encodeURIComponent(params.requestId || req?.requestId || "")}` : ""}`)}" style="color:#F59E0B;font-size:12px;text-decoration:none;">
+        باز کردن پنل مدیریت در سایت اصلی / Open Admin Panel
+      </a>
+    </div>
 
     <div class="footer-note">Market Radar Strictly Read-Only Terminal · SMTP 2FA Gate</div>
   </div>

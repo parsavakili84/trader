@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import {
+  DEFAULT_PUBLIC_SITE_URL,
   LOCKOUT_THRESHOLD,
   buildSessionCookieOptions,
   createEmptyLockout,
@@ -9,12 +10,14 @@ import {
   getLockoutRetryAfterSeconds,
   hashOtp,
   hashPassword,
+  isAiStudioPreviewOrigin,
   isAllowedRequestOrigin,
   isValidEmail,
   isValidUsername,
   normalizeUsername,
   parseCookies,
   recordFailedAttempt,
+  resolvePublicSiteOrigin,
   signSessionId,
   verifyOtp,
   verifyPassword,
@@ -196,3 +199,62 @@ test("verifyAdminSecondPassword validates second password and enforces differenc
   assert.equal(emptyRes.valid, false);
 });
 
+test("resolvePublicSiteOrigin blocks AI Studio preview & loopback URLs and defaults to production Render domain", () => {
+  assert.equal(
+    isAiStudioPreviewOrigin("https://ais-dev-n4xm52qs7z2s7gunpl3fgk-214726175116.europe-west2.run.app"),
+    true
+  );
+  assert.equal(
+    isAiStudioPreviewOrigin("https://ais-pre-n4xm52qs7z2s7gunpl3fgk-214726175116.europe-west2.run.app"),
+    true
+  );
+  assert.equal(isAiStudioPreviewOrigin("https://trader-qtdq.onrender.com"), false);
+
+  // Even if APP_URL is set to AI Studio preview, email links fall back to production site
+  assert.equal(
+    resolvePublicSiteOrigin({
+      publicSiteUrl: "",
+      renderExternalUrl: "",
+      appUrl: "https://ais-dev-n4xm52qs7z2s7gunpl3fgk-214726175116.europe-west2.run.app",
+    }),
+    DEFAULT_PUBLIC_SITE_URL
+  );
+
+  // Loopback APP_URL also falls back to production site for outbound emails
+  assert.equal(
+    resolvePublicSiteOrigin({
+      publicSiteUrl: "",
+      renderExternalUrl: "",
+      appUrl: "http://localhost:3000",
+    }),
+    DEFAULT_PUBLIC_SITE_URL
+  );
+
+  // Explicit PUBLIC_SITE_URL / RENDER_EXTERNAL_URL takes precedence over AI Studio APP_URL
+  assert.equal(
+    resolvePublicSiteOrigin({
+      publicSiteUrl: "https://trader-qtdq.onrender.com/",
+      renderExternalUrl: "https://other.onrender.com",
+      appUrl: "https://ais-dev-example.europe-west2.run.app",
+    }),
+    "https://trader-qtdq.onrender.com"
+  );
+
+  // CSRF origin check allows configured publicSiteUrl & renderExternalUrl while rejecting evil origin
+  assert.equal(
+    isAllowedRequestOrigin({
+      originHeader: "https://trader-qtdq.onrender.com",
+      publicSiteUrl: "https://trader-qtdq.onrender.com",
+      host: "localhost:3000",
+    }),
+    true
+  );
+  assert.equal(
+    isAllowedRequestOrigin({
+      originHeader: "https://evil-trader.onrender.com",
+      publicSiteUrl: "https://trader-qtdq.onrender.com",
+      host: "localhost:3000",
+    }),
+    false
+  );
+});

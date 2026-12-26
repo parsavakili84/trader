@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Users,
   UserPlus,
@@ -31,9 +31,13 @@ import {
 
 interface UserManagementPanelProps {
   lang: "en" | "fa";
+  highlightRequestId?: string | null;
 }
 
-export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }) => {
+export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
+  lang,
+  highlightRequestId = null,
+}) => {
   const isFa = lang === "fa";
 
   const [users, setUsers] = useState<ManagedUser[]>([]);
@@ -69,6 +73,7 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
   const [approvingReq, setApprovingReq] = useState<PendingLoginItem | null>(null);
   const [adminSecondPassword, setAdminSecondPassword] = useState("");
   const [approvingSubmitting, setApprovingSubmitting] = useState(false);
+  const autoSelectedReqRef = useRef<string | null>(null);
 
   const refreshData = useCallback(async () => {
     try {
@@ -98,6 +103,19 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
     }, 5000);
     return () => window.clearInterval(id);
   }, [refreshData]);
+
+  // Auto-focus and open second-password approval box when navigated from an admin email link
+  useEffect(() => {
+    if (!highlightRequestId || loading) return;
+    if (autoSelectedReqRef.current === highlightRequestId) return;
+    const matched = pendingLogins.find((p) => p.requestId === highlightRequestId);
+    if (matched) {
+      autoSelectedReqRef.current = highlightRequestId;
+      setApprovingReq(matched);
+      setAdminSecondPassword("");
+      setError(null);
+    }
+  }, [highlightRequestId, pendingLogins, loading]);
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -315,47 +333,71 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({ lang }
           </div>
         </div>
 
+        {!loading &&
+          highlightRequestId &&
+          !pendingLogins.some((p) => p.requestId === highlightRequestId) &&
+          !actionSuccess && (
+            <div className="rounded border border-rm-border bg-rm-header px-3 py-2 text-[11px] text-rm-muted">
+              {isFa
+                ? "درخواست انتخاب‌شده از ایمیل ممکن است قبلاً تایید، رد یا منقضی شده باشد."
+                : "The login request from the email link may have already been approved, rejected, or expired."}
+            </div>
+          )}
+
         {pendingLogins.length === 0 ? (
           <p className="text-rm-subtle text-xs py-1">
             {isFa ? "هیچ درخواست ورودی در حال حاضر در انتظار نیست." : "No pending login requests at this moment."}
           </p>
         ) : (
           <div className="divide-y divide-rm-accent/20">
-            {pendingLogins.map((req) => (
-              <div key={req.requestId} className="py-2.5 flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-rm-ink">{req.username}</span>
-                    <span className="text-rm-subtle font-mono text-[11px]">&lt;{req.email}&gt;</span>
+            {pendingLogins.map((req) => {
+              const isHighlighted = highlightRequestId === req.requestId;
+              return (
+                <div
+                  key={req.requestId}
+                  className={`py-2.5 flex flex-wrap items-center justify-between gap-3 ${
+                    isHighlighted ? "rounded-md bg-rm-jade/10 px-2.5 ring-1 ring-rm-jade/50" : ""
+                  }`}
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-rm-ink">{req.username}</span>
+                      <span className="text-rm-subtle font-mono text-[11px]">&lt;{req.email}&gt;</span>
+                      {isHighlighted && (
+                        <span className="rounded bg-rm-jade/20 border border-rm-jade/45 px-1.5 py-0.5 text-[10px] font-semibold text-rm-jade-ink">
+                          {isFa ? "انتخاب‌شده از ایمیل" : "From Email Link"}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[10.5px] text-rm-subtle font-mono">
+                      IP: {req.ip} • {new Date(req.createdAtMs).toLocaleTimeString()}
+                    </p>
                   </div>
-                  <p className="text-[10.5px] text-rm-subtle font-mono">
-                    IP: {req.ip} • {new Date(req.createdAtMs).toLocaleTimeString()}
-                  </p>
-                </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={processingId === req.requestId}
-                    onClick={() => handleStartApprove(req)}
-                    className="inline-flex items-center gap-1.5 rounded border border-rm-jade/60 bg-rm-jade/20 hover:bg-rm-jade/30 px-3 py-1.5 text-xs font-semibold text-rm-jade-ink disabled:opacity-50 transition-colors"
-                  >
-                    <Check className="h-3.5 w-3.5" />
-                    <span>{isFa ? "تایید با رمز دوم" : "Approve with 2nd Pass"}</span>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={processingId === req.requestId}
+                      onClick={() => handleStartApprove(req)}
+                      className="inline-flex items-center gap-1.5 rounded border border-rm-jade/60 bg-rm-jade/20 hover:bg-rm-jade/30 px-3 py-1.5 text-xs font-semibold text-rm-jade-ink disabled:opacity-50 transition-colors"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      <span>{isFa ? "تایید با رمز دوم" : "Approve with 2nd Pass"}</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    disabled={processingId === req.requestId}
-                    onClick={() => void handleRejectLogin(req.requestId)}
-                    className="inline-flex items-center gap-1 rounded border border-rm-crimson/50 bg-rm-crimson/12 hover:bg-rm-crimson/25 px-2.5 py-1.5 text-xs text-rm-crimson-ink disabled:opacity-50 transition-colors"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                    <span>{isFa ? "رد درخواست" : "Reject"}</span>
-                  </button>
+                    <button
+                      type="button"
+                      disabled={processingId === req.requestId}
+                      onClick={() => void handleRejectLogin(req.requestId)}
+                      className="inline-flex items-center gap-1 rounded border border-rm-crimson/50 bg-rm-crimson/12 hover:bg-rm-crimson/25 px-2.5 py-1.5 text-xs text-rm-crimson-ink disabled:opacity-50 transition-colors"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      <span>{isFa ? "رد درخواست" : "Reject"}</span>
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 

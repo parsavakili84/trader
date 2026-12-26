@@ -12,8 +12,14 @@ import {
   Ruler,
   MousePointer2,
   X,
+  SlidersHorizontal,
 } from "lucide-react";
 import { selectMajorSwingCallouts } from "../quant/structure";
+import {
+  analyzeLiquidityGrabSetup,
+  buildChartPositionBox,
+  type ChartPositionBox,
+} from "../quant/liquidityGrab";
 import {
   type ChartDrawing,
   type ChartDrawingPoint,
@@ -100,27 +106,30 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  // Clean SMC is active by default
+  // Clean SMC + TradingView Position Box & Liquidity Grabs active by default
   const [activePreset, setActivePreset] = useState<LayerPreset>("clean");
+  const [showTradeBox, setShowTradeBox] = useState(true);
+  const [showLiquidityGrabs, setShowLiquidityGrabs] = useState(true);
+  const [showMoreLayers, setShowMoreLayers] = useState(false);
   const [showStructure, setShowStructure] = useState(true);
   const [showStructureFvg, setShowStructureFvg] = useState(true);
   const [showAllRawFvgs, setShowAllRawFvgs] = useState(false);
-  const [showSwingCallouts, setShowSwingCallouts] = useState(true);
+  const [showSwingCallouts, setShowSwingCallouts] = useState(false);
   const [showZones, setShowZones] = useState(false);
   const [showVolumeProfile, setShowVolumeProfile] = useState(false);
-  const [showLevels, setShowLevels] = useState(true);
+  const [showLevels, setShowLevels] = useState(false);
   const [showLiquidity, setShowLiquidity] = useState(false);
   const [showIfvg, setShowIfvg] = useState(false);
   const [showMirzaOb, setShowMirzaOb] = useState(false);
   const [showRsiPane, setShowRsiPane] = useState(false);
-  const [showPredictCone, setShowPredictCone] = useState(true);
+  const [showPredictCone, setShowPredictCone] = useState(false);
   const [showArenaOverlay, setShowArenaOverlay] = useState(true);
 
   const [visibleCount, setVisibleCount] = useState(95);
   const [panOffset, setPanOffset] = useState(0);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [hoverCoords, setHoverCoords] = useState<{ x: number; y: number } | null>(null);
-  const [size, setSize] = useState({ width: 820, height: 450 });
+  const [size, setSize] = useState({ width: 820, height: 510 });
 
   // Interactive Drawing Tools state (persisted per symbol + timeframe)
   const [drawings, setDrawings] = useState<ChartDrawing[]>(() =>
@@ -238,17 +247,19 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const applyPreset = (preset: LayerPreset) => {
     setActivePreset(preset);
     if (preset === "clean") {
+      setShowTradeBox(true);
+      setShowLiquidityGrabs(true);
       setShowStructure(true);
       setShowStructureFvg(true);
       setShowAllRawFvgs(false);
-      setShowSwingCallouts(true);
+      setShowSwingCallouts(false);
       setShowZones(false);
       setShowVolumeProfile(false);
-      setShowLevels(true);
+      setShowLevels(false);
       setShowLiquidity(false);
       setShowIfvg(false);
       setShowMirzaOb(false);
-      setShowPredictCone(true);
+      setShowPredictCone(false);
     } else if (preset === "mirza") {
       setShowStructure(true);
       setShowStructureFvg(true);
@@ -328,13 +339,13 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     setPanOffset(Math.max(0, total - targetEnd));
   }, [highlightedArenaTrade, snapshot.bars, snapshot.symbol]);
 
-  // Responsive ResizeObserver
+  // Responsive ResizeObserver (dominant chart height)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const updateSize = () => {
       const w = Math.max(320, Math.floor(el.clientWidth));
-      const h = showRsiPane ? 540 : 450;
+      const h = showRsiPane ? 590 : 510;
       setSize({ width: w, height: h });
     };
     updateSize();
@@ -345,6 +356,101 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
   const bars = snapshot.bars;
   const totalBars = bars.length;
+
+  // Strictly causal Liquidity Grab ("گرب سقف و کف") + BOS + FVG setup detector
+  const liquidityGrabAnalysis = useMemo(() => analyzeLiquidityGrabSetup(bars), [bars]);
+
+  // Unified TradingView-style Position Box source (SL crimson, 1.0R emerald, white entry, blue tp1.5)
+  const activePositionBox = useMemo<ChartPositionBox | null>(() => {
+    if (bars.length === 0) return null;
+    const lastIdx = bars.length - 1;
+    const findClosestBarIdx = (timeSec: number) => {
+      let bestIdx = lastIdx;
+      let bestDiff = Infinity;
+      for (let i = 0; i < bars.length; i++) {
+        const d = Math.abs(bars[i].time - timeSec);
+        if (d < bestDiff) {
+          bestDiff = d;
+          bestIdx = i;
+        }
+      }
+      return bestIdx;
+    };
+
+    if (highlightedArenaTrade && highlightedArenaTrade.symbol === snapshot.symbol) {
+      const anchorIndex = findClosestBarIdx(highlightedArenaTrade.openedBarTime);
+      return buildChartPositionBox({
+        id: `arena-${highlightedArenaTrade.id}`,
+        side: highlightedArenaTrade.side,
+        anchorIndex,
+        entryPrice: highlightedArenaTrade.entryPrice,
+        stopPrice: highlightedArenaTrade.stopPrice,
+        tp1_5Override: highlightedArenaTrade.takeProfitPrice,
+        sourceLabelFa: `معامله AI (${highlightedArenaTrade.side})`,
+        sourceLabelEn: `AI Trade (${highlightedArenaTrade.side})`,
+      });
+    }
+
+    if (highlightedAlert) {
+      return buildChartPositionBox({
+        id: `alert-${highlightedAlert.id}`,
+        side: highlightedAlert.direction === "BULLISH" ? "LONG" : "SHORT",
+        anchorIndex: Math.max(0, lastIdx - 10),
+        entryPrice: highlightedAlert.entryPrice,
+        stopPrice: highlightedAlert.invalidationLevel,
+        tp1Override: highlightedAlert.target1R,
+        tp2Override: highlightedAlert.target2R,
+        sourceLabelFa: highlightedAlert.setupName,
+        sourceLabelEn: highlightedAlert.setupName,
+      });
+    }
+
+    if (tradeLevels && tradeLevels.action !== "HOLD") {
+      const anchor = liquidityGrabAnalysis.setupBox
+        ? Math.max(0, Math.min(lastIdx - 3, liquidityGrabAnalysis.setupBox.anchorIndex))
+        : Math.max(0, lastIdx - 12);
+      return buildChartPositionBox({
+        id: `verdict-${tradeLevels.action}-${anchor}`,
+        side: tradeLevels.action === "BUY" ? "LONG" : "SHORT",
+        anchorIndex: anchor,
+        entryPrice: tradeLevels.entryAnchor,
+        stopPrice: tradeLevels.invalidationLevel,
+        tp1_5Override: tradeLevels.target1_5R,
+        tp2Override: tradeLevels.target2R,
+        sourceLabelFa: tradeLevels.action === "BUY" ? "پوزیشن خرید ربات" : "پوزیشن فروش ربات",
+        sourceLabelEn: tradeLevels.action === "BUY" ? "Bot Long Plan" : "Bot Short Plan",
+      });
+    }
+
+    if (liquidityGrabAnalysis.setupBox) {
+      return liquidityGrabAnalysis.setupBox;
+    }
+
+    if (showArenaOverlay && arenaChampionPosition && arenaChampionPosition.symbol === snapshot.symbol) {
+      const anchorIndex = findClosestBarIdx(arenaChampionPosition.openedBarTime);
+      return buildChartPositionBox({
+        id: `champ-${arenaChampionPosition.id}`,
+        side: arenaChampionPosition.side,
+        anchorIndex,
+        entryPrice: arenaChampionPosition.entryPrice,
+        stopPrice: arenaChampionPosition.stopPrice,
+        tp1_5Override: arenaChampionPosition.takeProfitPrice,
+        sourceLabelFa: "معامله قهرمان AI",
+        sourceLabelEn: "AI Champion Position",
+      });
+    }
+
+    return null;
+  }, [
+    bars,
+    snapshot.symbol,
+    highlightedArenaTrade,
+    highlightedAlert,
+    tradeLevels,
+    liquidityGrabAnalysis.setupBox,
+    showArenaOverlay,
+    arenaChampionPosition,
+  ]);
 
   const { startIdx, endIdx } = useMemo(() => {
     const count = Math.min(totalBars, Math.max(35, visibleCount));
@@ -394,6 +500,12 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       if (val < minP && minP - val <= maxExpand) minP = val;
       if (val > maxP && val - maxP <= maxExpand) maxP = val;
     };
+    if (showTradeBox && activePositionBox && !highlightedAuditSignal) {
+      expandBound(activePositionBox.entryPrice);
+      expandBound(activePositionBox.stopPrice);
+      expandBound(activePositionBox.tp1Price);
+      expandBound(activePositionBox.tp1_5Price);
+    }
     if (showLevels && !highlightedAuditSignal) {
       if (highlightedAlert) {
         expandBound(highlightedAlert.invalidationLevel);
@@ -1144,7 +1256,188 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       }
     }
 
-    // 13. Single-Source-of-Truth Plotted Levels: Executive Trade Levels (default) / Unified Verdict / Highlighted Watch Card
+    // 12.5. Swing Triangles (▲ cyan / ▼ coral) & Horizontal Sky-Blue Liquidity Grab Lines ("گرب سقف و کف")
+    if (showLiquidityGrabs) {
+      // Confirmed swing markers matching the TradingView reference screenshots
+      for (const sm of liquidityGrabAnalysis.swingMarkers) {
+        if (sm.index < startIdx || sm.index >= endIdx) continue;
+        const cx = idxToX(sm.index);
+        const y = priceToY(sm.price);
+        if (y < padTop + 4 || y > padTop + priceHeight - 4) continue;
+        ctx.save();
+        ctx.beginPath();
+        if (sm.kind === "LOW") {
+          // Cyan upward triangle below swing low
+          ctx.fillStyle = "#2DD4BF";
+          ctx.moveTo(cx, y + 5);
+          ctx.lineTo(cx - 3.6, y + 11);
+          ctx.lineTo(cx + 3.6, y + 11);
+        } else {
+          // Coral downward triangle above swing high
+          ctx.fillStyle = "#FB7185";
+          ctx.moveTo(cx, y - 5);
+          ctx.lineTo(cx - 3.6, y - 11);
+          ctx.lineTo(cx + 3.6, y - 11);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Horizontal sky-blue sweep lines for Liquidity Grabs ("گرب سقف و کف")
+      const visibleGrabs = liquidityGrabAnalysis.grabs
+        .filter((g) => g.sweepIndex >= startIdx && g.pivotIndex < endIdx)
+        .slice(-4);
+      const grabLabelStart = Math.max(0, visibleGrabs.length - 2);
+      visibleGrabs.forEach((g, gIdx) => {
+        const x1 = Math.max(padLeft, idxToX(g.pivotIndex));
+        const x2 = Math.min(padLeft + plotW, idxToX(Math.min(endIdx - 1, g.sweepIndex + 2)));
+        if (x2 - x1 < 8) return;
+        const y = Math.round(priceToY(g.levelPrice)) + 0.5;
+        if (y < padTop + 6 || y > padTop + priceHeight - 6) return;
+
+        ctx.save();
+        ctx.strokeStyle = "#38BDF8";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.stroke();
+
+        // Highlight sweep wick contact dot
+        const sx = Math.min(padLeft + plotW, idxToX(g.sweepIndex));
+        ctx.fillStyle = "#38BDF8";
+        ctx.beginPath();
+        ctx.arc(sx, y, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Collision-guarded label on the 2 most recent visible grabs
+        if (gIdx >= grabLabelStart) {
+          const text = isFa ? g.labelFa : g.labelEn;
+          ctx.font = "600 9.5px ui-sans-serif, system-ui, sans-serif";
+          const tw = ctx.measureText(text).width;
+          const boxW = tw + 10;
+          const boxH = 15;
+          const boxX = Math.max(padLeft + 4, Math.min(padLeft + plotW - boxW - 4, (x1 + x2) / 2 - boxW / 2));
+          const preferredY = g.kind === "HIGH_GRAB" ? y - boxH - 4 : y + 4;
+          const boxY = Math.max(padTop + 2, Math.min(padTop + priceHeight - boxH - 2, preferredY));
+          const overlaps = occupiedLabels.some(
+            (b) =>
+              !(boxX + boxW + 3 < b.x1 || boxX - 3 > b.x2 || boxY + boxH + 2 < b.y1 || boxY - 2 > b.y2)
+          );
+          if (!overlaps) {
+            occupiedLabels.push({ x1: boxX, y1: boxY, x2: boxX + boxW, y2: boxY + boxH });
+            ctx.fillStyle = labelBoxBg;
+            ctx.fillRect(boxX, boxY, boxW, boxH);
+            ctx.strokeStyle = "rgba(56, 189, 248, 0.7)";
+            ctx.lineWidth = 0.85;
+            ctx.strokeRect(boxX, boxY, boxW, boxH);
+            ctx.fillStyle = "#38BDF8";
+            ctx.textAlign = "center";
+            ctx.fillText(text, boxX + boxW / 2, boxY + 10.8);
+          }
+        }
+      });
+    }
+
+    // 12.8. TradingView-style Long/Short Risk-Reward Position Box + Bright-Blue `tp1.5` Line
+    if (showTradeBox && activePositionBox && !highlightedAuditSignal) {
+      const box = activePositionBox;
+      const clampedEntryY = Math.max(padTop, Math.min(padTop + priceHeight, priceToY(box.entryPrice)));
+      const clampedSlY = Math.max(padTop, Math.min(padTop + priceHeight, priceToY(box.stopPrice)));
+      const clampedTp1Y = Math.max(padTop, Math.min(padTop + priceHeight, priceToY(box.tp1Price)));
+      const clampedTp15Y = Math.max(padTop + 4, Math.min(padTop + priceHeight - 4, priceToY(box.tp1_5Price)));
+
+      const anchorVisibleIdx = Math.max(startIdx + 2, Math.min(endIdx - 4, box.anchorIndex));
+      const rawLeftX = idxToX(anchorVisibleIdx);
+      const desiredW = Math.max(95, Math.min(230, stepX * 18));
+      const boxRightX = Math.min(padLeft + plotW - 4, Math.max(rawLeftX + desiredW, padLeft + plotW * 0.78));
+      const boxLeftX = Math.max(padLeft + 10, Math.min(rawLeftX, boxRightX - 88));
+      const boxW = Math.max(64, boxRightX - boxLeftX);
+
+      ctx.save();
+
+      // Crimson Risk Zone (Entry -> Stop-Loss)
+      const riskTop = Math.min(clampedEntryY, clampedSlY);
+      const riskH = Math.max(3, Math.abs(clampedSlY - clampedEntryY));
+      ctx.fillStyle = "rgba(239, 68, 68, 0.27)";
+      ctx.fillRect(boxLeftX, riskTop, boxW, riskH);
+      ctx.strokeStyle = "rgba(244, 63, 94, 0.48)";
+      ctx.lineWidth = 0.9;
+      ctx.strokeRect(boxLeftX, riskTop, boxW, riskH);
+
+      // Emerald/Teal Reward Zone (Entry -> 1.0R)
+      const rewardTop = Math.min(clampedEntryY, clampedTp1Y);
+      const rewardH = Math.max(3, Math.abs(clampedTp1Y - clampedEntryY));
+      ctx.fillStyle = "rgba(20, 184, 166, 0.28)";
+      ctx.fillRect(boxLeftX, rewardTop, boxW, rewardH);
+      ctx.strokeStyle = "rgba(45, 212, 191, 0.55)";
+      ctx.lineWidth = 0.9;
+      ctx.strokeRect(boxLeftX, rewardTop, boxW, rewardH);
+
+      // Crisp white horizontal Entry divider line
+      const entryLineY = Math.round(clampedEntryY) + 0.5;
+      ctx.strokeStyle = "#F8FAFC";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(boxLeftX, entryLineY);
+      ctx.lineTo(boxRightX, entryLineY);
+      ctx.stroke();
+
+      // White diagonal dashed projection line from (boxLeftX, entryY) -> (boxRightX, tp1Y)
+      ctx.strokeStyle = "rgba(248, 250, 252, 0.78)";
+      ctx.lineWidth = 1.1;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(boxLeftX, entryLineY);
+      ctx.lineTo(boxRightX, clampedTp1Y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Bright-blue horizontal `tp1.5` line (1.5R extended target)
+      const tp15LineY = Math.round(clampedTp15Y) + 0.5;
+      ctx.strokeStyle = "#60A5FA";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(boxLeftX, tp15LineY);
+      ctx.lineTo(boxRightX, tp15LineY);
+      ctx.stroke();
+
+      // Bold sky-blue `tp1.5` title right next to the target line (matching reference screenshots)
+      const tp15TitleY = box.side === "LONG" ? Math.max(padTop + 12, tp15LineY - 6) : Math.min(padTop + priceHeight - 4, tp15LineY + 13);
+      ctx.font = "bold 12px ui-sans-serif, system-ui, sans-serif";
+      ctx.fillStyle = "#60A5FA";
+      ctx.textAlign = "left";
+      ctx.fillText("tp1.5", boxLeftX + 2, tp15TitleY);
+
+      ctx.font = "600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.fillStyle = "#93C5FD";
+      ctx.textAlign = "right";
+      ctx.fillText(fmtPrice(box.tp1_5Price), boxRightX - 2, tp15TitleY);
+
+      // Compact non-overlapping price badges on the right inside edge of the box
+      const drawCornerTag = (label: string, price: number, yPos: number, ink: string) => {
+        const tag = `${label} ${fmtPrice(price)}`;
+        ctx.font = "600 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+        const tw = ctx.measureText(tag).width + 8;
+        const tx = Math.max(boxLeftX + 2, boxRightX - tw - 2);
+        const ty = Math.max(padTop + 2, Math.min(padTop + priceHeight - 14, yPos));
+        ctx.fillStyle = labelBoxBg;
+        ctx.fillRect(tx, ty, tw, 13);
+        ctx.fillStyle = ink;
+        ctx.textAlign = "left";
+        ctx.fillText(tag, tx + 4, ty + 9.5);
+      };
+
+      drawCornerTag("1R", box.tp1Price, box.side === "LONG" ? rewardTop + 2 : rewardTop + rewardH - 15, "#2DD4BF");
+      drawCornerTag(box.side === "LONG" ? "LONG" : "SHORT", box.entryPrice, entryLineY - 6.5, "#F8FAFC");
+      drawCornerTag("SL", box.stopPrice, box.side === "LONG" ? riskTop + riskH - 15 : riskTop + 2, "#FB7185");
+
+      ctx.restore();
+    }
+
+    // 13. Single-Source-of-Truth Plotted Dashed Levels (optional extra layer)
     if (showLevels && !highlightedAuditSignal) {
       const pendingLabels: Array<{
         price: number;
@@ -1790,6 +2083,12 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     endIdx,
     chartGeom,
     activePreset,
+    showTradeBox,
+    showLiquidityGrabs,
+    liquidityGrabAnalysis,
+    activePositionBox,
+    tradeLevels,
+    isFa,
     showStructure,
     showStructureFvg,
     showAllRawFvgs,
@@ -2113,91 +2412,145 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         </div>
       </div>
 
-      {/* Granular Overlay Toggles */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-rm-border px-4 py-1.5">
-        {[
-          {
-            id: "trade-levels",
-            label: isFa ? "سطوح ورود / SL / TP" : "Entry / SL / TP",
-            active: showLevels,
-            toggle: () => setShowLevels((v) => !v),
-          },
-          {
-            id: "bos-choch",
-            label: "BOS / CHoCH",
-            active: showStructure,
-            toggle: () => setShowStructure((v) => !v),
-          },
-          {
-            id: "structure-fvg",
-            label: isFa ? "نواحی FVG ساختاری" : "Structure-Linked FVG",
-            active: showStructureFvg,
-            toggle: () => setShowStructureFvg((v) => !v),
-          },
-          {
-            id: "swing-callouts",
-            label: isFa ? "قیمت سوئینگ‌ها" : "Swing Prices",
-            active: showSwingCallouts,
-            toggle: () => setShowSwingCallouts((v) => !v),
-          },
-          {
-            id: "all-raw-fvg",
-            label: isFa ? "سایر نواحی FVG خام" : "All Raw FVGs",
-            active: showAllRawFvgs,
-            toggle: () => setShowAllRawFvgs((v) => !v),
-          },
-          {
-            id: "mirza-ob",
-            label: "Mirza 1H OB",
-            active: showMirzaOb,
-            toggle: () => setShowMirzaOb((v) => !v),
-          },
-          {
-            id: "ifvg",
-            label: "IFVG V2",
-            active: showIfvg,
-            toggle: () => setShowIfvg((v) => !v),
-          },
-          {
-            id: "liquidity",
-            label: isFa ? "نقدینگی (PDH / آسیا)" : "Liquidity (PDH/Asia/$50)",
-            active: showLiquidity,
-            toggle: () => setShowLiquidity((v) => !v),
-          },
-          {
-            id: "volume-profile",
-            label: "Volume Profile",
-            active: showVolumeProfile,
-            toggle: () => setShowVolumeProfile((v) => !v),
-          },
-          {
-            id: "predict-cone",
-            label: isFa ? "کان پیش‌بینی (+۱۲)" : "Predict Cone (+12b)",
-            active: showPredictCone,
-            toggle: () => setShowPredictCone((v) => !v),
-          },
-          {
-            id: "rsi-pane",
-            label: "RSI Pane",
-            active: showRsiPane,
-            toggle: () => setShowRsiPane((v) => !v),
-          },
-        ].map((item) => (
+      {/* Streamlined Primary Overlay Toggles + Collapsible Extra Layers */}
+      <div className="border-b border-rm-border px-4 py-1.5 space-y-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              {
+                id: "trade-box",
+                label: isFa ? "باکس معامله و tp1.5" : "Position Box & tp1.5",
+                active: showTradeBox,
+                toggle: () => setShowTradeBox((v) => !v),
+              },
+              {
+                id: "liquidity-grabs",
+                label: isFa ? "گرب سقف و کف" : "Liquidity Grabs",
+                active: showLiquidityGrabs,
+                toggle: () => setShowLiquidityGrabs((v) => !v),
+              },
+              {
+                id: "bos-choch",
+                label: "BOS / CHoCH",
+                active: showStructure,
+                toggle: () => setShowStructure((v) => !v),
+              },
+              {
+                id: "structure-fvg",
+                label: isFa ? "نواحی FVG" : "FVG Zones",
+                active: showStructureFvg,
+                toggle: () => setShowStructureFvg((v) => !v),
+              },
+              {
+                id: "predict-cone",
+                label: isFa ? "پیش‌بینی (+۱۲)" : "Predict (+12b)",
+                active: showPredictCone,
+                toggle: () => setShowPredictCone((v) => !v),
+              },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                data-testid={`chart-toggle-${item.id}`}
+                onClick={item.toggle}
+                aria-pressed={item.active}
+                className={`rounded-md border px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                  item.active
+                    ? "border-rm-accent/60 bg-rm-accent/15 text-rm-accent-hover"
+                    : "border-rm-border bg-rm-header text-rm-subtle hover:border-rm-border-strong hover:text-rm-ink"
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
           <button
-            key={item.id}
             type="button"
-            data-testid={`chart-toggle-${item.id}`}
-            onClick={item.toggle}
-            aria-pressed={item.active}
-            className={`rounded-md border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
-              item.active
-                ? "border-rm-accent/60 bg-rm-accent/15 text-rm-accent-hover"
-                : "border-rm-border bg-rm-header text-rm-subtle hover:border-rm-border-strong hover:text-rm-ink"
-            }`}
+            data-testid="chart-toggle-more-layers"
+            onClick={() => setShowMoreLayers((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-md border border-rm-border bg-rm-canvas px-2 py-0.5 text-[11px] font-medium text-rm-muted hover:text-rm-ink whitespace-nowrap"
           >
-            {item.label}
+            <SlidersHorizontal className="h-3 w-3" />
+            {isFa
+              ? showMoreLayers
+                ? "بستن لایه‌های بیشتر"
+                : "لایه‌های بیشتر"
+              : showMoreLayers
+                ? "Hide Extra Layers"
+                : "More Layers"}
           </button>
-        ))}
+        </div>
+
+        {showMoreLayers && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-rm-border/60">
+            {[
+              {
+                id: "trade-levels",
+                label: isFa ? "خطوط خط‌چین ورود/SL" : "Dashed Entry/SL Lines",
+                active: showLevels,
+                toggle: () => setShowLevels((v) => !v),
+              },
+              {
+                id: "swing-callouts",
+                label: isFa ? "قیمت سوئینگ‌ها" : "Swing Prices",
+                active: showSwingCallouts,
+                toggle: () => setShowSwingCallouts((v) => !v),
+              },
+              {
+                id: "all-raw-fvg",
+                label: isFa ? "سایر نواحی FVG خام" : "All Raw FVGs",
+                active: showAllRawFvgs,
+                toggle: () => setShowAllRawFvgs((v) => !v),
+              },
+              {
+                id: "mirza-ob",
+                label: "Mirza 1H OB",
+                active: showMirzaOb,
+                toggle: () => setShowMirzaOb((v) => !v),
+              },
+              {
+                id: "ifvg",
+                label: "IFVG V2",
+                active: showIfvg,
+                toggle: () => setShowIfvg((v) => !v),
+              },
+              {
+                id: "liquidity",
+                label: isFa ? "نقدینگی (PDH / آسیا)" : "Liquidity (PDH/Asia)",
+                active: showLiquidity,
+                toggle: () => setShowLiquidity((v) => !v),
+              },
+              {
+                id: "volume-profile",
+                label: "Volume Profile",
+                active: showVolumeProfile,
+                toggle: () => setShowVolumeProfile((v) => !v),
+              },
+              {
+                id: "rsi-pane",
+                label: "RSI Pane",
+                active: showRsiPane,
+                toggle: () => setShowRsiPane((v) => !v),
+              },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                data-testid={`chart-toggle-${item.id}`}
+                onClick={item.toggle}
+                aria-pressed={item.active}
+                className={`rounded-md border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                  item.active
+                    ? "border-rm-accent/60 bg-rm-accent/15 text-rm-accent-hover"
+                    : "border-rm-border bg-rm-header text-rm-subtle hover:border-rm-border-strong hover:text-rm-ink"
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Compact Top OHLCV + % Change Header Strip */}

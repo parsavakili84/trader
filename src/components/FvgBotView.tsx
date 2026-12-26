@@ -22,6 +22,11 @@ import { calculatePositionRisk } from "../quant/paperAndRisk";
 import { FvgBacktestPanel } from "./FvgBacktestPanel";
 import { runFvgBacktestReport, type FvgBacktestTargetLevel } from "../quant/fvgBacktester";
 import {
+  analyzeLiquidityGrabSetup,
+  buildChartPositionBox,
+  type ChartPositionBox,
+} from "../quant/liquidityGrab";
+import {
   DEFAULT_FVG_BOT_CONFIG,
   aggregateBarsToHigherTf,
   buildFvgTradePlan,
@@ -152,6 +157,8 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
   const [chartWindowSize, setChartWindowSize] = useState<40 | 64 | 100 | 160>(64);
   const [fvgHoverIdx, setFvgHoverIdx] = useState<number | null>(null);
   const [fvgHoverY, setFvgHoverY] = useState<number | null>(null);
+  const [showTradeBox, setShowTradeBox] = useState(true);
+  const [showLiquidityGrabs, setShowLiquidityGrabs] = useState(true);
 
   // Hydrate 24/7 server state (Turso) on mount
   useEffect(() => {
@@ -504,7 +511,27 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
     }
   };
 
-  // Interactive SVG Chart Data (configurable window + FVG boxes + Entry/SL/TP lines + live price + UTC ticks)
+  // Liquidity Grab ("گرب سقف و کف") + BOS + FVG setup analysis
+  const lgAnalysis = useMemo(() => analyzeLiquidityGrabSetup(bars), [bars]);
+
+  const fvgPositionBox = useMemo<ChartPositionBox | null>(() => {
+    if (selectedPlan) {
+      const matchedZone = activeZones.find((z) => z.id === selectedPlan.zoneId);
+      const anchorIndex = matchedZone ? matchedZone.confirmedIndex : Math.max(0, bars.length - 12);
+      return buildChartPositionBox({
+        id: `fvg-box-${selectedPlan.zoneId}`,
+        side: selectedPlan.side,
+        anchorIndex,
+        entryPrice: selectedPlan.entryPrice,
+        stopPrice: selectedPlan.stopPrice,
+        sourceLabelFa: "باکس ورود FVG و هدف tp1.5",
+        sourceLabelEn: "FVG Entry Box & tp1.5",
+      });
+    }
+    return lgAnalysis.setupBox;
+  }, [selectedPlan, activeZones, bars.length, lgAnalysis.setupBox]);
+
+  // Interactive SVG Chart Data (configurable window + FVG boxes + TradingView Position Box & tp1.5 + Liquidity Grabs)
   const chartGeom = useMemo(() => {
     if (bars.length < 5) return null;
     const windowSize = chartWindowSize;
@@ -516,30 +543,40 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
       if (b.low < minP) minP = b.low;
       if (b.high > maxP) maxP = b.high;
     }
+    const extraLevels: number[] = [];
     if (selectedPlan) {
-      for (const lv of [
+      extraLevels.push(
         selectedPlan.entryPrice,
         selectedPlan.stopPrice,
         selectedPlan.tp1Price,
         selectedPlan.tp2Price,
         selectedPlan.zoneBottom,
-        selectedPlan.zoneTop,
-      ]) {
-        if (Number.isFinite(lv) && lv > 0) {
-          if (lv < minP) minP = lv;
-          if (lv > maxP) maxP = lv;
-        }
+        selectedPlan.zoneTop
+      );
+    }
+    if (fvgPositionBox) {
+      extraLevels.push(
+        fvgPositionBox.entryPrice,
+        fvgPositionBox.stopPrice,
+        fvgPositionBox.tp1Price,
+        fvgPositionBox.tp1_5Price
+      );
+    }
+    for (const lv of extraLevels) {
+      if (Number.isFinite(lv) && lv > 0) {
+        if (lv < minP) minP = lv;
+        if (lv > maxP) maxP = lv;
       }
     }
-    const pad = Math.max((maxP - minP) * 0.08, maxP * 0.002);
+    const pad = Math.max((maxP - minP) * 0.1, maxP * 0.002);
     minP -= pad;
     maxP += pad;
 
     const W = 820;
-    const H = 310;
+    const H = 380;
     const padL = 10;
     const padR = 84;
-    const padT = 16;
+    const padT = 18;
     const padB = 26;
     const innerW = W - padL - padR;
     const innerH = H - padT - padB;
@@ -613,6 +650,13 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
       : [];
 
     const visibleZones = activeZones.filter((z) => z.confirmedIndex >= startIdx - 12);
+    const visibleSwings = lgAnalysis.swingMarkers.filter(
+      (s) => s.index >= startIdx && s.index < bars.length
+    );
+    const visibleGrabs = lgAnalysis.grabs
+      .filter((g) => g.sweepIndex >= startIdx && g.pivotIndex < bars.length)
+      .slice(-3);
+
     return {
       W,
       H,
@@ -631,6 +675,8 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
       viewBars,
       startIdx,
       visibleZones,
+      visibleSwings,
+      visibleGrabs,
       livePrice,
       liveY,
       liveUp,
@@ -638,7 +684,7 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
       overlayLevels,
       formatBarUtc,
     };
-  }, [bars, activeZones, selectedPlan, chartWindowSize]);
+  }, [bars, activeZones, selectedPlan, fvgPositionBox, lgAnalysis, chartWindowSize]);
 
   // Mini SVG Equity Curve for Backtest
   const btCurvePath = useMemo(() => {
@@ -1386,9 +1432,33 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
         <section className="xl:col-span-7 rounded-lg border border-rm-border bg-rm-surface p-4 flex flex-col space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-rm-border/80">
             <h3 className="text-sm font-semibold text-rm-ink">
-              {isFa ? "نمودار نواحی خلاء نقدینگی (FVG) و سطوح دقیق معامله" : "FVG Liquidity-Void Zones & Exact Execution Levels"}
+              {isFa ? "نمودار FVG، باکس ورود/خروج (tp1.5) و گرب سقف و کف" : "FVG Chart, Position Box (tp1.5) & Liquidity Grabs"}
             </h3>
-            <div className="flex flex-wrap items-center gap-3 text-[11px] text-rm-muted">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-rm-muted">
+              <button
+                type="button"
+                data-testid="fvg-toggle-trade-box"
+                onClick={() => setShowTradeBox((v) => !v)}
+                className={`rounded border px-2 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-colors ${
+                  showTradeBox
+                    ? "border-rm-accent/60 bg-rm-accent/15 text-rm-accent-hover"
+                    : "border-rm-border bg-rm-canvas text-rm-subtle hover:text-rm-ink"
+                }`}
+              >
+                {isFa ? "باکس معامله و tp1.5" : "Box & tp1.5"}
+              </button>
+              <button
+                type="button"
+                data-testid="fvg-toggle-liquidity-grabs"
+                onClick={() => setShowLiquidityGrabs((v) => !v)}
+                className={`rounded border px-2 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-colors ${
+                  showLiquidityGrabs
+                    ? "border-rm-accent/60 bg-rm-accent/15 text-rm-accent-hover"
+                    : "border-rm-border bg-rm-canvas text-rm-subtle hover:text-rm-ink"
+                }`}
+              >
+                {isFa ? "گرب سقف و کف" : "Liquidity Grabs"}
+              </button>
               <div className="flex items-center gap-0.5 rounded border border-rm-border bg-rm-canvas p-0.5 text-[10px] font-mono">
                 {([40, 64, 100, 160] as const).map((sz) => (
                   <button
@@ -1406,18 +1476,6 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
                   </button>
                 ))}
               </div>
-              <span className="inline-flex items-center gap-1">
-                <span className="h-2.5 w-2.5 rounded-xs bg-rm-jade/40 border border-rm-jade" />
-                {isFa ? "FVG صعودی" : "Bullish FVG"}
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="h-2.5 w-2.5 rounded-xs bg-rm-crimson/40 border border-rm-crimson" />
-                {isFa ? "FVG نزولی" : "Bearish FVG"}
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="h-0.5 w-3 bg-rm-accent" />
-                Entry / CE
-              </span>
             </div>
           </div>
 
@@ -1473,7 +1531,7 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
                 <div className="w-full overflow-x-auto">
                   <svg
                     viewBox={`0 0 ${chartGeom.W} ${chartGeom.H}`}
-                    className="w-full h-[310px] cursor-crosshair select-none"
+                    className="w-full h-[380px] cursor-crosshair select-none"
                     role="img"
                     aria-label="FVG candlestick chart with shaded liquidity gaps and exact entry, stop-loss, and take-profit levels"
                     onMouseMove={(e) => {
@@ -1674,8 +1732,182 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
                       </text>
                     </g>
 
-                    {/* Exact Entry / SL / TP1 / TP2 overlay lines with collision-free badges */}
-                    {chartGeom.overlayLevels.map((lv) => {
+                    {/* Swing Triangles (▲ cyan / ▼ coral) & Horizontal Sky-Blue Liquidity Grab Lines ("گرب سقف و کف") */}
+                    {showLiquidityGrabs && (
+                      <g pointerEvents="none">
+                        {chartGeom.visibleSwings.map((sm) => {
+                          const x = chartGeom.xOf(sm.index - chartGeom.startIdx);
+                          const y = chartGeom.yOf(sm.price);
+                          const pts =
+                            sm.kind === "LOW"
+                              ? `${x},${y + 5} ${x - 3.5},${y + 10.5} ${x + 3.5},${y + 10.5}`
+                              : `${x},${y - 5} ${x - 3.5},${y - 10.5} ${x + 3.5},${y - 10.5}`;
+                          return (
+                            <polygon
+                              key={`sw-${sm.kind}-${sm.index}`}
+                              points={pts}
+                              fill={sm.kind === "LOW" ? "#2DD4BF" : "#FB7185"}
+                            />
+                          );
+                        })}
+                        {chartGeom.visibleGrabs.map((g, gIdx) => {
+                          const x1 = Math.max(chartGeom.padL, chartGeom.xOf(Math.max(0, g.pivotIndex - chartGeom.startIdx)));
+                          const x2 = Math.min(
+                            chartGeom.W - chartGeom.padR,
+                            chartGeom.xOf(Math.min(chartGeom.viewBars.length - 1, g.sweepIndex - chartGeom.startIdx + 2))
+                          );
+                          const sx = Math.min(
+                            chartGeom.W - chartGeom.padR,
+                            chartGeom.xOf(Math.max(0, g.sweepIndex - chartGeom.startIdx))
+                          );
+                          const y = chartGeom.yOf(g.levelPrice);
+                          const showLbl = gIdx >= chartGeom.visibleGrabs.length - 2;
+                          const labelY = g.kind === "HIGH_GRAB" ? Math.max(chartGeom.padT + 10, y - 5) : Math.min(chartGeom.H - chartGeom.padB - 4, y + 12);
+                          return (
+                            <g key={g.id}>
+                              <line x1={x1} x2={x2} y1={y} y2={y} stroke="#38BDF8" strokeWidth={1.6} />
+                              <circle cx={sx} cy={y} r={2.4} fill="#38BDF8" />
+                              {showLbl && (
+                                <text
+                                  x={(x1 + x2) / 2}
+                                  y={labelY}
+                                  textAnchor="middle"
+                                  fill="#38BDF8"
+                                  fontSize={9.5}
+                                  fontWeight={600}
+                                >
+                                  {isFa ? g.labelFa : g.labelEn}
+                                </text>
+                              )}
+                            </g>
+                          );
+                        })}
+                      </g>
+                    )}
+
+                    {/* TradingView-style Long/Short Risk-Reward Position Box + Bright-Blue `tp1.5` Line */}
+                    {showTradeBox && fvgPositionBox && (() => {
+                      const box = fvgPositionBox;
+                      const entryY = Math.max(chartGeom.padT, Math.min(chartGeom.H - chartGeom.padB, chartGeom.yOf(box.entryPrice)));
+                      const slY = Math.max(chartGeom.padT, Math.min(chartGeom.H - chartGeom.padB, chartGeom.yOf(box.stopPrice)));
+                      const tp1Y = Math.max(chartGeom.padT, Math.min(chartGeom.H - chartGeom.padB, chartGeom.yOf(box.tp1Price)));
+                      const tp15Y = Math.max(chartGeom.padT + 6, Math.min(chartGeom.H - chartGeom.padB - 6, chartGeom.yOf(box.tp1_5Price)));
+                      const localAnchor = Math.max(
+                        2,
+                        Math.min(chartGeom.viewBars.length - 6, box.anchorIndex - chartGeom.startIdx)
+                      );
+                      const rightEdge = chartGeom.W - chartGeom.padR - 4;
+                      const leftEdge = Math.max(chartGeom.padL + 12, Math.min(chartGeom.xOf(localAnchor), rightEdge - 130));
+                      const boxW = Math.max(84, rightEdge - leftEdge);
+                      const riskTop = Math.min(entryY, slY);
+                      const riskH = Math.max(3, Math.abs(slY - entryY));
+                      const rewardTop = Math.min(entryY, tp1Y);
+                      const rewardH = Math.max(3, Math.abs(tp1Y - entryY));
+                      const tp15LabelY = box.side === "LONG" ? Math.max(chartGeom.padT + 12, tp15Y - 6) : Math.min(chartGeom.H - chartGeom.padB - 4, tp15Y + 13);
+
+                      return (
+                        <g pointerEvents="none" data-testid="fvg-tv-position-box">
+                          {/* Crimson Stop-Loss Risk Box */}
+                          <rect
+                            x={leftEdge}
+                            y={riskTop}
+                            width={boxW}
+                            height={riskH}
+                            fill="#EF4444"
+                            fillOpacity={0.27}
+                            stroke="#F43F5E"
+                            strokeOpacity={0.55}
+                            strokeWidth={0.9}
+                          />
+                          {/* Emerald/Teal 1.0R Reward Box */}
+                          <rect
+                            x={leftEdge}
+                            y={rewardTop}
+                            width={boxW}
+                            height={rewardH}
+                            fill="#14B8A6"
+                            fillOpacity={0.29}
+                            stroke="#2DD4BF"
+                            strokeOpacity={0.6}
+                            strokeWidth={0.9}
+                          />
+                          {/* Crisp White Horizontal Entry Divider */}
+                          <line
+                            x1={leftEdge}
+                            x2={leftEdge + boxW}
+                            y1={entryY}
+                            y2={entryY}
+                            stroke="#F8FAFC"
+                            strokeWidth={1.4}
+                          />
+                          {/* Diagonal White Dashed Projection Line */}
+                          <line
+                            x1={leftEdge}
+                            x2={leftEdge + boxW}
+                            y1={entryY}
+                            y2={tp1Y}
+                            stroke="#F8FAFC"
+                            strokeOpacity={0.78}
+                            strokeDasharray="4 3"
+                            strokeWidth={1.1}
+                          />
+                          {/* Bright-Blue Horizontal tp1.5 Target Line */}
+                          <line
+                            x1={leftEdge}
+                            x2={leftEdge + boxW}
+                            y1={tp15Y}
+                            y2={tp15Y}
+                            stroke="#60A5FA"
+                            strokeWidth={2.2}
+                          />
+                          <text
+                            x={leftEdge + 2}
+                            y={tp15LabelY}
+                            fill="#60A5FA"
+                            fontSize={11.5}
+                            fontWeight={700}
+                          >
+                            tp1.5
+                          </text>
+                          <text
+                            x={leftEdge + boxW - 2}
+                            y={tp15LabelY}
+                            textAnchor="end"
+                            fill="#93C5FD"
+                            fontSize={9}
+                            fontWeight={600}
+                            fontFamily="var(--font-mono)"
+                          >
+                            {fmtPrice(box.tp1_5Price)}
+                          </text>
+                          <text
+                            x={leftEdge + boxW - 4}
+                            y={entryY - 3}
+                            textAnchor="end"
+                            fill="#F8FAFC"
+                            fontSize={8.5}
+                            fontWeight={600}
+                            fontFamily="var(--font-mono)"
+                          >
+                            {box.side} {fmtPrice(box.entryPrice)}
+                          </text>
+                          <text
+                            x={leftEdge + boxW - 4}
+                            y={box.side === "LONG" ? riskTop + riskH - 4 : riskTop + 10}
+                            textAnchor="end"
+                            fill="#FDA4AF"
+                            fontSize={8.5}
+                            fontWeight={600}
+                            fontFamily="var(--font-mono)"
+                          >
+                            SL {fmtPrice(box.stopPrice)}
+                          </text>
+                        </g>
+                      );
+                    })()}
+
+                    {/* Exact Entry / SL / TP1 / TP2 overlay lines (shown when Position Box is hidden) */}
+                    {!showTradeBox && chartGeom.overlayLevels.map((lv) => {
                       const nudged = Math.abs(lv.labelY - lv.y) > 2;
                       return (
                         <g key={lv.label} pointerEvents="none">
@@ -1801,6 +2033,37 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
               </div>
             );
           })()}
+
+          {/* 3-Step Liquidity Grab -> BOS -> FVG & tp1.5 Confluence Strip */}
+          <div
+            data-testid="fvg-lg-checklist"
+            className="grid grid-cols-1 sm:grid-cols-3 gap-2 border-t border-rm-border/70 pt-2.5"
+          >
+            {lgAnalysis.checklist.map((step) => (
+              <div
+                key={step.id}
+                className="flex items-start gap-2 rounded-md border border-rm-border/70 bg-rm-canvas px-2.5 py-2 text-[11px]"
+              >
+                <span
+                  className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                    step.done
+                      ? "bg-rm-jade/20 text-rm-jade"
+                      : "bg-rm-elevated text-rm-subtle"
+                  }`}
+                >
+                  {step.done ? "✓" : "•"}
+                </span>
+                <div className="min-w-0">
+                  <div className="font-semibold text-rm-ink truncate">
+                    {isFa ? step.titleFa : step.titleEn}
+                  </div>
+                  <div className="text-[10.5px] text-rm-muted font-mono tabular-nums truncate">
+                    {isFa ? step.detailFa : step.detailEn}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
 
           {selectedPlan && (
             <div className="text-[11px] text-rm-muted border-t border-rm-border/70 pt-2">

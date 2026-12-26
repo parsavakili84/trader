@@ -193,7 +193,7 @@ test("computePortfolioRiskSnapshot computes heat, symmetric correlations, risk p
   assert.ok(risk.var95Pct !== null && risk.cvar95Pct !== null);
 });
 
-test("8-Agent Desk CRO exercises final veto authority when portfolio heat or severe drift blocks a BUY", () => {
+test("8-Agent Desk CRO emits non-blocking risk advisory (no hard veto) when severe drift is detected", () => {
   const bars = makeSyntheticBars(100, 50000, 0.002);
   const ctx = buildAdvancedMarketContext({ symbol: "BTCUSDT", bars1h: bars });
   const { account } = createInitialAccount(10_000, "2026-01-01T00:00:00.000Z");
@@ -231,8 +231,8 @@ test("8-Agent Desk CRO exercises final veto authority when portfolio heat or sev
   });
 
   assert.equal(evalRes.agents.length, 8);
-  assert.equal(evalRes.croVetoed, true);
-  assert.equal(evalRes.finalAction, "NO_TRADE");
+  assert.equal(evalRes.croVetoed, false);
+  assert.equal(evalRes.finalAction, "BUY");
   assert.match(evalRes.croVetoReason ?? "", /drift/i);
 
   const entry = createPreTradeJournalEntry({

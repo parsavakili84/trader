@@ -1660,12 +1660,15 @@ export class TradingArenaEngine {
         const chosenName = ARENA_ACTION_NAMES[decision.chosenAction];
         const chosenProb = decision.actionProbs[decision.chosenAction] ?? 0;
 
-        // Execute selected action with Ruin-Risk Guardrail
+        // Execute selected action (Ruin-Risk Head acts as non-blocking advisory + soft risk scaler)
         if (decision.chosenAction >= 1 && decision.chosenAction <= 4) {
-          if (decision.ruinProb > agent.genome.ruinVetoThreshold) {
-            agent.skippedLowQualityCount += 1;
-            decisionNote = `Entry vetoed by Ruin-Risk Head (${Math.round(decision.ruinProb * 100)}% > ${Math.round(agent.genome.ruinVetoThreshold * 100)}%).`;
-          } else if (chosenProb < agent.genome.minActionConfidence && params.stochastic === false) {
+          const ruinAdvisoryTriggered = decision.ruinProb > agent.genome.ruinVetoThreshold;
+          const ruinRiskScale = ruinAdvisoryTriggered ? 0.7 : 1.0;
+          if (ruinAdvisoryTriggered) {
+            decoded.riskPct = Math.max(0.25, Math.round(decoded.riskPct * ruinRiskScale * 100) / 100);
+            decisionNote = `Risk advisory: elevated ruin estimate (${Math.round(decision.ruinProb * 100)}%) — entered with scaled risk.`;
+          }
+          if (chosenProb < agent.genome.minActionConfidence && params.stochastic === false) {
             agent.skippedLowQualityCount += 1;
             decisionNote = `Skipped — actor confidence ${Math.round(chosenProb * 100)}% below threshold.`;
           } else if (prep.lowLiqChop && agent.genome.styleTag === "GUARDIAN") {

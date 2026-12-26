@@ -45,6 +45,7 @@ export interface AatDeskEvaluation {
   finalAction: AatAction;
   croVetoed: boolean;
   croVetoReason: string | null;
+  croAdvisories?: string[];
   criticObjections: string[];
   missingDataDisclosures: string[];
   metaLabel: MetaLabelAssessment;
@@ -170,13 +171,13 @@ export function runTradingDeskCouncil(params: {
   const atrUsd = Math.max(context.lastPrice * 0.005, (context.lastPrice * context.volatility.atrPct) / 100);
   const fomoDistanceAtr = r2((context.lastPrice - context.trend.ema20) / atrUsd);
 
-  // 1. Market Analyst
+  // 1. Market Analyst (Advisory only — never blocks execution)
   const maVerdict: AatAgentReport["verdict"] =
-    context.detailedRegime === "ABNORMAL_MARKET_CONDITIONS"
-      ? "VETO"
-      : context.mtf.conflicting || context.detailedRegime === "STRONG_BEAR_TREND"
-        ? "CAUTION"
-        : "APPROVE";
+    context.detailedRegime === "ABNORMAL_MARKET_CONDITIONS" ||
+    context.mtf.conflicting ||
+    context.detailedRegime === "STRONG_BEAR_TREND"
+      ? "CAUTION"
+      : "APPROVE";
   const marketAnalyst: AatAgentReport = {
     agentId: "MARKET_ANALYST",
     roleTitle: "Market Analyst",
@@ -191,14 +192,14 @@ export function runTradingDeskCouncil(params: {
     ],
   };
 
-  // 2. Quantitative Research
+  // 2. Quantitative Research (Advisory only — never blocks execution)
   const netEdgeBps = (expectedReturnFrac - roundTripCostFrac) * 10_000;
   const qrVerdict: AatAgentReport["verdict"] =
-    croDriftVetoEnabled && driftPsi >= croDriftVetoThreshold
-      ? "VETO"
-      : metaLabel.decision === "REJECT" || driftPsi >= criticDriftWarningThreshold
-        ? "CAUTION"
-        : "APPROVE";
+    (croDriftVetoEnabled && driftPsi >= croDriftVetoThreshold) ||
+    metaLabel.decision === "REJECT" ||
+    driftPsi >= criticDriftWarningThreshold
+      ? "CAUTION"
+      : "APPROVE";
   const quantResearch: AatAgentReport = {
     agentId: "QUANT_RESEARCH",
     roleTitle: "Quantitative Research",
@@ -267,59 +268,63 @@ export function runTradingDeskCouncil(params: {
   const critic: AatAgentReport = {
     agentId: "INDEPENDENT_CRITIC",
     roleTitle: "Independent Critic",
-    verdict: criticObjections.length >= 2 ? "VETO" : criticObjections.length === 1 ? "CAUTION" : "APPROVE",
+    verdict: criticObjections.length >= 1 ? "CAUTION" : "APPROVE",
     confidence: 0.82,
     summary:
       criticObjections.length === 0
         ? "No material counter-evidence triggered against proposed action."
-        : `${criticObjections.length} counter-evidence objection(s) raised.`,
+        : `${criticObjections.length} non-blocking risk advisory note(s) logged.`,
     keyMetrics: criticObjections.length > 0 ? criticObjections.slice(0, 3) : ["Clean checklist"],
   };
 
-  // 6. Chief Risk Officer — FINAL DETERMINISTIC VETO AUTHORITY
-  let croVetoed = false;
-  let croVetoReason: string | null = null;
+  // 6. Chief Risk Officer — NON-BLOCKING RISK ADVISORY (Veto authority removed per user directive)
+  const croAdvisories: string[] = [];
   if (proposedAction === "BUY") {
     if (killSwitchActive) {
-      croVetoed = true;
-      croVetoReason = "CRO Veto: Portfolio kill switch is active.";
-    } else if (dailyDdBreached) {
-      croVetoed = true;
-      croVetoReason = "CRO Veto: Daily drawdown breaker is active.";
-    } else if (dataStale) {
-      croVetoed = true;
-      croVetoReason = "CRO Veto: Market data feed is stale/unhealthy.";
-    } else if (context.detailedRegime === "ABNORMAL_MARKET_CONDITIONS") {
-      croVetoed = true;
-      croVetoReason = "CRO Veto: Abnormal volatility/volume shock detected.";
-    } else if (portfolioRisk.portfolioHeatPct >= portfolioRisk.portfolioHeatLimitPct) {
-      croVetoed = true;
-      croVetoReason = `CRO Veto: Portfolio heat (${portfolioRisk.portfolioHeatPct.toFixed(2)}%) hit ${portfolioRisk.portfolioHeatLimitPct.toFixed(2)}% cap.`;
-    } else if (fomoDistanceAtr > croMaxFomoAtr) {
-      croVetoed = true;
-      croVetoReason = `CRO Veto: FOMO chase filter (${fomoDistanceAtr.toFixed(2)} ATR above EMA20 > ${croMaxFomoAtr.toFixed(1)} limit).`;
-    } else if (croDriftVetoEnabled && driftPsi >= croDriftVetoThreshold) {
-      croVetoed = true;
-      croVetoReason = `CRO Veto: Severe concept drift (PSI ${driftPsi.toFixed(2)} >= ${croDriftVetoThreshold.toFixed(2)}).`;
-    } else if (portfolioRisk.psychologyState.cooldownActive && ensembleConf < 0.72) {
-      croVetoed = true;
-      croVetoReason = `CRO Veto: Post-loss cooldown requires >=72% conviction (got ${Math.round(ensembleConf * 100)}%).`;
-    } else if (criticObjections.length >= croMaxCriticObjections) {
-      croVetoed = true;
-      croVetoReason = `CRO Veto: Critic raised ${criticObjections.length} simultaneous objections (limit ${croMaxCriticObjections}).`;
-    } else if (metaLabel.decision === "REJECT" && netEdgeBps < minNetEdgeBps) {
-      croVetoed = true;
-      croVetoReason = `CRO Veto: Net expected edge after costs too thin (${netEdgeBps.toFixed(0)} bps < ${minNetEdgeBps} bps).`;
+      croAdvisories.push("Risk Advisory: Manual kill switch is active.");
+    }
+    if (dailyDdBreached) {
+      croAdvisories.push("Risk Advisory: Daily drawdown threshold reached.");
+    }
+    if (dataStale) {
+      croAdvisories.push("Risk Advisory: Market data feed is stale.");
+    }
+    if (context.detailedRegime === "ABNORMAL_MARKET_CONDITIONS") {
+      croAdvisories.push("Risk Advisory: Elevated volatility/volume shock detected.");
+    }
+    if (portfolioRisk.portfolioHeatPct >= portfolioRisk.portfolioHeatLimitPct) {
+      croAdvisories.push(`Risk Advisory: Portfolio heat (${portfolioRisk.portfolioHeatPct.toFixed(2)}%) above ${portfolioRisk.portfolioHeatLimitPct.toFixed(2)}% guideline.`);
+    }
+    if (fomoDistanceAtr > croMaxFomoAtr) {
+      croAdvisories.push(`Risk Advisory: Extended move (${fomoDistanceAtr.toFixed(2)} ATR above EMA20).`);
+    }
+    if (croDriftVetoEnabled && driftPsi >= croDriftVetoThreshold) {
+      croAdvisories.push(`Risk Advisory: Elevated concept drift (PSI ${driftPsi.toFixed(2)} >= ${croDriftVetoThreshold.toFixed(2)}).`);
+    }
+    if (portfolioRisk.psychologyState.cooldownActive && ensembleConf < 0.72) {
+      croAdvisories.push(`Risk Advisory: Post-loss cooldown active (conviction ${Math.round(ensembleConf * 100)}%).`);
+    }
+    if (criticObjections.length >= croMaxCriticObjections) {
+      croAdvisories.push(`Risk Advisory: ${criticObjections.length} risk factors flagged by Critic.`);
+    }
+    if (metaLabel.decision === "REJECT" && netEdgeBps < minNetEdgeBps) {
+      croAdvisories.push(`Risk Advisory: Thin net expected edge after costs (${netEdgeBps.toFixed(0)} bps).`);
     }
   }
 
-  const finalAction: AatAction = croVetoed && proposedAction === "BUY" ? "NO_TRADE" : proposedAction;
+  // Hard vetoes removed: CRO never blocks trades; only explicit manual kill switch / stale feed stop orders elsewhere.
+  const croVetoed = false;
+  const croVetoReason: string | null = croAdvisories.length > 0 ? croAdvisories[0] : null;
+  const finalAction: AatAction = proposedAction;
   const cro: AatAgentReport = {
     agentId: "CHIEF_RISK_OFFICER",
     roleTitle: "Chief Risk Officer",
-    verdict: croVetoed ? "VETO" : proposedAction === "BUY" ? "APPROVE" : "INFO",
+    verdict: croAdvisories.length > 0 ? "CAUTION" : proposedAction === "BUY" ? "APPROVE" : "INFO",
     confidence: 0.95,
-    summary: croVetoed ? croVetoReason! : `Approved ${finalAction} within heat/drawdown/drift limits.`,
+    summary:
+      croAdvisories.length > 0
+        ? `${croAdvisories[0]} (Non-blocking advisory)`
+        : `Clear ${finalAction} within normal risk guidelines.`,
     keyMetrics: [
       `Heat ${portfolioRisk.portfolioHeatPct.toFixed(2)}%/${portfolioRisk.portfolioHeatLimitPct.toFixed(2)}%`,
       `FOMO ${fomoDistanceAtr.toFixed(2)} ATR`,
@@ -364,6 +369,7 @@ export function runTradingDeskCouncil(params: {
     finalAction,
     croVetoed,
     croVetoReason,
+    croAdvisories,
     criticObjections,
     missingDataDisclosures,
     metaLabel,

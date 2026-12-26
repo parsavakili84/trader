@@ -962,11 +962,11 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-rm-muted">{isFa ? "وضعیت کمیته CRO" : "CRO Status"}</div>
-                <div className={selectedAgent.lastInspection.aatTelemetry.croVetoed ? "font-mono text-rm-amber-ink font-medium" : "font-mono text-rm-jade-ink font-medium"}>
-                  {selectedAgent.lastInspection.aatTelemetry.croVetoed
-                    ? isFa ? "وتو شده" : "VETOED"
-                    : isFa ? "تایید شده" : "APPROVED"}
+                <div className="text-[11px] text-rm-muted">{isFa ? "وضعیت ریسک (بدون وتو)" : "Risk Status (No Veto)"}</div>
+                <div className={selectedAgent.lastInspection.aatTelemetry.croVetoReason ? "font-mono text-rm-amber-ink font-medium" : "font-mono text-rm-jade-ink font-medium"}>
+                  {selectedAgent.lastInspection.aatTelemetry.croVetoReason
+                    ? isFa ? "هشدار ریسک" : "ADVISORY"
+                    : isFa ? "عادی" : "CLEAR"}
                 </div>
               </div>
               {selectedAgent.lastInspection.aatTelemetry.croVetoReason && (

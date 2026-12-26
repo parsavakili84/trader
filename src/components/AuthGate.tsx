@@ -36,6 +36,7 @@ interface AuthGateProps {
   themeId: ThemeId;
   customPalette: CustomThemePalette;
   onSelectTheme: (id: ThemeId) => void;
+  pendingAdminRedirect?: boolean;
 }
 
 function formatCountdown(totalSec: number): string {
@@ -54,6 +55,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   themeId,
   customPalette,
   onSelectTheme,
+  pendingAdminRedirect = false,
 }) => {
   const isFa = lang === "fa";
 
@@ -337,6 +339,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 ? "احراز هویت دومرحله‌ای با رمز عبور و تایید ایمیلی مدیر سامانه."
                 : "Two-step authentication with credentials and admin-approved email OTP."}
             </p>
+            {pendingAdminRedirect && !loading && !needsMasterSetup && (
+              <div className="mt-2.5 rounded-md border border-rm-jade/40 bg-rm-jade/10 px-3 py-2 text-[11px] text-rm-jade-ink leading-relaxed">
+                {isFa
+                  ? "لینک تایید ورود دریافت شد. پس از ورود با حساب مدیر، بخش «مدیریت کاربران و تایید ورود» به صورت خودکار باز می‌شود."
+                  : "Approval link detected. Sign in as Administrator and the Users & Logins approval panel will open automatically."}
+              </div>
+            )}
           </div>
 
           {/* Two-Step Progress Indicator */}

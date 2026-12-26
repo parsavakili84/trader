@@ -204,7 +204,9 @@ test("evaluateMetaLabelGate and runTradingDeskCouncil respect calibrated thresho
     croDriftVetoEnabled: true,
     croDriftVetoThreshold: 0.35,
   });
-  assert.equal(vetoedDesk.croVetoed, true);
+  assert.equal(vetoedDesk.croVetoed, false);
+  assert.equal(vetoedDesk.finalAction, "BUY");
+  assert.match(vetoedDesk.croVetoReason ?? "", /drift/i);
 
   const allowedDesk = runTradingDeskCouncil({
     cycleId: "c2",

@@ -556,6 +556,8 @@ async function createServer() {
       isAllowedRequestOrigin({
         originHeader: origin,
         appUrl: process.env.APP_URL,
+        publicSiteUrl: process.env.PUBLIC_SITE_URL,
+        renderExternalUrl: process.env.RENDER_EXTERNAL_URL,
         forwardedHost: String(req.headers["x-forwarded-host"] || ""),
         host: String(req.headers.host || ""),
         forwardedProto: String(req.headers["x-forwarded-proto"] || ""),

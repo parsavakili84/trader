@@ -1375,14 +1375,8 @@ export class AutonomousTraderEngine {
         }
         evidence.push(`Meta-label: ${metaLabel.decision} (${Math.round(metaLabel.probability * 100)}%) · PSI ${this.driftPsi.toFixed(2)}`);
 
-        if (deskEval.croVetoed && action === "BUY") {
-          action = "NO_TRADE";
-          riskApproved = false;
-          riskRejectionReason = deskEval.croVetoReason;
-          reason = deskEval.croVetoReason || "Vetoed by Chief Risk Officer.";
-          this.noTradeEvaluations += 1;
-          ordersRejected++;
-          rejectedAlternatives.push(...deskEval.criticObjections.slice(0, 3));
+        if (deskEval.croAdvisories && deskEval.croAdvisories.length > 0) {
+          evidence.push(...deskEval.croAdvisories.slice(0, 2));
         }
 
         if (action === "BUY" || action === "SELL" || action === "REDUCE_POSITION") {

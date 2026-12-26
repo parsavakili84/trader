@@ -229,14 +229,19 @@ export async function sendAdminLoginNotice(params: {
   }
   const subject = `[Market Radar] New Login Approval Request: ${params.username}`;
 
+  const safeApproveUrl =
+    params.approveUrl && /^https?:\/\//i.test(params.approveUrl.trim())
+      ? params.approveUrl.trim()
+      : "";
+
   const html = `
 <!DOCTYPE html>
 <html>
 <body style="margin:0;padding:24px;background:#0B0F17;font-family:sans-serif;color:#E2E8F0;">
   <div style="max-width:540px;margin:0 auto;background:#131A26;border:1px solid #1E293B;border-radius:12px;padding:28px;">
-    <h2 style="margin:0 0 16px;color:#F59E0B;font-size:20px;">Market Radar — تایید ورود با رمز دوم مدیر</h2>
+    <h2 style="margin:0 0 16px;color:#F59E0B;font-size:20px;">Market Radar — تایید ورود در پنل ادمین</h2>
     <p style="font-size:14px;color:#94A3B8;margin:0 0 20px;line-height:1.6;">
-      یک درخواست ورود مرحله اول (نام کاربری و رمز عبور) را گذرانده و در انتظار <strong>تایید با رمز دوم مدیر</strong> برای ارسال کد یکبارمصرف است.
+      یک درخواست ورود مرحله اول (نام کاربری و رمز عبور) را گذرانده و در انتظار <strong>تایید در بخش ادمین با رمز دوم مدیر</strong> برای ارسال کد یکبارمصرف است.
     </p>
     <div style="background:#0B0F17;border:1px solid #334155;border-radius:8px;padding:16px;margin:0 0 24px;font-size:13px;">
       <p style="margin:4px 0;"><strong style="color:#CBD5E1;">نام کاربری / Username:</strong> ${escapeHtml(params.username)}</p>
@@ -245,17 +250,17 @@ export async function sendAdminLoginNotice(params: {
       <p style="margin:4px 0;"><strong style="color:#CBD5E1;">شناسه درخواست / Request ID:</strong> <code style="color:#F59E0B;">${escapeHtml(params.requestId)}</code></p>
     </div>
     <div style="background:#1E293B;border-left:4px solid #F59E0B;border-radius:4px;padding:12px;margin:0 0 24px;font-size:12px;color:#CBD5E1;">
-      <strong>نکته امنیتی:</strong> جهت تایید، رمز دوم مدیر (متفاوت با رمز اول ورود) الزامی است.
+      <strong>نکته امنیتی:</strong> با کلیک روی دکمه زیر، به بخش مدیریت کاربران و تایید ورود در سایت اصلی هدایت می‌شوید تا با رمز دوم مدیر درخواست را تایید یا رد کنید.
     </div>
     ${
-      params.approveUrl
+      safeApproveUrl
         ? `<div style="text-align:center;margin:28px 0 16px;">
-            <a href="${params.approveUrl}" style="background:#10B981;color:#0B0F17;font-weight:bold;font-size:14px;text-decoration:none;padding:12px 28px;border-radius:8px;display:inline-block;">ورود رمز دوم و تایید / Approve with Second Password</a>
+            <a href="${escapeHtml(safeApproveUrl)}" style="background:#10B981;color:#0B0F17;font-weight:bold;font-size:14px;text-decoration:none;padding:12px 28px;border-radius:8px;display:inline-block;">ورود به پنل ادمین و تایید / Open Admin Panel &amp; Approve</a>
            </div>`
         : ""
     }
     <p style="font-size:12px;color:#64748B;margin:20px 0 0;text-align:center;">
-      همچنین می‌توانید از طریق پنل مدیریت Market Radar این درخواست را با رمز دوم تایید یا رد فرمایید.
+      در صورت باز نشدن دکمه، مستقیماً وارد پنل مدیریت Market Radar شوید و از بخش «مدیریت کاربران و تایید ورود» اقدام کنید.
     </p>
   </div>
 </body>
@@ -267,8 +272,8 @@ export async function sendAdminLoginNotice(params: {
     `Email: ${params.email}\n` +
     `IP: ${params.ip}\n` +
     `Request ID: ${params.requestId}\n\n` +
-    (params.approveUrl ? `Approve directly: ${params.approveUrl}\n\n` : "") +
-    `You can also approve this in the in-app Admin Console.`;
+    (safeApproveUrl ? `Open Admin Panel to approve: ${safeApproveUrl}\n\n` : "") +
+    `Sign in to Market Radar as Administrator and approve or reject in Users & Logins (Admin).`;
 
   return dispatchEmail({ to: toAdmin, subject, text, html });
 }

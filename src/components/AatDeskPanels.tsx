@@ -540,7 +540,7 @@ export const AatDeskPanels: React.FC<{ tab: AatDeskSubTab; lang: "en" | "fa" }> 
                     : "border-rm-border-strong bg-rm-surface text-rm-muted hover:text-rm-ink"
                 }`}
               >
-                {e.symbol} {e.croVetoed ? "· VETO" : ""}
+                {e.symbol} {e.croVetoReason ? (isFa ? "· هشدار" : "· ADVISORY") : ""}
               </button>
             ))}
           </div>
@@ -550,9 +550,9 @@ export const AatDeskPanels: React.FC<{ tab: AatDeskSubTab; lang: "en" | "fa" }> 
           </div>
         </div>
 
-        {activeEval.croVetoed && (
-          <div className="flex items-center gap-2 rounded-lg border border-rm-crimson/40 bg-rm-crimson/15 p-3 text-xs text-rm-crimson-ink">
-            <ShieldAlert className="h-4 w-4 shrink-0 text-rm-crimson" />
+        {activeEval.croVetoReason && (
+          <div className="flex items-center gap-2 rounded-lg border border-rm-amber/40 bg-rm-amber/12 p-3 text-xs text-rm-amber-ink">
+            <ShieldAlert className="h-4 w-4 shrink-0 text-rm-amber" />
             <span>{activeEval.croVetoReason}</span>
           </div>
         )}

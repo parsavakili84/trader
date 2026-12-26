@@ -415,6 +415,8 @@ test("Engine Governance: closed-candle idempotency, missed-candle gap SL recover
     nowUtc: new Date(t1Ms).toISOString(),
   });
   assert.equal(buyOrd.state, "FILLED");
+  const openedPosUtc = engine.positions[0]?.openedAtUtc;
+  assert.ok(openedPosUtc, "Controlled entry position must be open");
   engine.tradeJournal.unshift({
     id: "j-entry-1",
     entryKind: "ENTRY",
@@ -481,7 +483,11 @@ test("Engine Governance: closed-candle idempotency, missed-candle gap SL recover
     nowMs: t2Ms,
   });
   assert.equal(c3.status, "COMPLETED");
-  assert.equal(engine.positions.length, 0, "Missed-candle chronological recovery must close position on gapBar");
+  assert.equal(
+    engine.positions.some((p) => p.openedAtUtc === openedPosUtc),
+    false,
+    "Missed-candle chronological recovery must close original position on gapBar"
+  );
   const closed = engine.closedTrades[0];
   assert.ok(closed, "Closed trade must be recorded");
   assert.ok(closed.exitPrice <= gapBar.open, "Gap-through stop must fill at or below gapBar.open, never at ideal stop");

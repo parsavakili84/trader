@@ -793,8 +793,8 @@ export const AatCalibrationPanel: React.FC<AatCalibrationPanelProps> = ({
             <ShieldCheck className="h-4 w-4 text-rm-accent shrink-0" />
             <h4 className="text-xs font-semibold text-rm-ink">
               {isFa
-                ? "۳. فیلترهای کمیته ریسک، وتوی CRO و Meta-Labeling"
-                : "3. Risk Council, CRO Veto & Meta-Labeling Gates"}
+                ? "۳. هشدارهای ریسک (غیرمسدودکننده) و Meta-Labeling"
+                : "3. Risk Advisories (Non-Blocking) & Meta-Labeling"}
             </h4>
           </div>
           <button
@@ -818,8 +818,8 @@ export const AatCalibrationPanel: React.FC<AatCalibrationPanelProps> = ({
           />
           <span>
             {isFa
-              ? "فعال بودن وتوی افسر ریسک (CRO) روی سیگنال‌ها هنگام بالا رفتن PSI"
-              : "Enable CRO PSI Drift Veto on trade entries"}
+              ? "نمایش هشدار ریسک (غیرمسدودکننده) هنگام بالا رفتن PSI بازار"
+              : "Show non-blocking PSI drift risk advisory on entries"}
           </span>
         </label>
 

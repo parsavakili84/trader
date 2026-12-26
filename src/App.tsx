@@ -19,6 +19,7 @@ import {
   Trophy,
   Wrench,
   Crosshair,
+  ShieldCheck,
 } from "lucide-react";
 import { RadarBrandMark } from "./components/RadarBrandMark";
 import {
@@ -33,6 +34,7 @@ import {
 import { computeUnifiedConfluence } from "./quant/confluence";
 import { computeMtfAlignment } from "./quant/mtfAlignment";
 import { synthesizeExecutiveVerdict } from "./quant/executiveVerdict";
+import { analyzeLiquidityGrabSetup } from "./quant/liquidityGrab";
 import { classifyAssetClass, computeGoldKalmanFairValue } from "./quant/multiAssetQuant";
 import {
   autoTrackPaperTrade,
@@ -93,6 +95,7 @@ import {
 import { SyncSaveButton } from "./components/SyncSaveButton";
 import {
   fetchAuthSession,
+  listPendingLogins,
   logoutSession,
   onApiUnauthorized,
   type AuthSessionState,
@@ -308,10 +311,27 @@ function mergePaperTradeLists(localList: PaperTrade[], cloudList: PaperTrade[]):
 
 export const App: React.FC = () => {
   const [config, setConfig] = useState<UserConfig>(() => loadInitialConfig());
+  const [pendingAdminDeepLink, setPendingAdminDeepLink] = useState<{
+    requestId: string | null;
+  } | null>(() => {
+    if (typeof window === "undefined") return null;
+    const qs = new URLSearchParams(window.location.search);
+    const panel = qs.get("adminPanel");
+    const rawReqId = qs.get("requestId") || "";
+    const validReqId = /^[a-zA-Z0-9_.-]{1,128}$/.test(rawReqId) ? rawReqId : null;
+    if (panel === "approvals" || panel === "users" || validReqId) {
+      return { requestId: validReqId };
+    }
+    return null;
+  });
+  const [settingsInitialTab, setSettingsInitialTab] = useState<"settings" | "users">("settings");
+  const [highlightApprovalRequestId, setHighlightApprovalRequestId] = useState<string | null>(null);
+  const [pendingApprovalsCount, setPendingApprovalsCount] = useState<number>(0);
   const [showSettings, setShowSettings] = useState<boolean>(() => {
     if (typeof window !== "undefined") {
       const qs = new URLSearchParams(window.location.search);
       if (qs.get("autostart") === "1") return false;
+      if (qs.get("adminPanel") === "approvals" || qs.get("adminPanel") === "users") return false;
     }
     return !config.wizardCompleted;
   });
@@ -422,7 +442,10 @@ export const App: React.FC = () => {
   const [watchlistLastUtc, setWatchlistLastUtc] = useState<string | null>(null);
   const watchlistAbortRef = useRef<AbortController | null>(null);
 
-  // Overview collapsible section state (primary verdict + chart + primary alert first)
+  // Overview collapsible section state (chart-first uncluttered layout in Simple mode)
+  const [showDecisionDetails, setShowDecisionDetails] = useState(false);
+  const [showBotsWatchlist, setShowBotsWatchlist] = useState(false);
+  const [showMtfAndAlerts, setShowMtfAndAlerts] = useState(false);
   const [showConfluenceDetails, setShowConfluenceDetails] = useState(false);
   const [showAltScenarios, setShowAltScenarios] = useState(false);
   const [showQuantPanel, setShowQuantPanel] = useState(false);
@@ -480,6 +503,46 @@ export const App: React.FC = () => {
     authSession?.authenticated && authSession.user ? authSession.user : null;
   const isAuthenticated = Boolean(authSession?.authenticated && authUser);
   const isAdmin = Boolean(isAuthenticated && authSession?.role === "admin");
+
+  // Open Admin Approvals panel automatically when arriving from an admin email link (?adminPanel=approvals&requestId=...)
+  useEffect(() => {
+    if (!isAdmin || !pendingAdminDeepLink) return;
+    setSettingsInitialTab("users");
+    setHighlightApprovalRequestId(pendingAdminDeepLink.requestId);
+    setShowSettings(true);
+    setPendingAdminDeepLink(null);
+    if (typeof window !== "undefined" && window.location.search) {
+      try {
+        const cleanUrl = `${window.location.pathname}${window.location.hash || ""}`;
+        window.history.replaceState({}, "", cleanUrl);
+      } catch {
+        // ignore history API failures in restricted frames
+      }
+    }
+  }, [isAdmin, pendingAdminDeepLink]);
+
+  // Poll pending login approvals count for admins to show a live badge on the Admin sidebar button
+  useEffect(() => {
+    if (!isAdmin) {
+      setPendingApprovalsCount(0);
+      return;
+    }
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const items = await listPendingLogins();
+        if (!cancelled) setPendingApprovalsCount(items.length);
+      } catch {
+        // ignore transient poll errors
+      }
+    };
+    void poll();
+    const id = window.setInterval(() => void poll(), 15000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [isAdmin, showSettings]);
   const [cloudLoading, setCloudLoading] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
@@ -1979,6 +2042,7 @@ export const App: React.FC = () => {
         themeId={activeThemeId}
         customPalette={activeCustomPalette}
         onSelectTheme={handleSelectTheme}
+        pendingAdminRedirect={Boolean(pendingAdminDeepLink)}
       />
     );
   }
@@ -2076,6 +2140,35 @@ export const App: React.FC = () => {
           </button>
         </div>
 
+        {/* Direct Admin Panel & Login Approvals Trigger (Admins Only) */}
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => {
+              setSettingsInitialTab("users");
+              setHighlightApprovalRequestId(null);
+              setShowSettings(true);
+              setMobileNavOpen(false);
+            }}
+            data-testid="open-admin-panel-btn"
+            className={`w-full inline-flex items-center justify-between rounded-md border px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
+              pendingApprovalsCount > 0
+                ? "border-rm-jade/60 bg-rm-jade/12 text-rm-jade-ink hover:bg-rm-jade/20"
+                : "border-rm-border bg-rm-elevated text-rm-ink hover:border-rm-accent/60 hover:text-rm-accent-hover"
+            }`}
+          >
+            <span className="inline-flex items-center gap-2">
+              <ShieldCheck className="h-3.5 w-3.5 text-rm-jade" />
+              <span>{isFa ? "پنل ادمین و تایید ورود" : "Admin & Login Approvals"}</span>
+            </span>
+            {pendingApprovalsCount > 0 && (
+              <span className="rounded-full bg-rm-jade px-1.5 py-0.5 text-[10px] font-mono font-bold text-rm-accent-contrast">
+                {pendingApprovalsCount}
+              </span>
+            )}
+          </button>
+        )}
+
         {/* Slide-over Technical Details Drawer Trigger */}
         <button
           type="button"
@@ -2112,6 +2205,7 @@ export const App: React.FC = () => {
             onSelectTheme={handleSelectTheme}
             onOpenCustomize={() => {
               handleSelectTheme("custom");
+              setSettingsInitialTab("settings");
               setShowSettings(true);
               setMobileNavOpen(false);
             }}
@@ -2124,6 +2218,7 @@ export const App: React.FC = () => {
           <button
             type="button"
             onClick={() => {
+              setSettingsInitialTab("settings");
               setShowSettings(true);
               setMobileNavOpen(false);
             }}
@@ -2625,7 +2720,7 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* TAB 1: OVERVIEW & CHART (Streamlined: Verdict -> MTF Strip -> Chart -> Primary Alert -> Collapsible Details) */}
+        {/* TAB 1: OVERVIEW & CHART (Clean Chart-First Layout: Compact Strip -> Large Chart -> 3-Step Logic -> Collapsible Details) */}
         {snapshot && activeTab === "overview" && (() => {
           const preferredDir =
             executiveVerdict?.action === "BUY"
@@ -2640,59 +2735,95 @@ export const App: React.FC = () => {
           const alternateAlerts = primaryAlert
             ? snapshot.alerts.filter((a) => a.id !== primaryAlert.id)
             : [];
+          const lgOverview = analyzeLiquidityGrabSetup(snapshot.bars);
+          const lv = executiveVerdict?.numericLevels;
+          const quickEntry = lv?.entryAnchor ?? lgOverview.setupBox?.entryPrice ?? null;
+          const quickSl = lv?.invalidationLevel ?? lgOverview.setupBox?.stopPrice ?? null;
+          const quickTp15 = lv?.target1_5R ?? lgOverview.setupBox?.tp1_5Price ?? null;
+          const fmtQuickPx = (v: number | null | undefined) => {
+            if (typeof v !== "number" || !Number.isFinite(v)) return "—";
+            const d = v >= 1000 ? 2 : v >= 10 ? 3 : 5;
+            return v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+          };
+          const actionIsBuy = executiveVerdict?.action === "BUY";
+          const actionIsSell = executiveVerdict?.action === "SELL";
 
           return (
-            <div data-testid="workspace-overview" className="space-y-3.5">
-              <UnifiedBotStatusStrip
-                aatStatus={cachedAatStatus}
-                arenaState={arenaState}
-                fvgState={fvgState}
-                lang={lang}
-                onNavigate={(tab) => setActiveTab(tab)}
-                onOpenAnalytics={() => setActiveTab("research")}
-                onPauseFvgAll={handlePauseFvgAutoFromGuard}
-              />
+            <div data-testid="workspace-overview" className="space-y-3">
+              {/* 1. Compact Single-Surface Quick Decision & Key Levels Bar */}
+              <section
+                data-testid="overview-quick-bar"
+                className="rounded-lg border border-rm-border bg-rm-surface px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`text-sm font-bold tracking-tight ${
+                        actionIsBuy
+                          ? "text-rm-jade"
+                          : actionIsSell
+                            ? "text-rm-crimson"
+                            : "text-rm-amber-ink"
+                      }`}
+                    >
+                      {executiveVerdict
+                        ? isFa
+                          ? executiveVerdict.badgeLabelFa
+                          : executiveVerdict.badgeLabelEn
+                        : isFa
+                          ? "در حال تحلیل"
+                          : "Analyzing"}
+                    </span>
+                    <span className="text-rm-subtle text-xs">·</span>
+                    <span dir="ltr" className="text-xs font-mono tabular-nums text-rm-muted">
+                      {snapshot.symbol} {snapshot.timeframe.toUpperCase()} · {executiveVerdict?.confidenceScore ?? 0}%
+                    </span>
+                  </div>
 
-              <ExecutiveDecisionBanner
-                snapshot={snapshot}
-                confluence={confluence}
-                macro={macro}
-                lang={lang}
-                riskSettings={riskSettings}
-                onUpdateRiskSettings={setRiskSettings}
-                paperTrades={paperTrades}
-                paperSummary={paperSummary}
-                onClosePaperTrade={handleClosePaperTrade}
-                onClearClosedTrades={handleClearClosedTrades}
-                crossRisk={resolvedMultiAssetQuant?.risk ?? null}
-                arenaChampion={arenaChampionAdvisory}
-                onOpenArena={() => setActiveTab("arena")}
-                onInspectChampionPosition={handleInspectArenaTradeOnChart}
-              />
+                  <div
+                    dir="ltr"
+                    className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono tabular-nums"
+                  >
+                    <span className="text-rm-muted">
+                      ENTRY <strong className="text-rm-ink">{fmtQuickPx(quickEntry)}</strong>
+                    </span>
+                    <span className="text-rm-subtle">·</span>
+                    <span className="text-rm-muted">
+                      SL <strong className="text-rm-crimson">{fmtQuickPx(quickSl)}</strong>
+                    </span>
+                    <span className="text-rm-subtle">·</span>
+                    <span className="text-rm-muted">
+                      tp1.5 <strong className="text-sky-400">{fmtQuickPx(quickTp15)}</strong>
+                    </span>
+                  </div>
+                </div>
 
-              <MtfAlignmentStrip
-                alignment={mtfAlignment}
-                loading={mtfLoading}
-                lang={lang}
-              />
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("fvg")}
+                    className="rounded-md border border-rm-border bg-rm-canvas px-2.5 py-1 text-[11px] font-medium text-rm-ink hover:border-rm-accent/60 hover:text-rm-accent-hover whitespace-nowrap transition-colors"
+                  >
+                    {isFa ? "ربات FVG" : "FVG Bot"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("aat")}
+                    className="rounded-md border border-rm-border bg-rm-canvas px-2.5 py-1 text-[11px] font-medium text-rm-ink hover:border-rm-accent/60 hover:text-rm-accent-hover whitespace-nowrap transition-colors"
+                  >
+                    {isFa ? "ربات AAT" : "AAT Bot"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("arena")}
+                    className="rounded-md border border-rm-border bg-rm-canvas px-2.5 py-1 text-[11px] font-medium text-rm-ink hover:border-rm-accent/60 hover:text-rm-accent-hover whitespace-nowrap transition-colors"
+                  >
+                    {isFa ? "آرنا AI" : "AI Arena"}
+                  </button>
+                </div>
+              </section>
 
-              <WatchlistRadarStrip
-                symbols={config.symbols}
-                rows={watchlistRows}
-                selectedSymbol={selectedSymbol}
-                timeframe={selectedTimeframe}
-                scanning={watchlistScanning}
-                lastScannedUtc={watchlistLastUtc}
-                lang={lang}
-                onSelectSymbol={(sym) => {
-                  setSelectedSymbol(sym);
-                  setHighlightedAlertId(null);
-                  setHighlightedAuditRow(null);
-                  setHighlightedArenaTrade(null);
-                }}
-                onRefresh={() => void runWatchlistScan()}
-              />
-
+              {/* 2. Dominant Large Candlestick Chart (Focal Anchor Above the Fold) */}
               <div dir="ltr">
                 <CandlestickChart
                   snapshot={snapshot}
@@ -2718,104 +2849,249 @@ export const App: React.FC = () => {
                 />
               </div>
 
-              {/* Primary Verdict-Aligned Watch (Expanded) */}
-              {primaryAlert && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="font-display text-base text-rm-ink">
+              {/* 3. Transparent 3-Step Setup Checklist Strip (Liquidity Grab -> BOS -> FVG & tp1.5) */}
+              <section
+                data-testid="overview-setup-checklist"
+                className="rounded-lg border border-rm-border bg-rm-surface px-4 py-3 space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-rm-ink">
+                    {isFa
+                      ? "منطق شفاف ستاپ معاملاتی (بدون وتوی مسدودکننده)"
+                      : "Transparent 3-Step Trade Logic (No Blocking Veto)"}
+                  </span>
+                  <span className="text-[11px] font-mono tabular-nums text-rm-muted">
+                    {isFa
+                      ? `${lgOverview.confluenceScore} از ۳ شرط فعال`
+                      : `${lgOverview.confluenceScore}/3 steps aligned`}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                  {lgOverview.checklist.map((step) => (
+                    <div
+                      key={step.id}
+                      className="flex items-start gap-2.5 rounded-md border border-rm-border/70 bg-rm-canvas px-3 py-2"
+                    >
+                      <span
+                        className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                          step.done
+                            ? "bg-rm-jade/20 text-rm-jade"
+                            : "bg-rm-elevated text-rm-subtle"
+                        }`}
+                      >
+                        {step.done ? "✓" : "•"}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-rm-ink">
+                          {isFa ? step.titleFa : step.titleEn}
+                        </div>
+                        <div className="text-[11px] font-mono tabular-nums text-rm-muted truncate">
+                          {isFa ? step.detailFa : step.detailEn}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {/* 4. Collapsible Accordion: Full Decision, Risk Calculator & Paper Trades */}
+              <div className="rounded-lg border border-rm-border bg-rm-surface">
+                <button
+                  type="button"
+                  data-testid="toggle-decision-details-btn"
+                  onClick={() => setShowDecisionDetails((v) => !v)}
+                  className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-rm-ink hover:bg-rm-elevated transition-colors"
+                >
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span>
                       {isFa
-                        ? "سناریوی اصلی هم‌جهت با تصمیم نهایی"
-                        : "Primary Aligned Entry & Risk Watch"}
-                    </h2>
-                    <span dir="ltr" className="text-xs font-mono text-rm-muted">
-                      {primaryAlert.direction} · {primaryAlert.confidencePct}%
+                        ? "جزئیات تصمیم، ماشین‌حساب ریسک و معاملات آزمایشی"
+                        : "Executive Decision Breakdown, Risk Calculator & Paper Trades"}
                     </span>
-                  </div>
-                  <div dir="ltr">
-                    <AlertCardList
-                      alerts={[primaryAlert]}
-                      highlightedAlertId={highlightedAlert?.id ?? null}
-                      onSelectAlert={(a) => {
-                        setHighlightedAuditRow(null);
-                        setHighlightedAlertId((prev) => (prev === a.id ? null : a.id));
-                      }}
+                    <span dir="ltr" className="font-mono text-[11px] text-rm-muted font-normal">
+                      {executiveVerdict?.recommendedRiskPct ?? 0}% risk · {paperTrades.length} trades
+                    </span>
+                  </span>
+                  {showDecisionDetails || isAdvanced ? (
+                    <ChevronUp className="h-4 w-4 text-rm-muted shrink-0" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-rm-muted shrink-0" />
+                  )}
+                </button>
+                {(showDecisionDetails || isAdvanced) && (
+                  <div className="p-3 pt-0">
+                    <ExecutiveDecisionBanner
+                      snapshot={snapshot}
+                      confluence={confluence}
+                      macro={macro}
+                      lang={lang}
+                      riskSettings={riskSettings}
+                      onUpdateRiskSettings={setRiskSettings}
+                      paperTrades={paperTrades}
+                      paperSummary={paperSummary}
+                      onClosePaperTrade={handleClosePaperTrade}
+                      onClearClosedTrades={handleClearClosedTrades}
+                      crossRisk={resolvedMultiAssetQuant?.risk ?? null}
+                      arenaChampion={arenaChampionAdvisory}
+                      onOpenArena={() => setActiveTab("arena")}
+                      onInspectChampionPosition={handleInspectArenaTradeOnChart}
                     />
                   </div>
-                </div>
-              )}
+                )}
+              </div>
 
-              {/* Asset-Class Institutional Quant Engine (Direct in Advanced, Collapsible in Simple) */}
-              {resolvedMultiAssetQuant && (
-                isAdvanced ? (
-                  <MultiAssetQuantPanel
-                    symbol={snapshot.symbol}
-                    quant={resolvedMultiAssetQuant}
-                    lang={lang}
-                  />
-                ) : (
-                  <div className="rounded-lg border border-rm-border bg-rm-surface">
-                    <button
-                      type="button"
-                      onClick={() => setShowQuantPanel((v) => !v)}
-                      className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-medium text-rm-body hover:bg-rm-elevated transition-colors"
-                    >
-                      <span>
-                        {isFa
-                          ? "مدل‌های آماری و کمی پیشرفته این دارایی"
-                          : "Advanced Quantitative Models for This Asset"}
+              {/* 5. Collapsible Accordion: Bots Status & Multi-Symbol Watchlist */}
+              <div className="rounded-lg border border-rm-border bg-rm-surface">
+                <button
+                  type="button"
+                  data-testid="toggle-bots-watchlist-btn"
+                  onClick={() => setShowBotsWatchlist((v) => !v)}
+                  className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-rm-ink hover:bg-rm-elevated transition-colors"
+                >
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span>
+                      {isFa
+                        ? "وضعیت یکپارچه ربات‌ها و رادار واچ‌لیست نمادها"
+                        : "Unified Bots Status & Multi-Symbol Watchlist Radar"}
+                    </span>
+                    <span dir="ltr" className="font-mono text-[11px] text-rm-muted font-normal">
+                      {config.symbols.length} symbols
+                    </span>
+                  </span>
+                  {showBotsWatchlist || isAdvanced ? (
+                    <ChevronUp className="h-4 w-4 text-rm-muted shrink-0" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-rm-muted shrink-0" />
+                  )}
+                </button>
+                {(showBotsWatchlist || isAdvanced) && (
+                  <div className="p-3 pt-0 space-y-3">
+                    <UnifiedBotStatusStrip
+                      aatStatus={cachedAatStatus}
+                      arenaState={arenaState}
+                      fvgState={fvgState}
+                      lang={lang}
+                      onNavigate={(tab) => setActiveTab(tab)}
+                      onOpenAnalytics={() => setActiveTab("research")}
+                      onPauseFvgAll={handlePauseFvgAutoFromGuard}
+                    />
+                    <WatchlistRadarStrip
+                      symbols={config.symbols}
+                      rows={watchlistRows}
+                      selectedSymbol={selectedSymbol}
+                      timeframe={selectedTimeframe}
+                      scanning={watchlistScanning}
+                      lastScannedUtc={watchlistLastUtc}
+                      lang={lang}
+                      onSelectSymbol={(sym) => {
+                        setSelectedSymbol(sym);
+                        setHighlightedAlertId(null);
+                        setHighlightedAuditRow(null);
+                        setHighlightedArenaTrade(null);
+                      }}
+                      onRefresh={() => void runWatchlistScan()}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* 6. Collapsible Accordion: Multi-Timeframe Alignment & Primary Alert Scenario */}
+              <div className="rounded-lg border border-rm-border bg-rm-surface">
+                <button
+                  type="button"
+                  data-testid="toggle-mtf-alerts-btn"
+                  onClick={() => setShowMtfAndAlerts((v) => !v)}
+                  className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-rm-ink hover:bg-rm-elevated transition-colors"
+                >
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span>
+                      {isFa
+                        ? "هم‌راستایی مولتی‌تایم‌فریم (4H / 1H / 15M) و سناریوی معاملاتی"
+                        : "Multi-Timeframe Alignment (4H / 1H / 15M) & Entry Scenario"}
+                    </span>
+                    {primaryAlert && (
+                      <span dir="ltr" className="font-mono text-[11px] text-rm-muted font-normal">
+                        {primaryAlert.direction} · {primaryAlert.confidencePct}%
                       </span>
-                      {showQuantPanel ? (
-                        <ChevronUp className="h-4 w-4 text-rm-muted shrink-0" />
-                      ) : (
-                        <ChevronDown className="h-4 w-4 text-rm-muted shrink-0" />
-                      )}
-                    </button>
-                    {showQuantPanel && (
-                      <div className="p-3 pt-0">
-                        <MultiAssetQuantPanel
-                          symbol={snapshot.symbol}
-                          quant={resolvedMultiAssetQuant}
-                          lang={lang}
+                    )}
+                  </span>
+                  {showMtfAndAlerts || isAdvanced ? (
+                    <ChevronUp className="h-4 w-4 text-rm-muted shrink-0" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-rm-muted shrink-0" />
+                  )}
+                </button>
+                {(showMtfAndAlerts || isAdvanced) && (
+                  <div className="p-3 pt-0 space-y-3">
+                    <MtfAlignmentStrip
+                      alignment={mtfAlignment}
+                      loading={mtfLoading}
+                      lang={lang}
+                    />
+                    {primaryAlert && (
+                      <div dir="ltr">
+                        <AlertCardList
+                          alerts={[primaryAlert]}
+                          highlightedAlertId={highlightedAlert?.id ?? null}
+                          onSelectAlert={(a) => {
+                            setHighlightedAuditRow(null);
+                            setHighlightedAlertId((prev) => (prev === a.id ? null : a.id));
+                          }}
                         />
                       </div>
                     )}
                   </div>
-                )
-              )}
+                )}
+              </div>
 
-              {/* Collapsible 4-Pillar Confluence Details */}
-              {confluence && (
+              {/* 7. Collapsible Accordion: Quantitative Models & Confluence Breakdown */}
+              {(resolvedMultiAssetQuant || confluence) && (
                 <div className="rounded-lg border border-rm-border bg-rm-surface">
                   <button
                     type="button"
                     data-testid="toggle-confluence-details-btn"
-                    onClick={() => setShowConfluenceDetails((v) => !v)}
+                    onClick={() => {
+                      const next = !(showConfluenceDetails || showQuantPanel);
+                      setShowConfluenceDetails(next);
+                      setShowQuantPanel(next);
+                    }}
                     className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-rm-ink hover:bg-rm-elevated transition-colors"
                   >
                     <span className="flex flex-wrap items-center gap-2">
                       <span>
                         {isFa
-                          ? "جزئیات ارکان چهارگانه و تضادها (Confluence Breakdown)"
-                          : "4-Pillar Confluence Details & Contradictions"}
+                          ? "جزئیات فنی، ارکان همگرایی و مدل‌های آماری پیشرفته"
+                          : "Technical Breakdown, 4-Pillar Confluence & Quantitative Models"}
                       </span>
-                      <span dir="ltr" className="font-mono text-[11px] text-rm-accent font-normal">
-                        {confluence.score}/100 · {confluence.tier.replace(/_/g, " ")}
-                      </span>
+                      {confluence && (
+                        <span dir="ltr" className="font-mono text-[11px] text-rm-accent font-normal">
+                          {confluence.score}/100 · {confluence.tier.replace(/_/g, " ")}
+                        </span>
+                      )}
                     </span>
-                    {showConfluenceDetails ? (
+                    {showConfluenceDetails || showQuantPanel ? (
                       <ChevronUp className="h-4 w-4 text-rm-muted shrink-0" />
                     ) : (
                       <ChevronDown className="h-4 w-4 text-rm-muted shrink-0" />
                     )}
                   </button>
-                  {showConfluenceDetails && (
-                    <div className="p-3 pt-0" data-testid="confluence-details-content">
-                      <ConfluenceVerdictPanel
-                        symbol={snapshot.symbol}
-                        timeframe={snapshot.timeframe}
-                        verdict={confluence}
-                        lang={lang}
-                      />
+                  {(showConfluenceDetails || showQuantPanel) && (
+                    <div className="p-3 pt-0 space-y-3" data-testid="confluence-details-content">
+                      {confluence && (
+                        <ConfluenceVerdictPanel
+                          symbol={snapshot.symbol}
+                          timeframe={snapshot.timeframe}
+                          verdict={confluence}
+                          lang={lang}
+                        />
+                      )}
+                      {resolvedMultiAssetQuant && (
+                        <MultiAssetQuantPanel
+                          symbol={snapshot.symbol}
+                          quant={resolvedMultiAssetQuant}
+                          lang={lang}
+                        />
+                      )}
                     </div>
                   )}
                 </div>
@@ -3072,8 +3348,11 @@ export const App: React.FC = () => {
           onClose={() => {
             handleRevertTheme();
             setShowSettings(false);
+            setHighlightApprovalRequestId(null);
           }}
           isAdmin={isAdmin}
+          initialTab={settingsInitialTab}
+          highlightRequestId={highlightApprovalRequestId}
           lang={lang}
           themeId={activeThemeId}
           customPalette={activeCustomPalette}
