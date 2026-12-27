@@ -19,6 +19,7 @@ import {
   Trophy,
   Wrench,
   Crosshair,
+  Layers,
   ShieldCheck,
 } from "lucide-react";
 import { RadarBrandMark } from "./components/RadarBrandMark";
@@ -169,6 +170,7 @@ import { MultiAssetQuantPanel } from "./components/MultiAssetQuantPanel";
 import { TradingArenaView } from "./components/TradingArenaView";
 import { AatDashboardView } from "./components/AatDashboardView";
 import { FvgBotView } from "./components/FvgBotView";
+import { MirzaBotView, type MirzaBotLiveSummary } from "./components/MirzaBotView";
 import { UnifiedBotStatusStrip } from "./components/UnifiedBotStatusStrip";
 import { CrossBotAnalyticsPanel } from "./components/CrossBotAnalyticsPanel";
 import { AdvancedTechDrawer } from "./components/AdvancedTechDrawer";
@@ -201,7 +203,7 @@ const NOTIF_SETTINGS_KEY = "market_radar_notif_settings_v1";
 const LANG_STORAGE_KEY = "market_radar_lang_v1";
 const WORKSPACE_TAB_KEY = "market_radar_tab_v1";
 
-const VALID_WORKSPACE_TABS: WorkspaceTab[] = ["overview", "aat", "fvg", "arena", "ai_history", "smc_macro", "research"];
+const VALID_WORKSPACE_TABS: WorkspaceTab[] = ["overview", "aat", "fvg", "mirza", "arena", "ai_history", "smc_macro", "research"];
 
 const DEFAULT_NOTIF_SETTINGS: NotificationSettings = {
   minTier: "TIER_1_AND_2",
@@ -396,6 +398,7 @@ export const App: React.FC = () => {
   const [highlightedArenaTrade, setHighlightedArenaTrade] = useState<ArenaPosition | null>(null);
   const [arenaState, setArenaState] = useState<ArenaStatePayload | null>(null);
   const [fvgState, setFvgState] = useState<FvgStateDto | null>(null);
+  const [mirzaSummary, setMirzaSummary] = useState<MirzaBotLiveSummary | null>(null);
   const seenArenaEventIdsRef = useRef<Set<string>>(new Set());
   const arenaEventsInitializedRef = useRef(false);
   const seenFvgEventIdsRef = useRef<Set<string>>(new Set());
@@ -1947,7 +1950,7 @@ export const App: React.FC = () => {
   const regimeInfo = labelRegime(snapshot?.regime.current, lang);
 
   const topNavItems: Array<{
-    key: "overview" | "aat" | "fvg" | "arena" | "tools";
+    key: "overview" | "aat" | "fvg" | "mirza" | "arena" | "tools";
     testId: string;
     active: boolean;
     labelFa: string;
@@ -1996,6 +1999,20 @@ export const App: React.FC = () => {
       icon: <Crosshair className="h-4 w-4 shrink-0" />,
       onClick: () => {
         setActiveTab("fvg");
+        setMobileNavOpen(false);
+      },
+    },
+    {
+      key: "mirza",
+      testId: "tab-mirza",
+      active: activeTab === "mirza",
+      labelFa: "ربات میرزا",
+      labelEn: "Mirza Bot",
+      descFa: "اوردربلاک ۱ ساعته، CHoCH و IDM",
+      descEn: "1H OB, CHoCH, IDM & Half-SL",
+      icon: <Layers className="h-4 w-4 shrink-0" />,
+      onClick: () => {
+        setActiveTab("mirza");
         setMobileNavOpen(false);
       },
     },
@@ -2655,7 +2672,7 @@ export const App: React.FC = () => {
           )}
 
           {/* Loading skeleton */}
-          {!snapshot && activeTab !== "arena" && activeTab !== "aat" && activeTab !== "fvg" && (
+          {!snapshot && activeTab !== "arena" && activeTab !== "aat" && activeTab !== "fvg" && activeTab !== "mirza" && (
             <div className="rounded-lg border border-rm-border bg-rm-surface p-10 text-center text-sm text-rm-muted">
               {isFa
                 ? "در حال اجرای اسکن تکنیکال، مدل ML و داده‌های فاندامنتال طلا..."
@@ -2698,6 +2715,29 @@ export const App: React.FC = () => {
                 primaryVenue={config.primaryVenue}
                 dataMode={dataMode}
                 onFvgStateSync={ingestFvgState}
+                lang={lang}
+              />
+            </div>
+          )}
+
+          {/* TAB: STANDALONE MIRZA 1H ORDER BLOCK BOT */}
+          {activeTab === "mirza" && (
+            <div data-testid="workspace-mirza">
+              <MirzaBotView
+                symbol={selectedSymbol}
+                timeframe={selectedTimeframe}
+                bars={snapshot?.bars ?? []}
+                availableSymbols={config.symbols}
+                onChangeSymbol={(sym) => {
+                  setSelectedSymbol(sym);
+                  setHighlightedAlertId(null);
+                  setHighlightedAuditRow(null);
+                  setHighlightedArenaTrade(null);
+                }}
+                onChangeTimeframe={(tf) => setSelectedTimeframe(tf)}
+                onRefreshData={() => void runScan()}
+                isRefreshing={scanning}
+                onMirzaStateSync={setMirzaSummary}
                 lang={lang}
               />
             </div>
@@ -2805,6 +2845,13 @@ export const App: React.FC = () => {
                     className="rounded-md border border-rm-border bg-rm-canvas px-2.5 py-1 text-[11px] font-medium text-rm-ink hover:border-rm-accent/60 hover:text-rm-accent-hover whitespace-nowrap transition-colors"
                   >
                     {isFa ? "ربات FVG" : "FVG Bot"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("mirza")}
+                    className="rounded-md border border-rm-border bg-rm-canvas px-2.5 py-1 text-[11px] font-medium text-rm-ink hover:border-rm-accent/60 hover:text-rm-accent-hover whitespace-nowrap transition-colors"
+                  >
+                    {isFa ? "ربات میرزا" : "Mirza Bot"}
                   </button>
                   <button
                     type="button"
@@ -2970,6 +3017,7 @@ export const App: React.FC = () => {
                       aatStatus={cachedAatStatus}
                       arenaState={arenaState}
                       fvgState={fvgState}
+                      mirzaSummary={mirzaSummary}
                       lang={lang}
                       onNavigate={(tab) => setActiveTab(tab)}
                       onOpenAnalytics={() => setActiveTab("research")}

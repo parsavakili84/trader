@@ -20,21 +20,27 @@ import {
   fetchArenaState,
   resetArena,
   sendArenaAlertsTest,
+  triggerAllArenaProfilesTick,
   triggerArenaEvolve,
   triggerArenaTick,
   triggerArenaWarmStart,
   updateArenaConfig,
 } from "../lib/arenaApi";
 import {
+  ARENA_PROFILE_IDS,
+  ARENA_PROFILES,
   DEFAULT_ARENA_ALERT_CONFIG,
   type ArenaAgentState,
   type ArenaAlertsRuntimeStatus,
   type ArenaConfig,
   type ArenaPosition,
+  type ArenaProfileId,
+  type ArenaProfileSummary,
   type ArenaSessionName,
   type ArenaStatePayload,
 } from "../quant/arenaTypes";
 import type { Timeframe } from "../quant/types";
+import { PerMarketBrainPanel } from "./PerMarketBrainPanel";
 
 interface TradingArenaViewProps {
   lang: "en" | "fa";
@@ -52,6 +58,8 @@ const AGENT_COLORS: Record<string, string> = {
   agent_guardian: "var(--text-muted)",
   agent_aat_calibrated: "var(--text-primary)",
   agent_fvg_only: "var(--accent-fvg)",
+  agent_mirza_ob: "#38bdf8",
+  agent_apex_fearless: "#f97316",
 };
 
 const SESSION_LABELS: Record<ArenaSessionName, { en: string; fa: string }> = {
@@ -93,6 +101,8 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
 }) => {
   const isFa = lang === "fa";
   const isAdvanced = uiMode === "advanced";
+  const [activeProfileId, setActiveProfileId] = useState<ArenaProfileId>("gold");
+  const [profilesOverview, setProfilesOverview] = useState<ArenaProfileSummary[]>([]);
   const [showArenaTech, setShowArenaTech] = useState(false);
   const [arena, setArena] = useState<ArenaStatePayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -118,52 +128,97 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
   const [showConfig, setShowConfig] = useState(false);
   const [draftConfig, setDraftConfig] = useState<ArenaConfig | null>(null);
 
-  const loadState = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const state = await fetchArenaState();
+  const applyArenaState = useCallback(
+    (state: ArenaStatePayload) => {
       setArena(state);
+      if (Array.isArray(state.profilesOverview) && state.profilesOverview.length > 0) {
+        setProfilesOverview(state.profilesOverview);
+      }
       onArenaStateSync?.(state);
-      setError(null);
       setSelectedAgentId((prev) =>
         state.agents.some((a) => a.id === prev) ? prev : state.championId || state.agents[0]?.id || "agent_sniper"
       );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load arena.");
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  }, [onArenaStateSync]);
+    },
+    [onArenaStateSync]
+  );
+
+  const loadState = useCallback(
+    async (silent = false, targetProfile: ArenaProfileId = activeProfileId) => {
+      if (!silent) setLoading(true);
+      try {
+        const state = await fetchArenaState(targetProfile);
+        applyArenaState(state);
+        setError(null);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to load arena.");
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [activeProfileId, applyArenaState]
+  );
 
   useEffect(() => {
-    void loadState(false);
+    void loadState(false, activeProfileId);
     void fetchArenaAlertsStatus().then(setAlertsStatus).catch(() => {});
     const id = window.setInterval(() => {
-      void loadState(true);
+      void loadState(true, activeProfileId);
     }, 30_000);
     return () => window.clearInterval(id);
-  }, [loadState]);
+  }, [loadState, activeProfileId]);
+
+  const handleSelectProfile = (nextProfile: ArenaProfileId) => {
+    if (nextProfile === activeProfileId) return;
+    setActiveProfileId(nextProfile);
+    setHoverIdx(null);
+    setNotice(null);
+    setError(null);
+    setShowConfig(false);
+  };
 
   const handleRunTick = async () => {
     setBusyAction("tick");
     setNotice(null);
     setError(null);
     try {
-      const res = await triggerArenaTick();
-      if (res.state) setArena(res.state);
+      const res = await triggerArenaTick(activeProfileId);
+      if (res.state) applyArenaState(res.state);
+      const pLabel = isFa ? ARENA_PROFILES[activeProfileId].labelFa : ARENA_PROFILES[activeProfileId].labelEn;
       if (res.busy) {
-        setNotice(isFa ? "یک تیک هم‌اکنون در حال اجرا است." : "A live tick is already running.");
+        setNotice(isFa ? `یک تیک هم‌اکنون در ${pLabel} در حال اجرا است.` : `A live tick is already running for ${pLabel}.`);
       } else if (res.skippedCooldown) {
         setNotice(isFa ? "به دلیل کول‌داون محافظتی رد شد." : "Skipped due to safety cooldown.");
       } else {
         setNotice(
           isFa
-            ? `تیک بازار واقعی اجرا شد: ${res.tradesOpened ?? 0} ورود، ${res.tradesClosed ?? 0} خروج${res.evolved ? " · تکامل نسل جدید انجام شد!" : ""} (${res.durationMs ?? 0}ms)`
-            : `Real-market tick done: ${res.tradesOpened ?? 0} opened, ${res.tradesClosed ?? 0} closed${res.evolved ? " · Evolved new generation!" : ""} (${res.durationMs ?? 0}ms)`
+            ? `تیک ${pLabel} اجرا شد: ${res.tradesOpened ?? 0} ورود، ${res.tradesClosed ?? 0} خروج${res.evolved ? " · تکامل نسل جدید!" : ""} (${res.durationMs ?? 0}ms)`
+            : `${pLabel} tick done: ${res.tradesOpened ?? 0} opened, ${res.tradesClosed ?? 0} closed${res.evolved ? " · Evolved new generation!" : ""} (${res.durationMs ?? 0}ms)`
         );
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Tick failed.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRunAllProfilesTick = async () => {
+    setBusyAction("tick-all");
+    setNotice(null);
+    setError(null);
+    try {
+      const res = await triggerAllArenaProfilesTick(activeProfileId);
+      if (res.state) applyArenaState(res.state);
+      if (Array.isArray(res.profiles)) setProfilesOverview(res.profiles);
+      const opened = res.results.reduce((s, r) => s + r.tradesOpened, 0);
+      const closed = res.results.reduce((s, r) => s + r.tradesClosed, 0);
+      setNotice(
+        isFa
+          ? `تیک موازی هر ۳ پروفایل (طلا، کریپتو، فارکس) اجرا شد: ${opened} ورود، ${closed} خروج.`
+          : `Parallel tick done across Gold, Crypto & Forex profiles: ${opened} opened, ${closed} closed.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Parallel tick failed.");
     } finally {
       setBusyAction(null);
     }
@@ -174,12 +229,13 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
     setNotice(null);
     setError(null);
     try {
-      const res = await triggerArenaWarmStart();
-      setArena(res.state);
+      const res = await triggerArenaWarmStart(activeProfileId);
+      applyArenaState(res.state);
+      const pLabel = isFa ? ARENA_PROFILES[activeProfileId].labelFa : ARENA_PROFILES[activeProfileId].labelEn;
       setNotice(
         isFa
-          ? `پیش‌آموزش روی ${res.barsProcessed} کندل واقعی تکمیل شد (${res.transitionsLearned} تجربه جدید).`
-          : `Real-history warm-start completed: ${res.barsProcessed} real bars (${res.transitionsLearned} experiences learned).`
+          ? `پیش‌آموزش ${pLabel} روی ${res.barsProcessed} کندل واقعی تکمیل شد (${res.transitionsLearned} تجربه جدید).`
+          : `${pLabel} warm-start completed: ${res.barsProcessed} real bars (${res.transitionsLearned} experiences learned).`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Warm-start failed.");
@@ -193,8 +249,8 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
     setBusyAction("toggle");
     setError(null);
     try {
-      const next = await updateArenaConfig({ enabled: !arena.config.enabled });
-      setArena(next);
+      const next = await updateArenaConfig({ enabled: !arena.config.enabled }, activeProfileId);
+      applyArenaState(next);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update arena.");
     } finally {
@@ -207,11 +263,11 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
     setNotice(null);
     setError(null);
     try {
-      const next = await triggerArenaEvolve();
-      setArena(next);
+      const next = await triggerArenaEvolve(activeProfileId);
+      applyArenaState(next);
       setNotice(
         isFa
-          ? `تکامل نسل انجام شد — نسل ${next.generation} با وراثت وزن‌های قهرمان آغاز شد.`
+          ? `تکامل نسل در این پروفایل انجام شد — نسل ${next.generation} با وراثت وزن‌های قهرمان آغاز شد.`
           : `Evolution complete — Generation ${next.generation} spawned from Champion weights.`
       );
     } catch (err) {
@@ -237,11 +293,10 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
     setBusyAction("config");
     setError(null);
     try {
-      const next = await updateArenaConfig(draftConfig);
-      setArena(next);
-      onArenaStateSync?.(next);
+      const next = await updateArenaConfig(draftConfig, activeProfileId);
+      applyArenaState(next);
       setShowConfig(false);
-      setNotice(isFa ? "تنظیمات آرنا ذخیره شد." : "Arena settings saved.");
+      setNotice(isFa ? "تنظیمات این پروفایل ذخیره شد." : "Profile settings saved.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save config.");
     } finally {
@@ -253,7 +308,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
     setBusyAction("alert-test");
     setTestAlertSummary(null);
     try {
-      const res = await sendArenaAlertsTest();
+      const res = await sendArenaAlertsTest(activeProfileId);
       const emailPart = res.email.attempted
         ? res.email.ok
           ? "Email OK"
@@ -277,17 +332,17 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
     setError(null);
     setNotice(null);
     try {
-      const next = await resetArena(keepBrains);
-      setArena(next);
+      const next = await resetArena(keepBrains, activeProfileId);
+      applyArenaState(next);
       setShowConfig(false);
       setNotice(
         keepBrains
           ? isFa
-            ? "سرمایه‌ها بازنشانی شدند و حافظه شبکه‌های عصبی حفظ شد."
-            : "Portfolios reset while preserving learned neural brains."
+            ? "سرمایه این پروفایل بازنشانی شد و حافظه شبکه‌های عصبی آن حفظ شد."
+            : "Profile portfolios reset while preserving learned neural brains."
           : isFa
-            ? "آرنا و تمام شبکه‌های عصبی از صفر بازنشانی شدند."
-            : "Arena and all neural brains fully reset."
+            ? "این پروفایل و تمام شبکه‌های عصبی آن از صفر بازنشانی شدند."
+            : "Profile and all its neural brains fully reset."
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Reset failed.");
@@ -370,21 +425,11 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
     return { W, H, padL, padR, padT, padB, minY, maxY, xOf, yOf, paths, pts };
   }, [arena, isFa]);
 
-  // Available symbol pool for config modal
+  // Profile-scoped symbol pool for config modal (strict market isolation)
+  const activeProfileMeta = ARENA_PROFILES[activeProfileId];
   const symbolPool = useMemo(() => {
-    const base = [
-      "XAUUSD",
-      "BTCUSDT",
-      "ETHUSDT",
-      "SOLUSDT",
-      "PAXGUSDT",
-      "EURUSD",
-      "GBPUSD",
-      "USDJPY",
-      ...watchlistSymbols,
-    ];
-    return Array.from(new Set(base.map((s) => s.toUpperCase())));
-  }, [watchlistSymbols]);
+    return [...activeProfileMeta.allowedSymbols];
+  }, [activeProfileMeta]);
 
   if (loading && !arena) {
     return (
@@ -414,22 +459,91 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
 
   return (
     <div data-testid="workspace-arena" className="space-y-4">
+      {/* 0. Parallel Market Profile Switcher (Gold · Crypto · Forex) */}
+      <nav
+        aria-label={isFa ? "انتخاب پروفایل بازار آرنا" : "Arena market profiles"}
+        className="rounded-lg border border-rm-border bg-rm-surface p-2 flex flex-wrap items-center justify-between gap-2"
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          {ARENA_PROFILE_IDS.map((pid) => {
+            const meta = ARENA_PROFILES[pid];
+            const summary = profilesOverview.find((p) => p.profileId === pid);
+            const active = pid === activeProfileId;
+            const ret = summary?.championReturnPct ?? 0;
+            return (
+              <button
+                key={pid}
+                type="button"
+                data-testid={`arena-profile-tab-${pid}`}
+                onClick={() => handleSelectProfile(pid)}
+                className={`inline-flex items-center gap-2 rounded-md px-3 py-2 text-xs transition-colors whitespace-nowrap shrink-0 ${
+                  active
+                    ? "bg-rm-accent text-rm-accent-contrast font-semibold"
+                    : "bg-rm-header/60 text-rm-body hover:bg-rm-elevated hover:text-rm-ink"
+                }`}
+              >
+                <span>{isFa ? meta.labelFa : meta.labelEn}</span>
+                {summary && (
+                  <>
+                    <span aria-hidden="true" className={active ? "opacity-60" : "text-rm-subtle"}>·</span>
+                    <span
+                      dir="ltr"
+                      className={`font-mono tabular-nums text-[11px] ${
+                        active
+                          ? "text-rm-accent-contrast"
+                          : ret >= 0
+                            ? "text-rm-jade"
+                            : "text-rm-crimson"
+                      }`}
+                    >
+                      {ret >= 0 ? "+" : ""}{ret.toFixed(1)}%
+                    </span>
+                    <span aria-hidden="true" className={active ? "opacity-60" : "text-rm-subtle"}>·</span>
+                    <span dir="ltr" className={`font-mono tabular-nums text-[11px] ${active ? "opacity-90" : "text-rm-subtle"}`}>
+                      G{summary.generation}
+                    </span>
+                  </>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void handleRunAllProfilesTick()}
+          disabled={busyAction !== null}
+          data-testid="arena-tick-all-profiles-btn"
+          className="inline-flex items-center gap-1.5 rounded-md border border-rm-border bg-rm-header px-3 py-2 text-xs font-medium text-rm-body hover:border-rm-accent/50 hover:text-rm-ink disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${busyAction === "tick-all" ? "animate-spin text-rm-accent" : ""}`} />
+          {isFa ? "تیک موازی همه پروفایل‌ها" : "Tick All 3 Profiles"}
+        </button>
+      </nav>
+
       {/* 1. Command Strip */}
       <section className="rounded-lg border border-rm-border bg-rm-surface p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-display text-xl text-rm-ink">
-                {isFa ? "رقابت مدل‌های هوش مصنوعی (آرنا)" : "AI Trading Arena"}
+                {isFa ? `آرنا — ${activeProfileMeta.labelFa}` : `AI Trading Arena — ${activeProfileMeta.labelEn}`}
               </h2>
               <span className="text-xs text-rm-muted">
                 {isFa ? `نسل ${arena.generation}` : `Gen ${arena.generation}`}
+              </span>
+              <span aria-hidden="true" className="text-rm-subtle">·</span>
+              <span className="text-xs text-rm-muted">
+                {isFa ? `${arena.agents.length} بات مستقل` : `${arena.agents.length} isolated bots`}
               </span>
               <span aria-hidden="true" className="text-rm-subtle">·</span>
               <span className="text-xs text-rm-jade">
                 {isFa ? "فقط داده واقعی زنده" : "Real market feeds only"}
               </span>
             </div>
+            <p className="text-xs text-rm-muted">
+              {isFa ? activeProfileMeta.descriptionFa : activeProfileMeta.descriptionEn}
+            </p>
             {(isAdvanced || showArenaTech) && (
               <div dir="ltr" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-rm-muted font-mono tabular-nums">
                 <span>{arena.storageBackend === "firestore" ? "Firestore Sync" : "Local Store"}</span>
@@ -587,16 +701,24 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
         )}
       </section>
 
+      {/* Isolated Per-Market Multi-Year Deep Neural Brains (Scoped to Active Profile) */}
+      <PerMarketBrainPanel
+        lang={lang}
+        watchlistSymbols={watchlistSymbols}
+        profileSymbols={activeProfileMeta.allowedSymbols}
+        profileLabel={isFa ? activeProfileMeta.labelFa : activeProfileMeta.labelEn}
+      />
+
       {/* 2. Leaderboard + Multi-Agent Equity Curve */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
-        {/* Evolutionary & AAT Leaderboard */}
+        {/* Evolutionary, AAT, FVG & Mirza Leaderboard */}
         <section className="xl:col-span-6 rounded-lg border border-rm-border bg-rm-surface p-4 flex flex-col">
           <div className="flex items-center justify-between gap-2 mb-3">
             <h3 className="text-sm font-semibold text-rm-ink flex items-center gap-2">
               <Trophy className="h-4 w-4 text-rm-accent" />
               {isFa
-                ? `جدول رقابت ${arena.agents.length} مدل (RL + AAT + FVG)`
-                : `${arena.agents.length}-Contender AI, AAT & FVG Leaderboard`}
+                ? `جدول رقابت ${arena.agents.length} بات (${activeProfileMeta.labelFa})`
+                : `${arena.agents.length}-Bot Leaderboard (${activeProfileMeta.labelEn})`}
             </h3>
             <span className="text-xs text-rm-muted">
               {isFa ? "برای بازرسی کلیک کنید" : "Click row to inspect"}
@@ -782,7 +904,15 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                     d={p.d}
                     fill="none"
                     stroke={p.color}
-                    strokeWidth={p.isChamp ? 2.4 : p.id === "agent_aat_calibrated" || p.id === "agent_fvg_only" ? 2.0 : 1.5}
+                    strokeWidth={
+                      p.isChamp
+                        ? 2.4
+                        : p.id === "agent_apex_fearless"
+                          ? 2.1
+                          : p.id === "agent_aat_calibrated" || p.id === "agent_fvg_only" || p.id === "agent_mirza_ob"
+                            ? 2.0
+                            : 1.5
+                    }
                     strokeDasharray={
                       p.isChamp
                         ? undefined
@@ -790,9 +920,19 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                           ? "5 3"
                           : p.id === "agent_fvg_only"
                             ? "2 2"
-                            : undefined
+                            : p.id === "agent_mirza_ob"
+                              ? "6 2 2 2"
+                              : undefined
                     }
-                    opacity={p.isChamp || p.id === "agent_aat_calibrated" || p.id === "agent_fvg_only" ? 1 : 0.78}
+                    opacity={
+                      p.isChamp ||
+                      p.id === "agent_apex_fearless" ||
+                      p.id === "agent_aat_calibrated" ||
+                      p.id === "agent_fvg_only" ||
+                      p.id === "agent_mirza_ob"
+                        ? 1
+                        : 0.78
+                    }
                   />
                 ))}
                 {/* Crosshair */}
@@ -883,9 +1023,17 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                     ? isFa
                       ? "بازرس ربات اختصاصی FVG"
                       : "Pure FVG Strategy Inspector"
-                    : isFa
-                      ? "بازرس مغز شبکه عصبی"
-                      : "Neural Brain Inspector"}{" "}
+                    : selectedAgent.genome.styleTag === "MIRZA_OB"
+                      ? isFa
+                        ? "بازرس ربات میرزا (اردربلاک + گرب نقدینگی)"
+                        : "Mirza Order Block Strategy Inspector"
+                      : selectedAgent.genome.styleTag === "APEX_FEARLESS"
+                        ? isFa
+                          ? "بازرس آلفای بی‌باک (FVG + اردربلاک + شبکه عصبی + حافظه خطا)"
+                          : "Apex Fearless Alpha Inspector (SMC + Neural + Mistake Memory)"
+                        : isFa
+                          ? "بازرس مغز شبکه عصبی"
+                          : "Neural Brain Inspector"}{" "}
                 ·{" "}
                 <span style={{ color: AGENT_COLORS[selectedAgent.id] }}>
                   {isFa ? selectedAgent.genome.nameFa : selectedAgent.genome.name}
@@ -900,6 +1048,18 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                   {isFa
                     ? "فقط پرایس‌اکشن گپ ارزش منصفانه (FVG سه‌کندلی) · بدون اندیکاتور یا جهش شبکه عصبی"
                     : "Pure 3-Candle Fair Value Gap Strategy · Zero Indicators · Zero RL Mutation"}
+                </p>
+              ) : selectedAgent.genome.styleTag === "MIRZA_OB" ? (
+                <p className="text-xs text-rm-muted mt-0.5">
+                  {isFa
+                    ? "اردربلاک میرزا + گرب سقف/کف + تارگت tp1.5 · استاپ امن دومرحله‌ای · بدون جهش شبکه عصبی"
+                    : "Mirza Order Block + Liquidity Grab + tp1.5 Target · 2-Stage Safe Stop · Zero RL Mutation"}
+                </p>
+              ) : selectedAgent.genome.styleTag === "APEX_FEARLESS" ? (
+                <p className="text-xs text-rm-muted mt-0.5 font-mono tabular-nums">
+                  {isFa
+                    ? `ریسک تهاجمی ۳–۵٪ · اهرم تا ۵x ایمن از لیکویید · حافظه خطا فعال · Steps ${selectedAgent.trainMetrics.stepsTotal}`
+                    : `Aggressive 3–5% Risk · Liq-Safe up to 5x · Pattern Mistake Memory · Steps ${selectedAgent.trainMetrics.stepsTotal}`}
                 </p>
               ) : (
                 <p className="text-xs text-rm-muted mt-0.5 font-mono tabular-nums">
@@ -1046,6 +1206,162 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                 </div>
                 <div className="border-t border-rm-border/60 pt-1.5 text-[11px] text-rm-body">
                   {isFa ? ft.reasonFa : ft.reasonEn}
+                </div>
+              </div>
+            );
+          })()}
+
+          {selectedAgent.genome.styleTag === "APEX_FEARLESS" && (() => {
+            const at = selectedAgent.lastInspection?.apexTelemetry;
+            const memory = selectedAgent.mistakeMemory ?? [];
+            const prevented = selectedAgent.mistakesPreventedCount ?? at?.mistakesPreventedTotal ?? 0;
+            const blockedCount = memory.filter((m) => m.status === "BLOCKED").length;
+            const provenCount = memory.filter((m) => m.status === "PROVEN").length;
+            const memTone =
+              at?.memoryDecision === "BLOCKED_MISTAKE"
+                ? "text-rm-crimson"
+                : at?.memoryDecision === "BOOSTED_PROVEN"
+                  ? "text-rm-jade"
+                  : at?.memoryDecision === "CAUTION_HALF_SIZE"
+                    ? "text-rm-amber-ink"
+                    : "text-rm-ink";
+            return (
+              <div
+                data-testid="arena-apex-telemetry"
+                className="rounded-md border border-rm-border bg-rm-canvas p-3 space-y-3 text-xs"
+              >
+                {at && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                    <div>
+                      <div className="text-[11px] text-rm-muted">{isFa ? "ستاپ و قطعیت" : "Setup & Conviction"}</div>
+                      <div className="font-mono tabular-nums text-rm-ink font-semibold">
+                        <span dir="ltr" className="inline-block">
+                          {at.setupTag} · {at.convictionScorePct.toFixed(0)}%
+                        </span>
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-rm-muted">{isFa ? "همگرایی FVG / OB" : "FVG / OB+Grab"}</div>
+                      <div className="font-mono text-rm-ink font-medium">
+                        <span dir="ltr" className="inline-block">
+                          {at.fvgSignal} / {at.obGrabSignal}
+                          {at.liquiditySweepDetected ? " · SWEEP" : ""}
+                        </span>
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-rm-muted">{isFa ? "جهت شبکه عصبی" : "Neural Bias"}</div>
+                      <div className="font-mono tabular-nums text-rm-ink font-medium">
+                        <span dir="ltr" className="inline-block">
+                          {at.neuralBias} · {at.neuralConfidencePct.toFixed(0)}%
+                        </span>
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-rm-muted">{isFa ? "ریسک و اهرم فعال" : "Active Risk / Lev"}</div>
+                      <div className="font-mono tabular-nums text-rm-ink font-semibold">
+                        <span dir="ltr" className="inline-block">
+                          {at.activeRiskPct > 0 ? `${at.activeRiskPct.toFixed(1)}% · ${at.activeLeverage.toFixed(1)}x` : "—"}
+                        </span>
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-rm-muted">{isFa ? "فیلتر حافظه خطا" : "Mistake Guard"}</div>
+                      <div className={`font-mono font-semibold ${memTone}`}>
+                        <span dir="ltr" className="inline-block">{at.memoryDecision}</span>
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-rm-muted">{isFa ? "خطاهای مهارشده" : "Mistakes Blocked"}</div>
+                      <div className="font-mono tabular-nums text-rm-ink font-semibold">
+                        <span dir="ltr" className="inline-block">
+                          {prevented} · {blockedCount} blk / {provenCount} pro
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+                {at && (
+                  <div className="border-t border-rm-border/60 pt-1.5 text-[11px] text-rm-body">
+                    {isFa ? at.reasonFa : at.reasonEn}
+                  </div>
+                )}
+
+                <div className="border-t border-rm-border/70 pt-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="font-semibold text-rm-ink">
+                      {isFa
+                        ? "دفترچه حافظه اشتباهات (الگو · سشن · رژیم)"
+                        : "Mistake-Memory Ledger (Setup · Session · Regime)"}
+                    </span>
+                    <span className="font-mono tabular-nums text-rm-muted">
+                      {isFa
+                        ? `${memory.length} الگوی ثبت‌شده · ${blockedCount} مسدود · ${provenCount} اثبات‌شده`
+                        : `${memory.length} tracked · ${blockedCount} blocked · ${provenCount} proven`}
+                    </span>
+                  </div>
+                  {memory.length === 0 ? (
+                    <p className="text-[11px] text-rm-muted">
+                      {isFa
+                        ? "پس از بسته شدن اولین معاملات در این پروفایل، الگوهای ضررده به‌طور خودکار ثبت و از تکرار آن‌ها جلوگیری می‌شود."
+                        : "Completed trades in this profile automatically populate pattern fingerprints so losing mistakes are blacklisted."}
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-[11px] font-mono tabular-nums">
+                        <thead>
+                          <tr className="border-b border-rm-border/70 text-rm-muted text-left">
+                            <th className="py-1 pr-3 font-medium">{isFa ? "الگو" : "Pattern"}</th>
+                            <th className="py-1 pr-3 font-medium">{isFa ? "سشن / رژیم" : "Session · Regime"}</th>
+                            <th className="py-1 pr-3 font-medium text-right">{isFa ? "برد/باخت" : "W/L"}</th>
+                            <th className="py-1 pr-3 font-medium text-right">{isFa ? "خالص R" : "Net R"}</th>
+                            <th className="py-1 font-medium text-right">{isFa ? "وضعیت" : "Status"}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-rm-border/50">
+                          {memory.slice(0, 8).map((entry) => {
+                            const statusTone =
+                              entry.status === "BLOCKED"
+                                ? "text-rm-crimson font-semibold"
+                                : entry.status === "CAUTION"
+                                  ? "text-rm-amber-ink font-medium"
+                                  : entry.status === "PROVEN"
+                                    ? "text-rm-jade font-semibold"
+                                    : "text-rm-muted";
+                            const statusText =
+                              entry.status === "BLOCKED"
+                                ? isFa ? "مسدود (عدم تکرار)" : "BLOCKED"
+                                : entry.status === "CAUTION"
+                                  ? isFa ? "احتیاط" : "CAUTION"
+                                  : entry.status === "PROVEN"
+                                    ? isFa ? "اثبات‌شده" : "PROVEN"
+                                    : isFa ? "خنثی" : "NEUTRAL";
+                            return (
+                              <tr key={entry.key} dir="ltr">
+                                <td className="py-1 pr-3 text-rm-ink whitespace-nowrap">
+                                  {entry.symbol} · {entry.side} · {entry.setupTag}
+                                </td>
+                                <td className="py-1 pr-3 text-rm-muted whitespace-nowrap">
+                                  {entry.session} · {entry.regime}
+                                </td>
+                                <td className="py-1 pr-3 text-right text-rm-body whitespace-nowrap">
+                                  {entry.wins}W/{entry.losses}L
+                                </td>
+                                <td className={`py-1 pr-3 text-right whitespace-nowrap ${entry.netR >= 0 ? "text-rm-jade" : "text-rm-crimson"}`}>
+                                  {entry.netR >= 0 ? "+" : ""}
+                                  {entry.netR.toFixed(2)}R
+                                </td>
+                                <td className={`py-1 text-right whitespace-nowrap ${statusTone}`}>
+                                  {statusText}
+                                  {entry.blockedCount > 0 ? ` (${entry.blockedCount}×)` : ""}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               </div>
             );

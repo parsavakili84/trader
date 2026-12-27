@@ -9,11 +9,17 @@
  */
 
 import { TradingArenaEngine, type ArenaAatEvaluator, type RealMarketFeedInput } from "../../src/quant/arenaEngine";
-import type {
-  ArenaConfig,
-  ArenaMicroContext,
-  ArenaSkippedMarketInfo,
-  ArenaStatePayload,
+import {
+  ARENA_PROFILE_IDS,
+  ARENA_PROFILES,
+  getDefaultConfigForProfile,
+  normalizeArenaProfileId,
+  type ArenaConfig,
+  type ArenaMicroContext,
+  type ArenaProfileId,
+  type ArenaProfileSummary,
+  type ArenaSkippedMarketInfo,
+  type ArenaStatePayload,
 } from "../../src/quant/arenaTypes";
 import type { OhlcBar, Timeframe } from "../../src/quant/types";
 import type { ArenaStore } from "./arenaStore";
@@ -297,41 +303,114 @@ async function fetchGoldMacroContext(): Promise<ArenaMicroContext> {
   return { dxyChangePct, us10yChangePct };
 }
 
+interface ProfileRuntime {
+  profileId: ArenaProfileId;
+  engine: TradingArenaEngine;
+  hydrated: boolean;
+  hydratePromise: Promise<void> | null;
+  tickRunning: boolean;
+  lastTickFinishedMs: number;
+  lastFlushMs: number;
+}
+
 export class ArenaService {
-  private readonly engine = new TradingArenaEngine();
-  private hydrated = false;
-  private hydratePromise: Promise<void> | null = null;
-  private tickRunning = false;
-  private lastTickFinishedMs = 0;
-  private lastFlushMs = 0;
+  private readonly profiles: Record<ArenaProfileId, ProfileRuntime>;
   private internalTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly store: ArenaStore,
     private readonly getAatEvaluator?: () => ArenaAatEvaluator
-  ) {}
+  ) {
+    this.profiles = {
+      gold: this.createRuntime("gold"),
+      crypto: this.createRuntime("crypto"),
+      forex: this.createRuntime("forex"),
+    };
+  }
 
-  public async ensureHydrated(): Promise<void> {
-    if (this.hydrated) return;
-    if (this.hydratePromise) return this.hydratePromise;
-    this.hydratePromise = (async () => {
+  private createRuntime(profileId: ArenaProfileId): ProfileRuntime {
+    return {
+      profileId,
+      engine: new TradingArenaEngine(getDefaultConfigForProfile(profileId), profileId),
+      hydrated: false,
+      hydratePromise: null,
+      tickRunning: false,
+      lastTickFinishedMs: 0,
+      lastFlushMs: 0,
+    };
+  }
+
+  private getRuntime(profileId?: ArenaProfileId): ProfileRuntime {
+    const id = normalizeArenaProfileId(profileId);
+    return this.profiles[id];
+  }
+
+  private enforceProfileSymbols(profileId: ArenaProfileId, symbols?: string[]): string[] {
+    const meta = ARENA_PROFILES[profileId];
+    const allowed = new Set(meta.allowedSymbols);
+    const cleaned = (Array.isArray(symbols) ? symbols : [])
+      .map((s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, ""))
+      .filter((s) => allowed.has(s));
+    return cleaned.length > 0 ? Array.from(new Set(cleaned)) : [...meta.defaultSymbols];
+  }
+
+  public async ensureHydrated(profileId?: ArenaProfileId): Promise<void> {
+    if (!profileId) {
+      await Promise.all(ARENA_PROFILE_IDS.map((id) => this.ensureHydrated(id)));
+      return;
+    }
+    const rt = this.getRuntime(profileId);
+    if (rt.hydrated) return;
+    if (rt.hydratePromise) return rt.hydratePromise;
+    rt.hydratePromise = (async () => {
       try {
-        const saved = await this.store.load();
-        if (saved) this.engine.hydrateFromPersistence(saved);
-        this.hydrated = true;
+        const saved = await this.store.load(rt.profileId);
+        if (saved) {
+          rt.engine.hydrateFromPersistence(saved);
+          // Strictly enforce profile market boundary even on loaded configs
+          rt.engine.config.symbols = this.enforceProfileSymbols(rt.profileId, rt.engine.config.symbols);
+        }
+        rt.hydrated = true;
       } catch (err) {
-        console.warn("[arenaService] hydration error:", err instanceof Error ? err.message : err);
-        this.hydrated = true;
+        console.warn(`[arenaService:${rt.profileId}] hydration error:`, err instanceof Error ? err.message : err);
+        rt.hydrated = true;
       } finally {
-        this.hydratePromise = null;
+        rt.hydratePromise = null;
       }
     })();
-    return this.hydratePromise;
+    return rt.hydratePromise;
+  }
+
+  public buildProfilesOverview(): ArenaProfileSummary[] {
+    return ARENA_PROFILE_IDS.map((id) => {
+      const rt = this.profiles[id];
+      const meta = ARENA_PROFILES[id];
+      const champ = rt.engine.agents.find((a) => a.id === rt.engine.championId) ?? rt.engine.agents[0];
+      const openTradesCount = rt.engine.agents.reduce((s, a) => s + a.openPositions.length, 0);
+      return {
+        profileId: id,
+        labelEn: meta.labelEn,
+        labelFa: meta.labelFa,
+        enabled: rt.engine.config.enabled,
+        isTickRunning: rt.tickRunning,
+        generation: rt.engine.generation,
+        totalTicks: rt.engine.totalTicks,
+        championId: champ?.id ?? "",
+        championName: champ?.genome.name ?? "—",
+        championNameFa: champ?.genome.nameFa ?? "—",
+        championReturnPct: champ?.returnPct ?? 0,
+        championEquityUsd: champ?.equityUsd ?? rt.engine.config.initialCapitalUsd,
+        openTradesCount,
+        totalClosedTrades: rt.engine.recentClosedTrades.length,
+        activeMarketsCount: rt.engine.activeMarkets.length,
+        symbols: [...rt.engine.config.symbols],
+        lastTickAtUtc: rt.engine.lastTickAtUtc,
+      };
+    });
   }
 
   public startBackgroundBackupLoop(): void {
     if (this.internalTimer) return;
-    // Lightweight fallback poll every 60s when Render container is awake; respects cooldown strictly
     this.internalTimer = setInterval(() => {
       this.wakeFromHealthPing(false);
     }, 60_000);
@@ -342,22 +421,26 @@ export class ArenaService {
 
   /**
    * Non-blocking hook called by `GET /api/health` (cronjob ping).
-   * Returns synchronously in <0.1ms — NEVER blocks the HTTP health response!
+   * Wakes all 3 independent market profiles in parallel without blocking HTTP response.
    */
   public wakeFromHealthPing(recordHealthTimestamp = true): void {
-    if (recordHealthTimestamp) {
-      this.engine.lastHealthWakeAtUtc = new Date().toISOString();
+    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    for (const id of ARENA_PROFILE_IDS) {
+      const rt = this.profiles[id];
+      if (recordHealthTimestamp) {
+        rt.engine.lastHealthWakeAtUtc = nowIso;
+      }
+      if (rt.tickRunning) continue;
+      if (rt.hydrated && !rt.engine.config.enabled) continue;
+      const cooldownMs = rt.engine.config.tickCooldownSec * 1000;
+      if (rt.lastTickFinishedMs > 0 && nowMs - rt.lastTickFinishedMs < cooldownMs) {
+        continue;
+      }
+      setImmediate(() => {
+        void this.runTick({ source: "cron", force: false, profileId: id });
+      });
     }
-    if (this.tickRunning) return;
-    const cooldownMs = this.engine.config.tickCooldownSec * 1000;
-    if (this.hydrated && !this.engine.config.enabled) return;
-    if (this.lastTickFinishedMs > 0 && Date.now() - this.lastTickFinishedMs < cooldownMs) {
-      return;
-    }
-
-    setImmediate(() => {
-      void this.runTick({ source: "cron", force: false });
-    });
   }
 
   private async fetchAllRealFeeds(
@@ -375,14 +458,12 @@ export class ArenaService {
     const hasGold = symbols.some((s) => s === "XAUUSD" || s === "GOLD" || s === "PAXGUSDT" || s === "XAUTUSDT");
     const goldMacro = hasGold ? await fetchGoldMacroContext() : {};
 
-    // Fetch strictly in small batches of 2 to keep Render Free Tier RAM/CPU calm
     for (let i = 0; i < symbols.length; i += 2) {
       const batch = symbols.slice(i, i + 2);
       const results = await Promise.allSettled(
         batch.map(async (sym): Promise<{ feed?: RealMarketFeedInput; skip?: ArenaSkippedMarketInfo }> => {
           const yInfo = YAHOO_MAP[sym];
 
-          // 1. Forex pairs closed on weekend — NEVER substitute synthetic bars
           if (yInfo?.isForex && weekend) {
             return {
               skip: {
@@ -393,7 +474,6 @@ export class ArenaService {
             };
           }
 
-          // 2. Gold/Silver/Forex via Yahoo Finance when open
           if (yInfo && !(sym === "XAUUSD" && weekend) && !(sym === "GOLD" && weekend)) {
             try {
               const yr = await fetchYahooBars(sym, tf, limit, wideHistory);
@@ -432,7 +512,6 @@ export class ArenaService {
             }
           }
 
-          // 3. Crypto & 24/7 Gold Proxy (XAUUSD/GOLD -> PAXGUSDT / XAUTUSDT real spot)
           const execSym = sym === "XAUUSD" || sym === "GOLD" ? "PAXGUSDT" : sym;
           try {
             const bars = await fetchBinanceBars(execSym, tf, limit);
@@ -453,7 +532,6 @@ export class ArenaService {
               },
             };
           } catch {
-            // Backup: Bybit real public spot feed
             try {
               const bybitSym = sym === "XAUUSD" || sym === "GOLD" ? "XAUTUSDT" : execSym;
               const bars = await fetchBybitBars(bybitSym, tf, limit);
@@ -494,11 +572,14 @@ export class ArenaService {
   }
 
   public isDirty(): boolean {
-    return this.hydrated && this.engine.isDirty();
+    return ARENA_PROFILE_IDS.some((id) => {
+      const rt = this.profiles[id];
+      return rt.hydrated && rt.engine.isDirty();
+    });
   }
 
   public getLastFlushAtMs(): number {
-    return this.lastFlushMs;
+    return Math.max(...ARENA_PROFILE_IDS.map((id) => this.profiles[id].lastFlushMs));
   }
 
   public async flushToStorage(force = false): Promise<{
@@ -507,28 +588,53 @@ export class ArenaService {
     throttled?: boolean;
     error?: string;
   }> {
-    if (!this.hydrated || !this.engine.isDirty()) {
+    const dirtyProfiles = ARENA_PROFILE_IDS.filter((id) => {
+      const rt = this.profiles[id];
+      return rt.hydrated && rt.engine.isDirty();
+    });
+    if (dirtyProfiles.length === 0) {
       return { flushed: false, skippedClean: true };
     }
     const nowMs = Date.now();
-    if (!force && this.lastFlushMs > 0 && nowMs - this.lastFlushMs < ARENA_CHECKPOINT_INTERVAL_MS) {
+    const errors: string[] = [];
+    let anyFlushed = false;
+    let allThrottled = true;
+
+    for (const id of dirtyProfiles) {
+      const rt = this.profiles[id];
+      if (!force && rt.lastFlushMs > 0 && nowMs - rt.lastFlushMs < ARENA_CHECKPOINT_INTERVAL_MS) {
+        continue;
+      }
+      allThrottled = false;
+      try {
+        const snap = rt.engine.exportForPersistence();
+        await this.store.save(snap, true, id);
+        rt.engine.markClean();
+        rt.lastFlushMs = nowMs;
+        anyFlushed = true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        errors.push(`${id}: ${msg}`);
+        console.warn(`[arenaService:${id}] save error:`, msg);
+      }
+    }
+
+    if (errors.length > 0) {
+      return { flushed: anyFlushed, error: errors.join(" | ") };
+    }
+    if (!anyFlushed && allThrottled) {
       return { flushed: false, throttled: true };
     }
-    try {
-      const snap = this.engine.exportForPersistence();
-      await this.store.save(snap, true);
-      this.engine.markClean();
-      this.lastFlushMs = nowMs;
-      return { flushed: true };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn("[arenaService] save error:", msg);
-      return { flushed: false, error: msg };
-    }
+    return { flushed: anyFlushed };
   }
 
-  public async runTick(opts: { source: "cron" | "manual"; force: boolean }): Promise<{
+  public async runTick(opts: {
+    source: "cron" | "manual";
+    force: boolean;
+    profileId?: ArenaProfileId;
+  }): Promise<{
     ok: boolean;
+    profileId: ArenaProfileId;
     busy?: boolean;
     skippedCooldown?: boolean;
     tradesOpened: number;
@@ -537,167 +643,310 @@ export class ArenaService {
     durationMs: number;
     state: ArenaStatePayload;
   }> {
+    const profileId = normalizeArenaProfileId(opts.profileId);
     await this.ensureHydrated();
+    const rt = this.getRuntime(profileId);
     const status = await this.store.getStatus();
 
-    if (this.tickRunning) {
+    if (rt.tickRunning) {
       return {
         ok: false,
+        profileId,
         busy: true,
         tradesOpened: 0,
         tradesClosed: 0,
         evolved: false,
         durationMs: 0,
-        state: this.engine.toApiPayload({ ...status, isTickRunning: true }),
+        state: rt.engine.toApiPayload({
+          ...status,
+          isTickRunning: true,
+          profilesOverview: this.buildProfilesOverview(),
+        }),
       };
     }
 
-    if (!opts.force && !this.engine.config.enabled) {
+    if (!opts.force && !rt.engine.config.enabled) {
       return {
         ok: true,
+        profileId,
         skippedCooldown: true,
         tradesOpened: 0,
         tradesClosed: 0,
         evolved: false,
         durationMs: 0,
-        state: this.engine.toApiPayload({ ...status, isTickRunning: false }),
+        state: rt.engine.toApiPayload({
+          ...status,
+          isTickRunning: false,
+          profilesOverview: this.buildProfilesOverview(),
+        }),
       };
     }
 
-    const minGap = opts.force ? MIN_MANUAL_TICK_GAP_MS : this.engine.config.tickCooldownSec * 1000;
-    if (this.lastTickFinishedMs > 0 && Date.now() - this.lastTickFinishedMs < minGap) {
+    const minGap = opts.force ? MIN_MANUAL_TICK_GAP_MS : rt.engine.config.tickCooldownSec * 1000;
+    if (rt.lastTickFinishedMs > 0 && Date.now() - rt.lastTickFinishedMs < minGap) {
       return {
         ok: true,
+        profileId,
         skippedCooldown: true,
         tradesOpened: 0,
         tradesClosed: 0,
         evolved: false,
         durationMs: 0,
-        state: this.engine.toApiPayload({ ...status, isTickRunning: false }),
+        state: rt.engine.toApiPayload({
+          ...status,
+          isTickRunning: false,
+          profilesOverview: this.buildProfilesOverview(),
+        }),
       };
     }
 
-    this.tickRunning = true;
+    rt.tickRunning = true;
     try {
+      const scopedSymbols = this.enforceProfileSymbols(profileId, rt.engine.config.symbols);
       const { feeds, skipped } = await this.fetchAllRealFeeds(
-        this.engine.config.symbols,
-        this.engine.config.timeframe,
+        scopedSymbols,
+        rt.engine.config.timeframe,
         180,
         false
       );
-      const tickRes = this.engine.processLiveTick({
+      const tickRes = rt.engine.processLiveTick({
         feeds,
         skipped,
         stochastic: true,
         aatEvaluator: this.getAatEvaluator?.(),
       });
-      this.lastTickFinishedMs = Date.now();
+      rt.lastTickFinishedMs = Date.now();
 
-      // Keep tick state strictly in server RAM (`dirty = true`); periodic 30m checkpoint,
-      // explicit Save Data click, or graceful shutdown will flush to Firestore.
-
-      // Fire-and-forget Email/Telegram alerts (never blocks API or /api/health cron)
-      const pendingEvents = this.engine.drainPendingEvents();
+      const pendingEvents = rt.engine.drainPendingEvents();
       if (pendingEvents.length > 0) {
-        void dispatchArenaEvents(pendingEvents, this.engine.config.alerts);
+        void dispatchArenaEvents(pendingEvents, rt.engine.config.alerts);
       }
 
-      logger.learnCycle("Arena tick completed", {
+      logger.learnCycle("Arena profile tick completed", {
+        profileId,
         source: opts.source,
         tradesOpened: tickRes.tradesOpened,
         tradesClosed: tickRes.tradesClosed,
         evolved: tickRes.evolved,
         durationMs: tickRes.durationMs,
-        dirty: this.engine.isDirty(),
+        dirty: rt.engine.isDirty(),
       });
 
       return {
         ok: true,
+        profileId,
         ...tickRes,
-        state: this.engine.toApiPayload({ ...status, isTickRunning: false }),
+        state: rt.engine.toApiPayload({
+          ...status,
+          isTickRunning: false,
+          profilesOverview: this.buildProfilesOverview(),
+        }),
       };
     } catch (err) {
-      logger.learnError("Arena tick error", err, { source: opts.source });
+      logger.learnError(`Arena tick error (${profileId})`, err, { source: opts.source });
       throw err;
     } finally {
-      this.tickRunning = false;
+      rt.tickRunning = false;
     }
   }
 
-  public async runWarmStart(): Promise<{
+  public async runAllProfilesTick(opts: {
+    source: "cron" | "manual";
+    force: boolean;
+    activeProfileId?: ArenaProfileId;
+  }): Promise<{
     ok: boolean;
+    results: Array<{
+      profileId: ArenaProfileId;
+      ok: boolean;
+      busy?: boolean;
+      skippedCooldown?: boolean;
+      tradesOpened: number;
+      tradesClosed: number;
+      evolved: boolean;
+      durationMs: number;
+      error?: string;
+    }>;
+    profiles: ArenaProfileSummary[];
+    state: ArenaStatePayload;
+  }> {
+    await this.ensureHydrated();
+    const settled = await Promise.allSettled(
+      ARENA_PROFILE_IDS.map((profileId) =>
+        this.runTick({ source: opts.source, force: opts.force, profileId })
+      )
+    );
+    const results = settled.map((item, idx) => {
+      const profileId = ARENA_PROFILE_IDS[idx];
+      if (item.status === "fulfilled") {
+        const v = item.value;
+        return {
+          profileId,
+          ok: v.ok,
+          busy: v.busy,
+          skippedCooldown: v.skippedCooldown,
+          tradesOpened: v.tradesOpened,
+          tradesClosed: v.tradesClosed,
+          evolved: v.evolved,
+          durationMs: v.durationMs,
+        };
+      }
+      return {
+        profileId,
+        ok: false,
+        tradesOpened: 0,
+        tradesClosed: 0,
+        evolved: false,
+        durationMs: 0,
+        error: item.reason instanceof Error ? item.reason.message : "Tick failed.",
+      };
+    });
+    const activeId = normalizeArenaProfileId(opts.activeProfileId);
+    const state = await this.getStatePayload(activeId);
+    return {
+      ok: results.some((r) => r.ok),
+      results,
+      profiles: this.buildProfilesOverview(),
+      state,
+    };
+  }
+
+  public async runWarmStart(profileId?: ArenaProfileId): Promise<{
+    ok: boolean;
+    profileId: ArenaProfileId;
     busy?: boolean;
     barsProcessed: number;
     transitionsLearned: number;
     state: ArenaStatePayload;
   }> {
+    const id = normalizeArenaProfileId(profileId);
     await this.ensureHydrated();
+    const rt = this.getRuntime(id);
     const status = await this.store.getStatus();
-    if (this.tickRunning) {
+    if (rt.tickRunning) {
       return {
         ok: false,
+        profileId: id,
         busy: true,
         barsProcessed: 0,
         transitionsLearned: 0,
-        state: this.engine.toApiPayload({ ...status, isTickRunning: true }),
+        state: rt.engine.toApiPayload({
+          ...status,
+          isTickRunning: true,
+          profilesOverview: this.buildProfilesOverview(),
+        }),
       };
     }
-    this.tickRunning = true;
+    rt.tickRunning = true;
     try {
+      const scopedSymbols = this.enforceProfileSymbols(id, rt.engine.config.symbols);
       const { feeds } = await this.fetchAllRealFeeds(
-        this.engine.config.symbols.slice(0, 6),
-        this.engine.config.timeframe,
+        scopedSymbols.slice(0, 6),
+        rt.engine.config.timeframe,
         360,
         true
       );
-      const res = this.engine.warmStartFromRealHistory(feeds, 85);
+      const res = rt.engine.warmStartFromRealHistory(feeds, 85);
       return {
         ok: true,
+        profileId: id,
         ...res,
-        state: this.engine.toApiPayload({ ...status, isTickRunning: false }),
+        state: rt.engine.toApiPayload({
+          ...status,
+          isTickRunning: false,
+          profilesOverview: this.buildProfilesOverview(),
+        }),
       };
     } finally {
-      this.tickRunning = false;
+      rt.tickRunning = false;
     }
   }
 
-  public async evolveNow(): Promise<{ state: ArenaStatePayload }> {
+  public async evolveNow(profileId?: ArenaProfileId): Promise<{ state: ArenaStatePayload }> {
+    const id = normalizeArenaProfileId(profileId);
     await this.ensureHydrated();
-    this.engine.evolveGeneration("MANUAL_EVOLVE");
-    const pendingEvents = this.engine.drainPendingEvents();
+    const rt = this.getRuntime(id);
+    rt.engine.evolveGeneration("MANUAL_EVOLVE");
+    const pendingEvents = rt.engine.drainPendingEvents();
     if (pendingEvents.length > 0) {
-      void dispatchArenaEvents(pendingEvents, this.engine.config.alerts);
+      void dispatchArenaEvents(pendingEvents, rt.engine.config.alerts);
     }
     const status = await this.store.getStatus();
-    return { state: this.engine.toApiPayload({ ...status, isTickRunning: this.tickRunning }) };
+    return {
+      state: rt.engine.toApiPayload({
+        ...status,
+        isTickRunning: rt.tickRunning,
+        profilesOverview: this.buildProfilesOverview(),
+      }),
+    };
   }
 
-  public async updateConfig(nextRaw: Partial<ArenaConfig>): Promise<{ state: ArenaStatePayload }> {
+  public async updateConfig(
+    nextRaw: Partial<ArenaConfig>,
+    profileId?: ArenaProfileId
+  ): Promise<{ state: ArenaStatePayload }> {
+    const id = normalizeArenaProfileId(profileId);
     await this.ensureHydrated();
-    this.engine.updateConfig(nextRaw);
+    const rt = this.getRuntime(id);
+    const safePatch: Partial<ArenaConfig> = { ...nextRaw };
+    if (Array.isArray(safePatch.symbols)) {
+      safePatch.symbols = this.enforceProfileSymbols(id, safePatch.symbols);
+    }
+    rt.engine.updateConfig(safePatch);
+    rt.engine.config.symbols = this.enforceProfileSymbols(id, rt.engine.config.symbols);
     const status = await this.store.getStatus();
-    return { state: this.engine.toApiPayload({ ...status, isTickRunning: this.tickRunning }) };
+    return {
+      state: rt.engine.toApiPayload({
+        ...status,
+        isTickRunning: rt.tickRunning,
+        profilesOverview: this.buildProfilesOverview(),
+      }),
+    };
   }
 
-  public async resetArena(keepBrains: boolean): Promise<{ state: ArenaStatePayload }> {
+  public async resetArena(
+    keepBrains: boolean,
+    profileId?: ArenaProfileId
+  ): Promise<{ state: ArenaStatePayload }> {
+    const id = normalizeArenaProfileId(profileId);
     await this.ensureHydrated();
-    this.engine.resetArena(keepBrains);
+    const rt = this.getRuntime(id);
+    rt.engine.resetArena(keepBrains);
     const status = await this.store.getStatus();
-    return { state: this.engine.toApiPayload({ ...status, isTickRunning: this.tickRunning }) };
+    return {
+      state: rt.engine.toApiPayload({
+        ...status,
+        isTickRunning: rt.tickRunning,
+        profilesOverview: this.buildProfilesOverview(),
+      }),
+    };
   }
 
-  public async getStatePayload(): Promise<ArenaStatePayload> {
+  public async getStatePayload(profileId?: ArenaProfileId): Promise<ArenaStatePayload> {
+    const id = normalizeArenaProfileId(profileId);
     await this.ensureHydrated();
+    const rt = this.getRuntime(id);
     const status = await this.store.getStatus();
-    return this.engine.toApiPayload({ ...status, isTickRunning: this.tickRunning });
+    return rt.engine.toApiPayload({
+      ...status,
+      isTickRunning: rt.tickRunning,
+      profilesOverview: this.buildProfilesOverview(),
+    });
+  }
+
+  public async listProfilesOverview(): Promise<ArenaProfileSummary[]> {
+    await this.ensureHydrated();
+    return this.buildProfilesOverview();
   }
 
   public getAlertsStatus() {
     return getArenaAlertsRuntimeStatus();
   }
 
-  public async testAlerts() {
-    await this.ensureHydrated();
-    return sendArenaTestAlert(this.engine.config.alerts);
+  public async testAlerts(profileId?: ArenaProfileId) {
+    const id = normalizeArenaProfileId(profileId);
+    await this.ensureHydrated(id);
+    const rt = this.getRuntime(id);
+    return sendArenaTestAlert(rt.engine.config.alerts);
   }
 }

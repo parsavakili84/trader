@@ -13,7 +13,7 @@ export type CircuitBreakerState = "ARMED" | "CAUTION" | "TRIPPED";
 export type RiskBucket = "METALS" | "CRYPTO" | "FOREX" | "OTHER";
 
 export interface UnifiedPositionItem {
-  source: "AAT" | "ARENA" | "FVG";
+  source: "AAT" | "ARENA" | "FVG" | "MIRZA";
   symbol: string;
   side: "LONG" | "SHORT";
   notionalOrRiskUsd: number;

@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Bot,
   Crosshair,
+  Layers,
   Pause,
   RotateCcw,
   ShieldAlert,
@@ -14,6 +15,7 @@ import {
 import type { AatStatusPayload } from "../aat/types";
 import type { ArenaStatePayload } from "../quant/arenaTypes";
 import type { FvgStateDto } from "../lib/fvgApi";
+import type { MirzaBotLiveSummary } from "./MirzaBotView";
 import {
   DEFAULT_PORTFOLIO_RISK_GUARD_CONFIG,
   PORTFOLIO_RISK_GUARD_KEY,
@@ -28,8 +30,9 @@ interface UnifiedBotStatusStripProps {
   aatStatus: AatStatusPayload | null;
   arenaState: ArenaStatePayload | null;
   fvgState: FvgStateDto | null;
+  mirzaSummary?: MirzaBotLiveSummary | null;
   lang: "en" | "fa";
-  onNavigate: (tab: "aat" | "arena" | "fvg") => void;
+  onNavigate: (tab: "aat" | "arena" | "fvg" | "mirza") => void;
   onOpenAnalytics?: () => void;
   onPauseFvgAll?: () => void;
 }
@@ -55,6 +58,7 @@ export const UnifiedBotStatusStrip: React.FC<UnifiedBotStatusStripProps> = ({
   aatStatus,
   arenaState,
   fvgState,
+  mirzaSummary,
   lang,
   onNavigate,
   onOpenAnalytics,
@@ -125,6 +129,19 @@ export const UnifiedBotStatusStrip: React.FC<UnifiedBotStatusStripProps> = ({
       });
     }
 
+    // 4. Mirza 1H OB Bot open paper trades
+    if (mirzaSummary?.openTrades) {
+      for (const t of mirzaSummary.openTrades) {
+        positions.push({
+          source: "MIRZA",
+          symbol: t.symbol,
+          side: t.side === "SHORT" ? "SHORT" : "LONG",
+          notionalOrRiskUsd: Math.abs(t.riskUsd || 0),
+          unrealizedPnlUsd: (Number.isFinite(t.unrealizedR) ? t.unrealizedR : 0) * Math.max(0, t.riskUsd || 0),
+        });
+      }
+    }
+
     const aatEq = aatStatus?.account?.totalEquityUsd ?? 0;
     const aatDailyPnl = aatStatus?.account
       ? aatStatus.account.totalEquityUsd - (aatStatus.account.dailyStartEquityUsd || aatStatus.account.totalEquityUsd)
@@ -140,12 +157,16 @@ export const UnifiedBotStatusStrip: React.FC<UnifiedBotStatusStripProps> = ({
       ? computeFvgDailyDrawdownPct(fvgState.paperTrades ?? [], fvgBal)
       : { dailyPnlUsd: 0, dailyDrawdownPct: 0 };
 
+    const mirzaBal = mirzaSummary?.accountBalanceUsd ?? 0;
+    const mirzaDailyPnl = mirzaSummary?.dailyPnlUsd ?? 0;
+
     const totalEqRef =
       (aatEq > 0 ? aatEq : 0) +
       (arenaEq > 0 ? arenaEq : 0) +
-      (fvgState ? fvgBal : 0);
+      (fvgState ? fvgBal : 0) +
+      (mirzaBal > 0 ? mirzaBal : 0);
 
-    const dailyRealized = aatDailyPnl + fvgDay.dailyPnlUsd;
+    const dailyRealized = aatDailyPnl + fvgDay.dailyPnlUsd + mirzaDailyPnl;
     const dailyUnrealized = arenaUnrealized;
 
     const risk = computePortfolioRiskSnapshot({
@@ -162,9 +183,11 @@ export const UnifiedBotStatusStrip: React.FC<UnifiedBotStatusStripProps> = ({
       arenaOpenCount,
       fvgOpenCount: fvgOpenTrades.length,
       fvgDay,
+      mirzaOpenCount: mirzaSummary?.openCount ?? 0,
+      mirzaDailyPnl,
       risk,
     };
-  }, [aatStatus, champion, fvgState, guardConfig, manualOverrideReset]);
+  }, [aatStatus, champion, fvgState, mirzaSummary, guardConfig, manualOverrideReset]);
 
   const { risk } = aggregated;
 
@@ -368,8 +391,8 @@ export const UnifiedBotStatusStrip: React.FC<UnifiedBotStatusStripProps> = ({
         </div>
       )}
 
-      {/* 3 Clickable Live Bot Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+      {/* 4 Clickable Live Bot Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
         {/* Card 1: AAT Bot */}
         <button
           type="button"
@@ -483,6 +506,47 @@ export const UnifiedBotStatusStrip: React.FC<UnifiedBotStatusStripProps> = ({
             </span>
             <span className="text-rm-muted">
               {aggregated.fvgOpenCount} open · {fvgState ? `${fvgState.totalTicks} ticks` : "—"}
+            </span>
+          </div>
+        </button>
+
+        {/* Card 4: Mirza 1H OB Bot */}
+        <button
+          type="button"
+          onClick={() => onNavigate("mirza")}
+          className="text-start rounded-md border border-rm-border bg-rm-header px-3 py-2.5 hover:border-rm-accent/60 transition-colors space-y-1"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rm-ink">
+              <Layers className="h-3.5 w-3.5 text-rm-amber" />
+              {isFa ? "ربات میرزا (OB)" : "Mirza OB Bot"}
+            </span>
+            <span
+              className={`rounded px-1.5 py-0.5 text-[9.5px] font-mono font-semibold ${
+                !mirzaSummary
+                  ? "bg-rm-surface text-rm-subtle"
+                  : !mirzaSummary.enabled
+                    ? "bg-rm-amber/15 text-rm-amber-ink"
+                    : mirzaSummary.autoPaperTrade
+                      ? "bg-rm-jade/15 text-rm-jade"
+                      : "bg-rm-accent/15 text-rm-accent-hover"
+              }`}
+            >
+              {!mirzaSummary
+                ? "READY"
+                : !mirzaSummary.enabled
+                  ? "PAUSED"
+                  : mirzaSummary.autoPaperTrade
+                    ? "AUTO"
+                    : "MANUAL"}
+            </span>
+          </div>
+          <div dir="ltr" className="flex items-baseline justify-between text-[11px] font-mono tabular-nums">
+            <span className={aggregated.mirzaDailyPnl >= 0 ? "text-rm-jade font-semibold" : "text-rm-crimson font-semibold"}>
+              {mirzaSummary ? fmtUsd(aggregated.mirzaDailyPnl) : "—"}
+            </span>
+            <span className="text-rm-muted">
+              {aggregated.mirzaOpenCount} open · {mirzaSummary ? `${mirzaSummary.readySignalsCount} ready` : "1H OB"}
             </span>
           </div>
         </button>

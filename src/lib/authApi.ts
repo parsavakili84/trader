@@ -386,13 +386,12 @@ export async function listPendingLoginRequests(): Promise<PendingLoginItem[]> {
 export const listPendingLogins = listPendingLoginRequests;
 
 export async function approvePendingLogin(
-  requestId: string,
-  secondPassword: string
+  requestId: string
 ): Promise<{ ok: boolean; otpDispatched: boolean; emailError?: string }> {
   const res = await apiFetch(`/api/admin/pending-logins/${encodeURIComponent(requestId)}/approve`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ secondPassword }),
+    body: JSON.stringify({}),
   });
   const data = (await res.json().catch(() => null)) as {
     ok?: boolean;
@@ -404,34 +403,6 @@ export async function approvePendingLogin(
     throw new Error(data?.error || "Could not approve login request.");
   }
   return { ok: true, otpDispatched: Boolean(data.otpDispatched), emailError: data.emailError };
-}
-
-export async function approveWithSecondPassword(
-  requestId: string,
-  secondPassword: string,
-  token?: string
-): Promise<{ ok: boolean; otpDispatched: boolean; emailError?: string; message?: string }> {
-  const res = await apiFetch("/api/auth/approve-with-second-password", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ requestId, secondPassword, token }),
-  });
-  const data = (await res.json().catch(() => null)) as {
-    ok?: boolean;
-    otpDispatched?: boolean;
-    emailError?: string;
-    message?: string;
-    error?: string;
-  } | null;
-  if (!res.ok || !data?.ok) {
-    throw new Error(data?.error || "رمز دوم مدیر نادرست است.");
-  }
-  return {
-    ok: true,
-    otpDispatched: Boolean(data.otpDispatched),
-    emailError: data.emailError,
-    message: data.message,
-  };
 }
 
 export async function rejectPendingLogin(requestId: string): Promise<void> {

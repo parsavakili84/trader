@@ -1,26 +1,25 @@
 /**
- * Compact 4-document Firestore persistence adapter for the Autonomous Trading Arena.
- * Reuses the single `firebase-admin` instance + local JSON fallback in `AuthAndSyncStore`.
+ * Per-Profile Compact 4-Document Persistence Adapter for the Multi-Profile Trading Arena.
+ * Reuses the single `AuthAndSyncStore` (Turso / Firestore / local JSON fallback).
  *
- * Layout (strictly server-side only; `firestore.rules` denies all direct client access):
- *   users/global_sim_arena_v1/sim_arena/arena_config_state  -> config, generation, agents, active/skipped markets
- *   users/global_sim_arena_v1/sim_arena/arena_weights       -> int16-quantized checksummed brain checkpoints
- *   users/global_sim_arena_v1/sim_arena/arena_ledger        -> equity curve, loss history, recent closed trades
- *   users/global_sim_arena_v1/sim_arena/arena_replay_meta   -> compact top-priority PER buffer + generation history
+ * Strictly isolated per market profile (`gold`, `crypto`, `forex`):
+ *   users/global_sim_arena_v1/sim_arena/{profileId}__arena_config_state
+ *   users/global_sim_arena_v1/sim_arena/{profileId}__arena_weights
+ *   users/global_sim_arena_v1/sim_arena/{profileId}__arena_ledger
+ *   users/global_sim_arena_v1/sim_arena/{profileId}__arena_replay_meta
  */
 
 import type { MlPersistenceAdapter } from "../ml/mlStore";
 import type { ArenaPersistenceSnapshot } from "../../src/quant/arenaEngine";
-import type { ArenaSerializedWeightsDoc } from "../../src/quant/arenaTypes";
+import type { ArenaProfileId, ArenaSerializedWeightsDoc } from "../../src/quant/arenaTypes";
 import type { CompactPerTransition } from "../../src/quant/arenaNeuralNet";
 
 const ARENA_OWNER_ID = "global_sim_arena_v1";
 const ARENA_SUB = "sim_arena";
 
-const DOC_STATE = "arena_config_state";
-const DOC_WEIGHTS = "arena_weights";
-const DOC_LEDGER = "arena_ledger";
-const DOC_REPLAY = "arena_replay_meta";
+function docKey(profileId: ArenaProfileId, suffix: string): string {
+  return `${profileId}__${suffix}`;
+}
 
 type BatchCapableMlAdapter = MlPersistenceAdapter & {
   setUserSubDocsBatch?: (
@@ -37,12 +36,12 @@ export class ArenaStore {
     return this.store.getStatus();
   }
 
-  async load(): Promise<Partial<ArenaPersistenceSnapshot> | null> {
+  async load(profileId: ArenaProfileId = "gold"): Promise<Partial<ArenaPersistenceSnapshot> | null> {
     const [stateDoc, weightsDoc, ledgerDoc, replayDoc] = await Promise.all([
-      this.store.getUserSubDoc(ARENA_OWNER_ID, ARENA_SUB, DOC_STATE),
-      this.store.getUserSubDoc(ARENA_OWNER_ID, ARENA_SUB, DOC_WEIGHTS),
-      this.store.getUserSubDoc(ARENA_OWNER_ID, ARENA_SUB, DOC_LEDGER),
-      this.store.getUserSubDoc(ARENA_OWNER_ID, ARENA_SUB, DOC_REPLAY),
+      this.store.getUserSubDoc(ARENA_OWNER_ID, ARENA_SUB, docKey(profileId, "arena_config_state")),
+      this.store.getUserSubDoc(ARENA_OWNER_ID, ARENA_SUB, docKey(profileId, "arena_weights")),
+      this.store.getUserSubDoc(ARENA_OWNER_ID, ARENA_SUB, docKey(profileId, "arena_ledger")),
+      this.store.getUserSubDoc(ARENA_OWNER_ID, ARENA_SUB, docKey(profileId, "arena_replay_meta")),
     ]);
     if (!stateDoc && !weightsDoc && !ledgerDoc && !replayDoc) {
       return null;
@@ -61,10 +60,14 @@ export class ArenaStore {
     } as Partial<ArenaPersistenceSnapshot>;
   }
 
-  async save(snap: ArenaPersistenceSnapshot, includeWeights = true): Promise<void> {
+  async save(
+    snap: ArenaPersistenceSnapshot,
+    includeWeights = true,
+    profileId: ArenaProfileId = "gold"
+  ): Promise<void> {
     const docs: Array<{ docId: string; data: Record<string, unknown> }> = [
       {
-        docId: DOC_STATE,
+        docId: docKey(profileId, "arena_config_state"),
         data: {
           config: snap.config,
           generation: snap.generation,
@@ -82,7 +85,7 @@ export class ArenaStore {
         },
       },
       {
-        docId: DOC_LEDGER,
+        docId: docKey(profileId, "arena_ledger"),
         data: {
           equityCurve: snap.equityCurve,
           lossHistory: snap.lossHistory,
@@ -91,7 +94,7 @@ export class ArenaStore {
         },
       },
       {
-        docId: DOC_REPLAY,
+        docId: docKey(profileId, "arena_replay_meta"),
         data: {
           compactReplay: snap.compactReplay.slice(0, 120),
           generationHistory: snap.generationHistory.slice(0, 30),
@@ -101,7 +104,7 @@ export class ArenaStore {
 
     if (includeWeights) {
       docs.push({
-        docId: DOC_WEIGHTS,
+        docId: docKey(profileId, "arena_weights"),
         data: {
           weightsDoc: snap.weightsDoc,
         },

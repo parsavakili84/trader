@@ -16,6 +16,7 @@ import type { OhlcBar, Timeframe, Venue } from "./src/quant/types";
 import { registerAuthAndSyncRoutes } from "./server/authRoutes";
 import { registerMlRoutes } from "./server/ml/mlRoutes";
 import { registerArenaRoutes } from "./server/arena/arenaRoutes";
+import { registerMarketBrainRoutes } from "./server/arena/marketBrainService";
 import { registerAatRoutes } from "./server/aat/aatRoutes";
 import { registerFvgRoutes } from "./server/fvg/fvgService";
 import { ServerCheckpointCoordinator, registerCheckpointRoutes } from "./server/checkpointCoordinator";
@@ -585,6 +586,8 @@ async function createServer() {
   const aatService = registerAatRoutes(app, authGate, authGate.store);
   // Autonomous Real-Market Multi-Generation Deep RL Trading Arena (4 RL bots + Calibrated AAT System)
   const arenaService = registerArenaRoutes(app, authGate, authGate.store, () => aatService.getArenaAatEvaluator());
+  // Isolated Per-Market Deep Neural Specialists (strict symbol__timeframe separation, multi-year real history)
+  registerMarketBrainRoutes(app, authGate, authGate.store);
   // Standalone 24/7 FVG Bot (Turso-synced config, paper trades, HTF 4H/1D trend filter & trigger alerts)
   const fvgService = registerFvgRoutes(app, authGate, authGate.store);
 

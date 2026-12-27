@@ -21,6 +21,76 @@ export type ArenaTradeStatus =
 
 export type ArenaCorrelationGroup = "CRYPTO_BETA" | "USD_FX" | "GOLD_SAFE_HAVEN" | "OTHER";
 
+export type ArenaProfileId = "gold" | "crypto" | "forex";
+
+export const ARENA_PROFILE_IDS: readonly ArenaProfileId[] = ["gold", "crypto", "forex"] as const;
+
+export interface ArenaProfileMeta {
+  id: ArenaProfileId;
+  labelEn: string;
+  labelFa: string;
+  descriptionEn: string;
+  descriptionFa: string;
+  defaultSymbols: string[];
+  allowedSymbols: string[];
+}
+
+export const ARENA_PROFILES: Record<ArenaProfileId, ArenaProfileMeta> = {
+  gold: {
+    id: "gold",
+    labelEn: "Gold",
+    labelFa: "پروفایل طلا",
+    descriptionEn: "8 isolated bots trading Gold exclusively (XAUUSD + 24/7 PAXGUSDT weekend feed).",
+    descriptionFa: "۸ بات کاملاً مستقل مخصوص بازار طلا (XAUUSD و طلای ۲۴ ساعته PAXGUSDT).",
+    defaultSymbols: ["XAUUSD"],
+    allowedSymbols: ["XAUUSD", "PAXGUSDT", "XAGUSD"],
+  },
+  crypto: {
+    id: "crypto",
+    labelEn: "Crypto",
+    labelFa: "پروفایل کریپتو",
+    descriptionEn: "8 isolated bots running in parallel strictly on Crypto Spot/Perp markets.",
+    descriptionFa: "۸ بات مستقل موازی مخصوص بازار رمزارز (بیت‌کوین، اتریوم و سولانا).",
+    defaultSymbols: ["BTCUSDT", "ETHUSDT", "SOLUSDT"],
+    allowedSymbols: ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "AVAXUSDT"],
+  },
+  forex: {
+    id: "forex",
+    labelEn: "Forex",
+    labelFa: "پروفایل فارکس",
+    descriptionEn: "8 isolated bots running in parallel strictly on major Forex pairs (real weekday sessions).",
+    descriptionFa: "۸ بات مستقل موازی مخصوص جفت‌ارزهای فارکس (بدون داده مصنوعی در آخر هفته).",
+    defaultSymbols: ["EURUSD", "GBPUSD"],
+    allowedSymbols: ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF"],
+  },
+};
+
+export function normalizeArenaProfileId(raw: unknown): ArenaProfileId {
+  const s = String(raw || "gold").trim().toLowerCase();
+  if (s === "crypto" || s === "forex" || s === "gold") return s;
+  return "gold";
+}
+
+export interface ArenaProfileSummary {
+  profileId: ArenaProfileId;
+  labelEn: string;
+  labelFa: string;
+  enabled: boolean;
+  isTickRunning: boolean;
+  generation: number;
+  totalTicks: number;
+  championId: string;
+  championName: string;
+  championNameFa: string;
+  championReturnPct: number;
+  championEquityUsd: number;
+  openTradesCount: number;
+  totalClosedTrades: number;
+  activeMarketsCount: number;
+  symbols: string[];
+  lastTickAtUtc: string | null;
+}
+
 export interface ArenaAlertConfig {
   enabled: boolean;
   emailEnabled: boolean;
@@ -98,19 +168,76 @@ export const DEFAULT_ARENA_CONFIG: ArenaConfig = {
   alerts: { ...DEFAULT_ARENA_ALERT_CONFIG },
 };
 
+export function getDefaultConfigForProfile(profileId: ArenaProfileId): ArenaConfig {
+  const meta = ARENA_PROFILES[profileId] ?? ARENA_PROFILES.gold;
+  return {
+    ...DEFAULT_ARENA_CONFIG,
+    symbols: [...meta.defaultSymbols],
+    takerFeeBps: profileId === "crypto" ? 5 : 2,
+    slippageBps: profileId === "crypto" ? 3 : 2,
+    alerts: { ...DEFAULT_ARENA_ALERT_CONFIG },
+  };
+}
+
 export interface ArenaGenome {
   id: string;
   name: string;
   nameFa: string;
-  styleTag: "SNIPER" | "TREND" | "MEAN_REV" | "GUARDIAN" | "AAT_SYSTEM" | "FVG_ONLY";
-  riskMultiplier: number; // scales learned riskPct (0.6..1.25)
+  styleTag: "SNIPER" | "TREND" | "MEAN_REV" | "GUARDIAN" | "AAT_SYSTEM" | "FVG_ONLY" | "MIRZA_OB" | "APEX_FEARLESS";
+  riskMultiplier: number; // scales learned riskPct (0.6..1.8)
   leverageCapRatio: number; // fraction of config.maxLeverage (0.5..1.0)
-  ruinVetoThreshold: number; // max P(ruin) allowed before blocking new entry (0.42..0.72)
+  ruinVetoThreshold: number; // max P(ruin) allowed before blocking new entry (0.42..0.85)
   entropyCoef: number; // exploration factor (0.01..0.035)
   lossAversion: number; // asymmetric penalty multiplier on losses (1.4..2.4)
   minActionConfidence: number; // minimum actor probability to open a trade (0.20..0.38)
   mutationRate: number;
   mutationStd: number;
+}
+
+export type ApexSetupTag =
+  | "FVG_OB_SWEEP"
+  | "FVG_RETEST"
+  | "OB_GRAB"
+  | "FVG_NEURAL"
+  | "NEURAL_STRIKE";
+
+export type MistakePatternStatus = "BLOCKED" | "CAUTION" | "NEUTRAL" | "PROVEN";
+
+export interface MistakeMemoryEntry {
+  key: string; // `${symbol}|${side}|${setupTag}|${session}|${regime}`
+  symbol: string;
+  side: ArenaTradeSide;
+  setupTag: ApexSetupTag;
+  session: ArenaSessionName;
+  regime: MarketRegime;
+  trades: number;
+  wins: number;
+  losses: number;
+  consecutiveLosses: number;
+  netR: number;
+  status: MistakePatternStatus;
+  cooldownUntilBarTime: number;
+  blockedCount: number;
+  lastUpdatedUtc: string;
+}
+
+export interface ApexFearlessTelemetry {
+  setupTag: ApexSetupTag | "SCANNING";
+  convictionScorePct: number;
+  fvgSignal: "LONG" | "SHORT" | "NONE";
+  obGrabSignal: "LONG" | "SHORT" | "NONE";
+  liquiditySweepDetected: boolean;
+  neuralBias: "LONG" | "SHORT" | "NEUTRAL";
+  neuralConfidencePct: number;
+  activeRiskPct: number;
+  activeLeverage: number;
+  memoryDecision: "ALLOWED" | "BOOSTED_PROVEN" | "CAUTION_HALF_SIZE" | "BLOCKED_MISTAKE";
+  matchedPatternKey: string | null;
+  blockedPatternsCount: number;
+  provenPatternsCount: number;
+  mistakesPreventedTotal: number;
+  reasonEn: string;
+  reasonFa: string;
 }
 
 export interface ArenaPosition {
@@ -162,6 +289,8 @@ export interface ArenaPosition {
   entryExecParams: [number, number, number, number];
   barsHeld: number;
   lastUpdateBarTime: number;
+  setupTag?: ApexSetupTag;
+  patternKey?: string;
 }
 
 export interface ArenaPerfBucket {
@@ -199,6 +328,7 @@ export interface ArenaBrainInspection {
     proposedAction: string;
   };
   fvgTelemetry?: FvgBotTelemetry;
+  apexTelemetry?: ApexFearlessTelemetry;
 }
 
 export interface ArenaAgentState {
@@ -242,6 +372,8 @@ export interface ArenaAgentState {
   lastReward: number;
   cumulativeReward: number;
   equityAtGenStart: number;
+  mistakeMemory?: MistakeMemoryEntry[];
+  mistakesPreventedCount?: number;
 }
 
 export interface ArenaEquityPoint {
@@ -300,6 +432,10 @@ export interface ArenaLossPoint {
 
 export interface ArenaStatePayload {
   schemaVersion: number;
+  profileId?: ArenaProfileId;
+  profileLabelEn?: string;
+  profileLabelFa?: string;
+  profilesOverview?: ArenaProfileSummary[];
   storageBackend: "turso" | "firestore" | "local-fallback";
   storageNotice: string | null;
   realDataOnly: true;

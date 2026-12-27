@@ -34,6 +34,7 @@ import {
   type PreparedMarketSeries,
 } from "./arenaFeatureEncoder";
 import {
+  ARENA_PROFILES,
   DEFAULT_ARENA_ALERT_CONFIG,
   DEFAULT_ARENA_CONFIG,
   type ArenaAgentState,
@@ -49,6 +50,8 @@ import {
   type ArenaMicroContext,
   type ArenaPerfBucket,
   type ArenaPosition,
+  type ArenaProfileId,
+  type ArenaProfileSummary,
   type ArenaSerializedWeightsDoc,
   type ArenaSessionName,
   type ArenaSkippedMarketInfo,
@@ -57,13 +60,29 @@ import {
   type ArenaTradeStatus,
 } from "./arenaTypes";
 import { evaluatePureFvgStrategy } from "./fvgBotStrategy";
+import { DEFAULT_MIRZA_BOT_CONFIG, scanMirzaOrderBlocks } from "./mirzaBotStrategy";
+import {
+  MAX_MISTAKE_MEMORY_ENTRIES,
+  evaluateApexFearlessStrategy,
+  recordMistakeMemoryOutcome,
+} from "./apexFearlessStrategy";
 import type { MarketRegime, OhlcBar, Timeframe } from "./types";
 
 export const AAT_ARENA_AGENT_ID = "agent_aat_calibrated";
 export const FVG_ARENA_AGENT_ID = "agent_fvg_only";
+export const MIRZA_ARENA_AGENT_ID = "agent_mirza_ob";
+export const APEX_FEARLESS_AGENT_ID = "agent_apex_fearless";
 
 function isRuleBasedArenaAgent(agentId: string): boolean {
-  return agentId === AAT_ARENA_AGENT_ID || agentId === FVG_ARENA_AGENT_ID;
+  return agentId === AAT_ARENA_AGENT_ID || agentId === FVG_ARENA_AGENT_ID || agentId === MIRZA_ARENA_AGENT_ID;
+}
+
+function timeframeToSeconds(tf: Timeframe): number {
+  if (tf === "5m") return 300;
+  if (tf === "15m") return 900;
+  if (tf === "4h") return 14400;
+  if (tf === "1d") return 86400;
+  return 3600;
 }
 
 export type ArenaAatEvaluator = (params: {
@@ -183,6 +202,34 @@ export const DEFAULT_ARENA_GENOMES: ArenaGenome[] = [
     entropyCoef: 0,
     lossAversion: 1.8,
     minActionConfidence: 0.55,
+    mutationRate: 0,
+    mutationStd: 0,
+  },
+  {
+    id: MIRZA_ARENA_AGENT_ID,
+    name: "Mirza OB Sniper",
+    nameFa: "ربات میرزا (Order Block)",
+    styleTag: "MIRZA_OB",
+    riskMultiplier: 1.0,
+    leverageCapRatio: 0.67,
+    ruinVetoThreshold: 0.5,
+    entropyCoef: 0,
+    lossAversion: 1.8,
+    minActionConfidence: 0.55,
+    mutationRate: 0,
+    mutationStd: 0,
+  },
+  {
+    id: APEX_FEARLESS_AGENT_ID,
+    name: "Apex Fearless Alpha",
+    nameFa: "آلفای بی‌باک (FVG+OB+AI)",
+    styleTag: "APEX_FEARLESS",
+    riskMultiplier: 1.65,
+    leverageCapRatio: 1.0,
+    ruinVetoThreshold: 0.85,
+    entropyCoef: 0.02,
+    lossAversion: 2.25,
+    minActionConfidence: 0.22,
     mutationRate: 0,
     mutationStd: 0,
   },
@@ -413,6 +460,8 @@ function createFreshAgentState(genome: ArenaGenome, capitalUsd: number, generati
     lastReward: 0,
     cumulativeReward: 0,
     equityAtGenStart: round2(capitalUsd),
+    mistakeMemory: genome.id === APEX_FEARLESS_AGENT_ID ? [] : undefined,
+    mistakesPreventedCount: genome.id === APEX_FEARLESS_AGENT_ID ? 0 : undefined,
   };
 }
 
@@ -617,6 +666,7 @@ export interface ArenaPersistenceSnapshot {
 }
 
 export class TradingArenaEngine {
+  public readonly profileId: ArenaProfileId;
   public config: ArenaConfig;
   public generation: number;
   public totalTicks: number;
@@ -643,7 +693,8 @@ export class TradingArenaEngine {
   private fallbackAatEngine: AutonomousTraderEngine | null = null;
   private dirty = false;
 
-  constructor(initialConfig?: Partial<ArenaConfig>) {
+  constructor(initialConfig?: Partial<ArenaConfig>, profileId: ArenaProfileId = "gold") {
+    this.profileId = profileId;
     this.config = sanitizeArenaConfig(initialConfig, DEFAULT_ARENA_CONFIG);
     this.generation = 1;
     this.totalTicks = 0;
@@ -862,6 +913,9 @@ export class TradingArenaEngine {
     }
 
     if (!isRuleBasedArenaAgent(agent.id)) {
+      const isApexLoss =
+        agent.id === APEX_FEARLESS_AGENT_ID && (totalR <= -0.45 || status === "LIQUIDATED");
+      const basePrio = Math.min(8.0, 0.5 + Math.abs(reward) * 0.9);
       const tr: PerTransition = {
         seq: expandEntrySeq,
         hidden: pos.entryHidden,
@@ -873,10 +927,41 @@ export class TradingArenaEngine {
         nextHidden: Array.from(currentHidden),
         done: true,
         ruinLabel: status === "LIQUIDATED" || isBankrupt ? 1.0 : totalR <= -0.9 ? 0.75 : 0.0,
-        priority: Math.min(8.0, 0.5 + Math.abs(reward) * 0.9),
+        priority: isApexLoss ? Math.min(12.0, basePrio * 3.0) : basePrio,
         tsMs: Date.now(),
       };
       this.replay.push(tr);
+
+      // Apex Fearless: update Pattern Mistake-Memory Ledger & run immediate loss-focused PPO correction
+      if (agent.id === APEX_FEARLESS_AGENT_ID) {
+        agent.mistakeMemory = recordMistakeMemoryOutcome({
+          ledger: agent.mistakeMemory ?? [],
+          symbol: pos.symbol,
+          side: pos.side,
+          setupTag: pos.setupTag ?? "FVG_NEURAL",
+          session: pos.sessionAtEntry,
+          regime: pos.regimeAtEntry,
+          realizedR: pos.realizedR,
+          wasLiquidated: status === "LIQUIDATED",
+          closedBarTime: pos.lastUpdateBarTime || Math.floor(Date.now() / 1000),
+          barIntervalSec: timeframeToSeconds(this.config.timeframe),
+          nowIso,
+        });
+
+        if (isApexLoss) {
+          const apexBrain = this.brains.get(agent.id);
+          if (apexBrain && this.replay.size >= 8) {
+            const batchSize = Math.min(12, this.replay.size);
+            const { indices, samples } = this.replay.sample(batchSize, this.totalTicks * 197 + 71);
+            const res = apexBrain.trainMicroBatch(samples, {
+              lr: 0.0022,
+              entropyCoef: agent.genome.entropyCoef,
+            });
+            this.replay.updatePriorities(indices, res.updatedPriorities);
+            agent.trainMetrics = res.metrics;
+          }
+        }
+      }
     }
 
     this.recentClosedTrades.unshift({ ...pos, entrySeqLastBar: [], entryHidden: [] });
@@ -1108,13 +1193,15 @@ export class TradingArenaEngine {
         return this.fallbackAatEngine.evaluateSignalForArena(p);
       });
 
-    // Step 2: Decision-Making on every active real market (4 RL Agents + Calibrated AAT System)
+    // Step 2: Decision-Making on every active real market (4 RL Agents + Calibrated AAT + FVG + Mirza OB + Apex Fearless)
     for (const agent of this.agents) {
       if (agent.status === "BANKRUPT") continue;
       const isAat = agent.id === AAT_ARENA_AGENT_ID;
       const isFvg = agent.id === FVG_ARENA_AGENT_ID;
+      const isMirza = agent.id === MIRZA_ARENA_AGENT_ID;
+      const isApex = agent.id === APEX_FEARLESS_AGENT_ID;
       const brain = this.brains.get(agent.id);
-      if (!brain && !isAat && !isFvg) continue;
+      if (!brain && !isAat && !isFvg && !isMirza) continue;
 
       for (const { feed, prep } of preparedList) {
         const lastIdx = prep.bars.length - 1;
@@ -1623,6 +1710,488 @@ export class TradingArenaEngine {
             lastDecisionNote: fvgDecisionNote,
             updatedAtUtc: nowIso,
             fvgTelemetry: fvgEval.telemetry,
+          };
+          continue;
+        }
+
+        if (isMirza) {
+          const openPos = hasOpen ? agent.openPositions[existingIdx] : null;
+          const mirzaCfg = { ...DEFAULT_MIRZA_BOT_CONFIG, accountBalanceUsd: agent.equityUsd };
+          const zones = scanMirzaOrderBlocks(feed.bars, mirzaCfg);
+          const readyZones = zones.filter((z) => z.lifecycle === "READY");
+          const tappedZone =
+            readyZones.find((z) => lastBar.low <= z.top && lastBar.high >= z.bottom) ?? null;
+
+          let mirzaActionName: ArenaActionName = "HOLD";
+          let mirzaDecisionNote =
+            readyZones.length > 0
+              ? `Mirza OB scanning ${readyZones.length} READY OB zone(s) on ${feed.symbol} — awaiting clean OB edge tap.`
+              : `Mirza OB scanning ${zones.length} active OB(s) on ${feed.symbol} — waiting for 3rd-candle + CHoCH + IDM confirmation.`;
+
+          const cbMult =
+            agent.circuitBreaker === "DEFENSIVE" ? 0.35 : agent.circuitBreaker === "HALF_SIZE" ? 0.6 : 1.0;
+          const mirzaLeverage =
+            agent.circuitBreaker === "DEFENSIVE"
+              ? 1.0
+              : Math.round(clamp(Math.min(2.0, this.config.maxLeverage * agent.genome.leverageCapRatio), 1.0, this.config.maxLeverage) * 100) / 100;
+          const mirzaRiskPct = Math.round(clamp(1.0 * agent.genome.riskMultiplier * cbMult, 0.25, 1.5) * 100) / 100;
+
+          if (!hasOpen && canOpenMore && tappedZone) {
+            const side: ArenaTradeSide = tappedZone.direction === "BULLISH" ? "LONG" : "SHORT";
+            const corrGroup = classifyCorrelationGroup(feed.symbol);
+            const effSign = effectiveExposureSign(feed.symbol, side);
+            let corrSizeMult = 1.0;
+            let corrBlockedReason: string | null = null;
+            if (this.config.correlationGuardEnabled) {
+              let sameFactorCount = 0;
+              for (const openP of agent.openPositions) {
+                const openGroup = openP.correlationGroup ?? classifyCorrelationGroup(openP.symbol);
+                const openEffSign = effectiveExposureSign(openP.symbol, openP.side);
+                if (openGroup === corrGroup && openEffSign === effSign && corrGroup !== "OTHER") {
+                  sameFactorCount += 1;
+                }
+              }
+              if (sameFactorCount >= 2 || (corrGroup === "GOLD_SAFE_HAVEN" && sameFactorCount >= 1)) {
+                corrBlockedReason = `Correlation guard blocked Mirza ${side} ${feed.symbol} (${corrGroup} exposure cap).`;
+              } else if (sameFactorCount === 1) {
+                corrSizeMult = 0.5;
+              }
+            }
+
+            if (corrBlockedReason) {
+              agent.correlationBlockedCount = (agent.correlationBlockedCount ?? 0) + 1;
+              agent.skippedLowQualityCount += 1;
+              mirzaDecisionNote = corrBlockedReason;
+            } else {
+              const slipFactor = this.config.slippageBps / 10_000;
+              const entryPx =
+                side === "LONG" ? lastBar.close * (1 + slipFactor) : lastBar.close * (1 - slipFactor);
+              const rawSlDist = Math.abs(entryPx - tappedZone.stopPrice);
+              const slDist = Math.max(rawSlDist, entryPx * 0.0022);
+              const stopPrice = side === "LONG" ? entryPx - slDist : entryPx + slDist;
+              const tpDist = Math.max(Math.abs(tappedZone.tp1_5Price - entryPx), slDist * 1.5);
+              const tpPrice = side === "LONG" ? entryPx + tpDist : entryPx - tpDist;
+              const riskUsdTarget = agent.equityUsd * ((mirzaRiskPct * corrSizeMult) / 100);
+              const rawQty = riskUsdTarget / slDist;
+              const maxNotionalAllowed = agent.cashUsd * 0.85 * mirzaLeverage;
+              const cappedNotional = Math.min(rawQty * entryPx, maxNotionalAllowed);
+
+              if (cappedNotional >= Math.max(25, this.config.initialCapitalUsd * 0.015)) {
+                const qty = cappedNotional / entryPx;
+                const marginUsd = cappedNotional / mirzaLeverage;
+                const entryFee = cappedNotional * (this.config.takerFeeBps / 10_000);
+                const liqPrice = computeLiquidationPrice(side, entryPx, mirzaLeverage);
+                const rr = Math.round((tpDist / slDist) * 100) / 100;
+
+                agent.cashUsd = round2(Math.max(0, agent.cashUsd - marginUsd - entryFee));
+                agent.totalFeesUsd = round2(agent.totalFeesUsd + entryFee);
+
+                const entryPos: ArenaPosition = {
+                  id: `ap_${agent.id}_${feed.symbol}_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+                  agentId: agent.id,
+                  symbol: feed.symbol,
+                  executionSymbol: feed.executionSymbol,
+                  venueUsed: feed.venueUsed,
+                  side,
+                  status: "OPEN",
+                  openedAtUtc: nowIso,
+                  openedBarTime: lastBar.time,
+                  closedAtUtc: null,
+                  entryPrice: roundPrice(entryPx),
+                  currentPrice: roundPrice(lastBar.close),
+                  exitPrice: null,
+                  quantity: Math.round(qty * 100000) / 100000,
+                  notionalUsd: round2(cappedNotional),
+                  marginUsd: round2(marginUsd),
+                  leverage: mirzaLeverage,
+                  initialStopPrice: roundPrice(stopPrice),
+                  stopPrice: roundPrice(stopPrice),
+                  takeProfitPrice: roundPrice(tpPrice),
+                  liquidationPrice: liqPrice,
+                  riskUsd: round2(qty * slDist),
+                  feesPaidUsd: round2(entryFee),
+                  carryFeesUsd: 0,
+                  lastCarryChargedMs: nowMs,
+                  lastFundingRate8hPct: feed.micro?.fundingRate8hPct ?? null,
+                  correlationGroup: corrGroup,
+                  partialTaken: false,
+                  trailingActive: false,
+                  unrealizedPnlUsd: 0,
+                  unrealizedR: 0,
+                  realizedPnlUsd: round2(-entryFee),
+                  realizedR: 0,
+                  maxFavorableR: 0,
+                  maxAdverseR: 0,
+                  regimeAtEntry: prep.currentRegime,
+                  sessionAtEntry: session,
+                  entryConfidencePct: Math.min(95, 55 + tappedZone.checksPassed * 10),
+                  entryRuinProbPct: Math.max(10, 45 - tappedZone.checksPassed * 8),
+                  entryReason: `Mirza OB ${tappedZone.direction} [${tappedZone.bottom}–${tappedZone.top}] · ${tappedZone.mode} · ${tappedZone.checksPassed}/4 · ${rr}R`,
+                  exitReason: null,
+                  entrySeqLastBar: [],
+                  entryHidden: [],
+                  entryActionIndex: side === "LONG" ? 2 : 4,
+                  entryLogProb: 0,
+                  entryExecParams: [0.5, 0.5, 0.5, 0.5],
+                  barsHeld: 0,
+                  lastUpdateBarTime: lastBar.time,
+                };
+                agent.openPositions.push(entryPos);
+                this.refreshAgentEquity(agent);
+                tradesOpened += 1;
+                this.dirty = true;
+                mirzaActionName = side === "LONG" ? "OPEN_LONG_STD" : "OPEN_SHORT_STD";
+                mirzaDecisionNote = `Mirza OB opened ${side} ${feed.symbol} (${tappedZone.mode}, Half-Rule ${tappedZone.stopAdjustedByHalfRule ? "ON" : "Stage1"}, tp1.5).`;
+                this.emitEvent({
+                  tsUtc: nowIso,
+                  kind: "TRADE_OPEN",
+                  severity: side === "LONG" ? "BULLISH" : "BEARISH",
+                  agentId: agent.id,
+                  agentName: agent.genome.name,
+                  isChampion: agent.isChampion,
+                  symbol: feed.symbol,
+                  side,
+                  titleEn: `${agent.isChampion ? "Champion " : ""}${agent.genome.name} opened ${side} ${feed.symbol}`,
+                  titleFa: `${agent.isChampion ? "قهرمان " : ""}${agent.genome.nameFa}: ورود ${side === "LONG" ? "خرید" : "فروش"} ${feed.symbol}`,
+                  bodyEn: `Mirza OB Entry ${roundPrice(entryPx)} · SL ${roundPrice(stopPrice)} · TP ${roundPrice(tpPrice)} (${rr}R, ${mirzaLeverage}x).`,
+                  bodyFa: `ورود بات میرزا در ${roundPrice(entryPx)} · حد ضرر ${roundPrice(stopPrice)} · تارگت ${roundPrice(tpPrice)} (${rr}R).`,
+                });
+              }
+            }
+          } else if (hasOpen && openPos && tappedZone) {
+            const oppDir =
+              (openPos.side === "LONG" && tappedZone.direction === "BEARISH") ||
+              (openPos.side === "SHORT" && tappedZone.direction === "BULLISH");
+            if (oppDir) {
+              const seqZero = buildArenaSequenceTensor(prep, lastIdx, this.buildAccountContext(agent, feed.symbol));
+              const closed = this.closePositionInternal({
+                agent,
+                posIndex: existingIdx,
+                exitPriceRaw: lastBar.close,
+                status: "CLOSED_MANUAL_AI",
+                exitReason: `Opposing Mirza READY OB tapped (${tappedZone.direction}).`,
+                nowIso,
+                currentSeq: seqZero,
+                currentHidden: new Float32Array(32),
+              });
+              if (closed) {
+                tradesClosed += 1;
+                mirzaActionName = "CLOSE_POSITION";
+                mirzaDecisionNote = `Mirza exited ${feed.symbol} on opposing READY OB tap.`;
+              }
+            } else if (!openPos.partialTaken && openPos.unrealizedR >= 1.0) {
+              // Move stop to breakeven at +1.0R
+              openPos.trailingActive = true;
+              openPos.stopPrice = roundPrice(openPos.entryPrice);
+              mirzaActionName = "TRAIL_PARTIAL_TP";
+              mirzaDecisionNote = `Mirza moved SL to breakeven at +${openPos.unrealizedR.toFixed(2)}R.`;
+              this.dirty = true;
+            }
+          }
+
+          const conf = tappedZone ? Math.min(0.95, 0.55 + tappedZone.checksPassed * 0.1) : readyZones.length > 0 ? 0.6 : 0.35;
+          agent.lastInspection = {
+            lastSymbol: feed.symbol,
+            lastVenue: feed.venueUsed,
+            lastBarTime: lastBar.time,
+            lastAction: mirzaActionName,
+            actionProbs: ARENA_ACTION_NAMES.map((name) => ({
+              action: name,
+              probPct: name === mirzaActionName ? Math.round(conf * 1000) / 10 : 0,
+              qMin: name === mirzaActionName ? conf : 0,
+            })),
+            learnedLeverage: mirzaLeverage,
+            learnedRiskPct: mirzaRiskPct,
+            learnedSlAtr: 0,
+            learnedTpR: 1.5,
+            stateValue: conf,
+            ruinRiskPct: Math.round((1 - conf) * 400) / 10,
+            entropy: 0,
+            temporalAttention: new Array(8).fill(0.125),
+            topFeatures: [
+              { index: 0, label: `Mirza READY OBs: ${readyZones.length}`, score: Math.min(1, readyZones.length * 0.3) },
+              { index: 1, label: `Active OBs: ${zones.length}`, score: Math.min(1, zones.length * 0.15) },
+              { index: 2, label: tappedZone ? `Checks ${tappedZone.checksPassed}/4 (${tappedZone.mode})` : "Awaiting OB Tap", score: conf },
+            ],
+            lastDecisionNote: mirzaDecisionNote,
+            updatedAtUtc: nowIso,
+          };
+          continue;
+        }
+
+        if (isApex && brain) {
+          const openPos = hasOpen ? agent.openPositions[existingIdx] : null;
+          const apexValidMask: boolean[] = [
+            true,
+            canOpenMore,
+            canOpenMore,
+            canOpenMore,
+            canOpenMore,
+            hasOpen,
+            hasOpen,
+          ];
+          const seqTensor = buildArenaSequenceTensor(prep, lastIdx, this.buildAccountContext(agent, feed.symbol));
+          const brainOut = brain.decide({
+            seqFlat: seqTensor,
+            validMask: apexValidMask,
+            temperature: 0.9,
+            stochastic: params.stochastic !== false,
+            commitHidden: true,
+          });
+
+          const apexEval = evaluateApexFearlessStrategy({
+            symbol: feed.symbol,
+            bars: feed.bars,
+            atr,
+            session,
+            regime: prep.currentRegime,
+            equityUsd: agent.equityUsd,
+            circuitBreaker: agent.circuitBreaker,
+            brainOut,
+            ledger: agent.mistakeMemory ?? [],
+            mistakesPreventedTotal: agent.mistakesPreventedCount ?? 0,
+            openPosition: openPos
+              ? {
+                  side: openPos.side,
+                  entryPrice: openPos.entryPrice,
+                  stopPrice: openPos.stopPrice,
+                  initialStopPrice: openPos.initialStopPrice,
+                  unrealizedR: openPos.unrealizedR,
+                  maxFavorableR: openPos.maxFavorableR,
+                  partialTaken: openPos.partialTaken,
+                }
+              : null,
+          });
+
+          let apexActionName: ArenaActionName = "HOLD";
+          let apexDecisionNote = apexEval.telemetry.reasonEn;
+
+          if (apexEval.blockedByMistakeMemory) {
+            agent.mistakesPreventedCount = (agent.mistakesPreventedCount ?? 0) + 1;
+            agent.skippedLowQualityCount += 1;
+            if (apexEval.blockedPatternKey && agent.mistakeMemory) {
+              const pat = agent.mistakeMemory.find((m) => m.key === apexEval.blockedPatternKey);
+              if (pat) pat.blockedCount += 1;
+            }
+            this.dirty = true;
+          } else if (
+            !hasOpen &&
+            canOpenMore &&
+            (apexEval.action === "LONG" || apexEval.action === "SHORT") &&
+            apexEval.stopPrice !== null &&
+            apexEval.takeProfitPrice !== null
+          ) {
+            const side: ArenaTradeSide = apexEval.action;
+            const corrGroup = classifyCorrelationGroup(feed.symbol);
+            const effSign = effectiveExposureSign(feed.symbol, side);
+            let corrSizeMult = 1.0;
+            let corrBlockedReason: string | null = null;
+
+            if (this.config.correlationGuardEnabled) {
+              let sameFactorCount = 0;
+              for (const openP of agent.openPositions) {
+                const openGroup = openP.correlationGroup ?? classifyCorrelationGroup(openP.symbol);
+                const openEffSign = effectiveExposureSign(openP.symbol, openP.side);
+                if (openGroup === corrGroup && openEffSign === effSign && corrGroup !== "OTHER") {
+                  sameFactorCount += 1;
+                }
+              }
+              if (sameFactorCount >= 2 || (corrGroup === "GOLD_SAFE_HAVEN" && sameFactorCount >= 1)) {
+                corrBlockedReason = `Correlation guard blocked Apex ${side} ${feed.symbol} (${corrGroup} cap).`;
+              } else if (sameFactorCount === 1) {
+                corrSizeMult = 0.65;
+              }
+            }
+
+            if (corrBlockedReason) {
+              agent.correlationBlockedCount = (agent.correlationBlockedCount ?? 0) + 1;
+              agent.skippedLowQualityCount += 1;
+              apexDecisionNote = corrBlockedReason;
+            } else {
+              const slipFactor = this.config.slippageBps / 10_000;
+              const entryPx =
+                side === "LONG" ? lastBar.close * (1 + slipFactor) : lastBar.close * (1 - slipFactor);
+              const slDist = Math.max(Math.abs(entryPx - apexEval.stopPrice), entryPx * 0.0025);
+              const stopPrice = side === "LONG" ? entryPx - slDist : entryPx + slDist;
+              const rr = apexEval.riskRewardRatio ?? 2.4;
+              const tpPrice = side === "LONG" ? entryPx + slDist * rr : entryPx - slDist * rr;
+              const riskUsdTarget = agent.equityUsd * ((apexEval.riskPct * corrSizeMult) / 100);
+              const rawQty = riskUsdTarget / slDist;
+              const maxNotionalAllowed = agent.cashUsd * 0.9 * apexEval.leverage;
+              const cappedNotional = Math.min(rawQty * entryPx, maxNotionalAllowed);
+
+              if (cappedNotional >= Math.max(25, this.config.initialCapitalUsd * 0.015)) {
+                const qty = cappedNotional / entryPx;
+                const marginUsd = cappedNotional / apexEval.leverage;
+                const entryFee = cappedNotional * (this.config.takerFeeBps / 10_000);
+                const liqPrice = computeLiquidationPrice(side, entryPx, apexEval.leverage);
+                const actionIdx: ArenaActionIndex = side === "LONG" ? 2 : 4;
+
+                agent.cashUsd = round2(Math.max(0, agent.cashUsd - marginUsd - entryFee));
+                agent.totalFeesUsd = round2(agent.totalFeesUsd + entryFee);
+
+                const entryPos: ArenaPosition = {
+                  id: `ap_${agent.id}_${feed.symbol}_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+                  agentId: agent.id,
+                  symbol: feed.symbol,
+                  executionSymbol: feed.executionSymbol,
+                  venueUsed: feed.venueUsed,
+                  side,
+                  status: "OPEN",
+                  openedAtUtc: nowIso,
+                  openedBarTime: lastBar.time,
+                  closedAtUtc: null,
+                  entryPrice: roundPrice(entryPx),
+                  currentPrice: roundPrice(lastBar.close),
+                  exitPrice: null,
+                  quantity: Math.round(qty * 100000) / 100000,
+                  notionalUsd: round2(cappedNotional),
+                  marginUsd: round2(marginUsd),
+                  leverage: apexEval.leverage,
+                  initialStopPrice: roundPrice(stopPrice),
+                  stopPrice: roundPrice(stopPrice),
+                  takeProfitPrice: roundPrice(tpPrice),
+                  liquidationPrice: liqPrice,
+                  riskUsd: round2(qty * slDist),
+                  feesPaidUsd: round2(entryFee),
+                  carryFeesUsd: 0,
+                  lastCarryChargedMs: nowMs,
+                  lastFundingRate8hPct: feed.micro?.fundingRate8hPct ?? null,
+                  correlationGroup: corrGroup,
+                  partialTaken: false,
+                  trailingActive: false,
+                  unrealizedPnlUsd: 0,
+                  unrealizedR: 0,
+                  realizedPnlUsd: round2(-entryFee),
+                  realizedR: 0,
+                  maxFavorableR: 0,
+                  maxAdverseR: 0,
+                  regimeAtEntry: prep.currentRegime,
+                  sessionAtEntry: session,
+                  entryConfidencePct: Math.round(apexEval.convictionScorePct * 10) / 10,
+                  entryRuinProbPct: Math.round(brainOut.ruinProb * 1000) / 10,
+                  entryReason: apexEval.telemetry.reasonEn,
+                  exitReason: null,
+                  entrySeqLastBar: Array.from(seqTensor.slice(seqTensor.length - 40)),
+                  entryHidden: Array.from(brainOut.nextHidden),
+                  entryActionIndex: actionIdx,
+                  entryLogProb: brainOut.actionLogProb,
+                  entryExecParams: brainOut.execParamsRaw,
+                  barsHeld: 0,
+                  lastUpdateBarTime: lastBar.time,
+                  setupTag: apexEval.setupTag !== "SCANNING" ? apexEval.setupTag : "FVG_NEURAL",
+                  patternKey: apexEval.patternKey ?? undefined,
+                };
+                agent.openPositions.push(entryPos);
+                apexActionName = side === "LONG" ? "OPEN_LONG_STD" : "OPEN_SHORT_STD";
+                tradesOpened += 1;
+                this.dirty = true;
+                this.refreshAgentEquity(agent);
+
+                this.emitEvent({
+                  tsUtc: nowIso,
+                  kind: "TRADE_OPEN",
+                  severity: side === "LONG" ? "BULLISH" : "BEARISH",
+                  agentId: agent.id,
+                  agentName: agent.genome.name,
+                  isChampion: agent.isChampion,
+                  symbol: feed.symbol,
+                  side,
+                  titleEn: `${agent.genome.name} opened ${side} ${feed.symbol} (${apexEval.leverage}x · ${apexEval.riskPct}%)`,
+                  titleFa: `${agent.genome.nameFa} معامله ${side === "LONG" ? "خرید" : "فروش"} ${feed.symbol} باز کرد (${apexEval.leverage}x · ${apexEval.riskPct}٪)`,
+                  bodyEn: apexEval.telemetry.reasonEn,
+                  bodyFa: apexEval.telemetry.reasonFa,
+                });
+              }
+            }
+          } else if (hasOpen && openPos && apexEval.action === "CLOSE") {
+            apexActionName = "CLOSE_POSITION";
+            const closed = this.closePositionInternal({
+              agent,
+              posIndex: existingIdx,
+              exitPriceRaw: lastBar.close,
+              status: "CLOSED_MANUAL_AI",
+              exitReason: apexEval.telemetry.reasonEn,
+              nowIso,
+              currentSeq: seqTensor,
+              currentHidden: brainOut.nextHidden,
+            });
+            if (closed) {
+              tradesClosed += 1;
+              this.dirty = true;
+            }
+          } else if (hasOpen && openPos && apexEval.action === "TRAIL_PARTIAL" && !openPos.partialTaken) {
+            apexActionName = "TRAIL_PARTIAL_TP";
+            const closeQty = openPos.quantity * 0.4;
+            const releaseMargin = openPos.marginUsd * 0.4;
+            const exitNotional = closeQty * lastBar.close;
+            const exitFee = exitNotional * (this.config.takerFeeBps / 10_000);
+            const partPnl =
+              (openPos.side === "LONG"
+                ? lastBar.close - openPos.entryPrice
+                : openPos.entryPrice - lastBar.close) *
+                closeQty -
+              exitFee;
+            openPos.quantity = Math.round((openPos.quantity - closeQty) * 100000) / 100000;
+            openPos.marginUsd = round2(openPos.marginUsd - releaseMargin);
+            openPos.notionalUsd = round2(openPos.quantity * lastBar.close);
+            openPos.realizedPnlUsd = round2(openPos.realizedPnlUsd + partPnl);
+            openPos.feesPaidUsd = round2(openPos.feesPaidUsd + exitFee);
+            openPos.partialTaken = true;
+            openPos.trailingActive = true;
+            const newSl = apexEval.stopPrice ?? openPos.entryPrice;
+            if (
+              (openPos.side === "LONG" && newSl > openPos.stopPrice) ||
+              (openPos.side === "SHORT" && newSl < openPos.stopPrice)
+            ) {
+              openPos.stopPrice = roundPrice(newSl);
+            }
+            agent.cashUsd = round2(agent.cashUsd + releaseMargin + partPnl);
+            agent.realizedPnlUsd = round2(agent.realizedPnlUsd + partPnl);
+            agent.totalFeesUsd = round2(agent.totalFeesUsd + exitFee);
+            this.dirty = true;
+            this.refreshAgentEquity(agent);
+          } else if (hasOpen && openPos && apexEval.stopPrice !== null) {
+            if (
+              (openPos.side === "LONG" && apexEval.stopPrice > openPos.stopPrice) ||
+              (openPos.side === "SHORT" && apexEval.stopPrice < openPos.stopPrice)
+            ) {
+              openPos.stopPrice = roundPrice(apexEval.stopPrice);
+              openPos.trailingActive = true;
+              this.dirty = true;
+            }
+          }
+
+          agent.lastInspection = {
+            lastSymbol: feed.symbol,
+            lastVenue: feed.venueUsed,
+            lastBarTime: lastBar.time,
+            lastAction: apexActionName,
+            actionProbs: ARENA_ACTION_NAMES.map((name, idx) => ({
+              action: name,
+              probPct: Math.round((brainOut.actionProbs[idx] ?? 0) * 1000) / 10,
+              qMin: Math.round((brainOut.qMin[idx] ?? 0) * 1000) / 1000,
+            })),
+            learnedLeverage: apexEval.leverage,
+            learnedRiskPct: apexEval.riskPct,
+            learnedSlAtr: 1.25,
+            learnedTpR: apexEval.riskRewardRatio ?? 2.4,
+            stateValue: Math.round(brainOut.stateValue * 1000) / 1000,
+            ruinRiskPct: Math.round(brainOut.ruinProb * 1000) / 10,
+            entropy: Math.round(brainOut.entropy * 1000) / 1000,
+            temporalAttention: Array.from(brainOut.temporalAttention).map((v) => Math.round(v * 1000) / 1000),
+            topFeatures: [
+              { index: 0, label: `Conviction (${apexEval.setupTag})`, score: apexEval.convictionScorePct / 100 },
+              { index: 1, label: `FVG: ${apexEval.telemetry.fvgSignal} · OB: ${apexEval.telemetry.obGrabSignal}`, score: apexEval.telemetry.fvgSignal !== "NONE" || apexEval.telemetry.obGrabSignal !== "NONE" ? 0.9 : 0.2 },
+              { index: 2, label: `Neural: ${apexEval.telemetry.neuralBias} (${apexEval.telemetry.neuralConfidencePct}%)`, score: apexEval.telemetry.neuralConfidencePct / 100 },
+              { index: 3, label: `Mistakes Blocked: ${agent.mistakesPreventedCount ?? 0}`, score: Math.min(1, (agent.mistakesPreventedCount ?? 0) * 0.2) },
+            ],
+            lastDecisionNote: apexDecisionNote,
+            updatedAtUtc: nowIso,
+            apexTelemetry: {
+              ...apexEval.telemetry,
+              mistakesPreventedTotal: agent.mistakesPreventedCount ?? apexEval.telemetry.mistakesPreventedTotal,
+            },
           };
           continue;
         }
@@ -2193,6 +2762,20 @@ export class TradingArenaEngine {
         fresh.bankruptciesCount = oldAgent?.bankruptciesCount ?? 0;
         return fresh;
       }
+      if (g.id === APEX_FEARLESS_AGENT_ID) {
+        // Hybrid Apex Fearless keeps its own specialized neural weights + Mistake-Memory Ledger across generations
+        const apexBrain = this.brains.get(g.id) ?? new ArenaNeuralBrain(20260101 + idx * 7919);
+        apexBrain.resetHidden();
+        this.brains.set(g.id, apexBrain);
+        const fresh = createFreshAgentState(g, this.config.initialCapitalUsd, nextGen, isChamp);
+        fresh.bankruptciesCount = oldAgent?.bankruptciesCount ?? 0;
+        fresh.trainMetrics = { ...(oldAgent?.trainMetrics ?? fresh.trainMetrics) };
+        fresh.mistakeMemory = Array.isArray(oldAgent?.mistakeMemory)
+          ? oldAgent.mistakeMemory.slice(0, MAX_MISTAKE_MEMORY_ENTRIES).map((m) => ({ ...m }))
+          : [];
+        fresh.mistakesPreventedCount = oldAgent?.mistakesPreventedCount ?? 0;
+        return fresh;
+      }
       if (isChamp || g.id === rlBest.id) {
         // Elitism: keep top RL brain intact (resetting hidden state)
         const srcBrain = this.brains.get(g.id) ?? champBrain;
@@ -2256,6 +2839,7 @@ export class TradingArenaEngine {
       this.hallOfFameMeta = null;
       this.replay = new PrioritizedReplayBuffer(512);
     }
+    const prevAgentsById = new Map(this.agents.map((a) => [a.id, a]));
     this.agents = DEFAULT_ARENA_GENOMES.map((g, idx) => {
       if (!isRuleBasedArenaAgent(g.id)) {
         if (!keepBrains) {
@@ -2264,7 +2848,15 @@ export class TradingArenaEngine {
           this.brains.get(g.id)?.resetHidden();
         }
       }
-      return createFreshAgentState(g, this.config.initialCapitalUsd, this.generation, idx === 0);
+      const fresh = createFreshAgentState(g, this.config.initialCapitalUsd, this.generation, idx === 0);
+      if (keepBrains && g.id === APEX_FEARLESS_AGENT_ID) {
+        const old = prevAgentsById.get(g.id);
+        fresh.mistakeMemory = Array.isArray(old?.mistakeMemory)
+          ? old.mistakeMemory.slice(0, MAX_MISTAKE_MEMORY_ENTRIES).map((m) => ({ ...m }))
+          : [];
+        fresh.mistakesPreventedCount = old?.mistakesPreventedCount ?? 0;
+      }
+      return fresh;
     });
     this.championId = DEFAULT_ARENA_GENOMES[0].id;
     this.dirty = true;
@@ -2351,6 +2943,18 @@ export class TradingArenaEngine {
               }))
             : [],
           recentReturns: Array.isArray(a.recentReturns) ? a.recentReturns : [],
+          mistakeMemory:
+            g.id === APEX_FEARLESS_AGENT_ID
+              ? Array.isArray(a.mistakeMemory)
+                ? a.mistakeMemory.slice(0, MAX_MISTAKE_MEMORY_ENTRIES)
+                : []
+              : undefined,
+          mistakesPreventedCount:
+            g.id === APEX_FEARLESS_AGENT_ID
+              ? typeof a.mistakesPreventedCount === "number"
+                ? a.mistakesPreventedCount
+                : 0
+              : undefined,
         };
       });
     }
@@ -2398,6 +3002,7 @@ export class TradingArenaEngine {
     storageBackend: "turso" | "firestore" | "local-fallback";
     storageNotice: string | null;
     isTickRunning: boolean;
+    profilesOverview?: ArenaProfileSummary[];
   }): ArenaStatePayload {
     const paramMemBytes =
       BRAIN_LAYOUT.totalParams * 4 * 4 * this.agents.length + this.replay.size * 320 * 4;
@@ -2410,9 +3015,14 @@ export class TradingArenaEngine {
       (this.agents.length * BRAIN_LAYOUT.totalParams * 2.7 + this.replay.size * 420 + this.recentClosedTrades.length * 480) /
         1024
     );
+    const meta = ARENA_PROFILES[this.profileId] ?? ARENA_PROFILES.gold;
 
     return {
       schemaVersion: ARENA_SCHEMA_VERSION,
+      profileId: this.profileId,
+      profileLabelEn: meta.labelEn,
+      profileLabelFa: meta.labelFa,
+      profilesOverview: opts.profilesOverview,
       storageBackend: opts.storageBackend,
       storageNotice: opts.storageNotice,
       realDataOnly: true,

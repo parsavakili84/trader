@@ -35,14 +35,11 @@ import {
   verifyOtp,
   verifyPassword,
   verifySignedSessionCookie,
-  getAdminApprovalPassword,
-  verifyAdminSecondPassword,
 } from "./authSecurity";
 import {
   AuthAndSyncStore,
   type PublicLoginRequest,
   type PublicUserRecord,
-  type StoredLoginRequest,
   type StoredUserRecord,
   type UserRole,
 } from "./authStore";
@@ -292,17 +289,13 @@ export function registerAuthAndSyncRoutes(
   const getMasterAdminConfig = async () => {
     const envUser = normalizeUsername(process.env.APP_ADMIN_USER?.trim() || "admin");
     const envPass = process.env.APP_ADMIN_PASS?.trim() || "";
-    const envApprovalPass = getAdminApprovalPassword();
     const masterConfigured = envPass.length >= PASSWORD_MIN_LENGTH;
-    const approvalPassConfigured = envApprovalPass.length >= 6;
     const claimedMaster = masterConfigured ? null : await store.getClaimedMasterAdmin();
     const needsMasterSetup = !masterConfigured && !claimedMaster;
     return {
       envUser,
       envPass,
-      envApprovalPass,
       masterConfigured,
-      approvalPassConfigured,
       claimedMaster,
       needsMasterSetup,
     };
@@ -329,7 +322,6 @@ export function registerAuthAndSyncRoutes(
       role: session ? session.user.role : null,
       masterConfigured: masterState.masterConfigured,
       needsMasterSetup: masterState.needsMasterSetup,
-      approvalPassConfigured: masterState.approvalPassConfigured,
       smtpStatus,
       storageBackend: storageState.storageBackend,
       storageNotice: storageState.storageNotice,
@@ -437,11 +429,14 @@ export function registerAuthAndSyncRoutes(
     const configuredAdminEmail =
       process.env.NOTIFY_EMAIL?.trim() || process.env.APP_ADMIN_EMAIL?.trim() || "";
     if (masterState.masterConfigured) {
-      if (cleanUser === masterState.envUser && plainPass === masterState.envPass) {
+      if (
+        cleanUser === masterState.envUser &&
+        constantTimeHexEqual(sha256Hex(plainPass), sha256Hex(masterState.envPass))
+      ) {
         matchedRole = "admin";
         matchedUserId = "master-env";
         matchedDisplayName = "Master Administrator";
-        matchedEmail = configuredAdminEmail;
+        matchedEmail = configuredAdminEmail || "admin@localhost";
       }
     } else if (masterState.claimedMaster) {
       if (
@@ -451,7 +446,7 @@ export function registerAuthAndSyncRoutes(
         matchedRole = "admin";
         matchedUserId = "master-claimed";
         matchedDisplayName = "Master Administrator";
-        matchedEmail = configuredAdminEmail;
+        matchedEmail = configuredAdminEmail || "admin@localhost";
       }
     }
 
@@ -468,16 +463,7 @@ export function registerAuthAndSyncRoutes(
       }
     }
 
-    if (matchedRole && matchedUserId && !matchedEmail) {
-      res.status(503).json({
-        ok: false,
-        code: "ADMIN_EMAIL_UNCONFIGURED",
-        error: "Admin notification email is not configured. Set APP_ADMIN_EMAIL or NOTIFY_EMAIL in server environment.",
-      });
-      return;
-    }
-
-    if (!matchedRole || !matchedUserId || !matchedEmail) {
+    if (!matchedRole || !matchedUserId) {
       const nextLock = recordFailedAttempt(existingLockout);
       await store.saveLockout(lockoutKey, nextLock);
       const nextRetry = getLockoutRetryAfterSeconds(nextLock);
@@ -504,7 +490,46 @@ export function registerAuthAndSyncRoutes(
     // Clear password failure lockout counter upon valid credentials
     await store.clearLockout(lockoutKey);
 
-    // Require Stage 2 (Admin Approval with Second Password + SMTP Email OTP)
+    // Admin signs in directly with primary password (no second password required)
+    if (matchedRole === "admin") {
+      pruneExpiredSessions(mem.sessions);
+      const sid = crypto.randomBytes(32).toString("hex");
+      const now = Date.now();
+      const sessionUser: SessionUser = {
+        userId: matchedUserId,
+        username: cleanUser,
+        email: matchedEmail || "admin@localhost",
+        displayName: matchedDisplayName || cleanUser,
+        role: "admin",
+      };
+      const session: ServerSessionRecord = {
+        sid,
+        user: sessionUser,
+        createdAtMs: now,
+        expiresAtMs: now + SESSION_TTL_MS,
+      };
+      mem.sessions.set(sid, session);
+      await store.saveSession(session);
+      issueSessionCookie(req, res, session);
+
+      res.json({
+        ok: true,
+        stage: "authenticated",
+        user: sessionUser,
+      });
+      return;
+    }
+
+    if (!matchedEmail) {
+      res.status(503).json({
+        ok: false,
+        code: "ADMIN_EMAIL_UNCONFIGURED",
+        error: "User email is missing for verification.",
+      });
+      return;
+    }
+
+    // Members require Admin Panel approval + SMTP Email OTP
     if (!isSmtpConfigured()) {
       res.status(503).json({
         ok: false,
@@ -543,17 +568,14 @@ export function registerAuthAndSyncRoutes(
       approveUrl,
     }).catch(() => {});
 
-    const isAdmin = matchedRole === "admin";
     res.json({
       ok: true,
       stage: "approval_pending",
       requestId: loginReq.requestId,
       username: cleanUser,
-      isAdminLogin: isAdmin,
+      isAdminLogin: false,
       emailMasked: maskEmail(matchedEmail),
-      message: isAdmin
-        ? "ایمیل تایید برای مدیر ارسال شد. لطفا رمز دوم مدیر را وارد فرمایید."
-        : "مشخصات مرحله اول تایید شد. در انتظار تایید مدیر با رمز دوم برای ارسال کد یکبارمصرف.",
+      message: "مشخصات مرحله اول تایید شد. در انتظار تایید مدیر در پنل مدیریت برای ارسال کد یکبارمصرف.",
     });
   });
 
@@ -669,145 +691,34 @@ export function registerAuthAndSyncRoutes(
     res.json({ ok: true, stage: "authenticated", user: sessionUser });
   });
 
-  // Interactive Approval Form for Admin Email Link
-  app.get("/api/auth/approve-magic/:requestId/:token", async (req: Request, res: Response) => {
-    const requestId = String(req.params.requestId || "");
-    const token = String(req.params.token || "");
-    const tokenHash = sha256Hex(token);
-    const pendingToken = mem.approvalTokens.get(tokenHash) ?? (await store.getApprovalToken(tokenHash));
-    if (!pendingToken || pendingToken.requestId !== requestId || pendingToken.expiresAtMs <= Date.now()) {
-      res.status(400).send(renderApprovalHtmlPage({ error: "لینک تایید منقضی شده یا نامعتبر است. (Approval link expired or invalid.)" }));
-      return;
-    }
-
-    const loginReq = await store.getLoginRequest(requestId);
-    if (!loginReq || loginReq.completed || loginReq.rejected) {
-      res.status(400).send(renderApprovalHtmlPage({ error: "این درخواست قبلاً پردازش شده یا لغو گردیده است. (Request already completed or rejected.)" }));
-      return;
-    }
-
-    if (loginReq.approved) {
-      res.send(renderApprovalHtmlPage({
-        success: `این درخواست قبلاً تایید شده و کد یکبارمصرف به ایمیل ${escapeHtml(loginReq.email)} ارسال گردیده است.`,
-        loginReq,
-      }));
-      return;
-    }
-
-    res.send(renderApprovalHtmlPage({
-      loginReq,
-      token,
-      requestId,
-    }));
-  });
-
-  // Alias /approve for clean URLs
-  app.get("/approve", async (req: Request, res: Response) => {
-    const requestId = String(req.query.requestId || "");
-    const token = String(req.query.token || "");
-    if (!requestId) {
-      res.status(400).send(renderApprovalHtmlPage({ error: "شناسه درخواست مشخص نشده است." }));
-      return;
-    }
-    const loginReq = await store.getLoginRequest(requestId);
-    if (!loginReq) {
-      res.status(404).send(renderApprovalHtmlPage({ error: "درخواست ورود یافت نشد." }));
-      return;
-    }
-    res.send(renderApprovalHtmlPage({ loginReq, token, requestId }));
-  });
-
-  // Verify Admin Second Password and dispatch OTP (with brute-force lockout)
-  app.post(
-    "/api/auth/approve-with-second-password",
-    requireCsrfOrigin,
-    async (req: Request, res: Response) => {
-    const approveLockKey = `apv_${getClientLockoutKey(req, mem.sessionSecret)}`;
-    const existingApproveLock = await store.getLockout(approveLockKey);
-    const approveRetryAfter = getLockoutRetryAfterSeconds(existingApproveLock);
-    const isJson = req.headers["content-type"]?.includes("application/json") || req.xhr;
-    if (approveRetryAfter > 0) {
-      res.setHeader("Retry-After", String(approveRetryAfter));
-      const err = `Too many failed approval attempts. Try again in ${approveRetryAfter}s.`;
-      if (isJson) return res.status(429).json({ ok: false, code: "LOCKED_OUT", retryAfterSec: approveRetryAfter, error: err });
-      return res.status(429).send(renderApprovalHtmlPage({ error: err }));
-    }
-
-    const body = (req.body || {}) as {
-      requestId?: unknown;
-      token?: unknown;
-      secondPassword?: unknown;
-    };
-    const requestId = String(body.requestId || "").trim();
-    const token = String(body.token || "").trim();
-    const secondPassword = String(body.secondPassword || "").trim();
-
-    if (!requestId || !secondPassword) {
-      const err = "شناسه درخواست و رمز دوم الزامی است. (Request ID and Second Password are required.)";
-      if (isJson) return res.status(400).json({ ok: false, error: err });
-      return res.status(400).send(renderApprovalHtmlPage({ error: err, requestId, token }));
-    }
-
-    // Token check if supplied from email link (checked against durable store as well as RAM)
-    const tokenHash = token ? sha256Hex(token) : "";
-    if (token) {
-      const pendingToken = mem.approvalTokens.get(tokenHash) ?? (await store.getApprovalToken(tokenHash));
-      if (!pendingToken || pendingToken.requestId !== requestId || pendingToken.expiresAtMs <= Date.now()) {
-        const err = "لینک تایید منقضی شده یا نامعتبر است. (Approval token expired or invalid.)";
-        if (isJson) return res.status(400).json({ ok: false, error: err });
-        return res.status(400).send(renderApprovalHtmlPage({ error: err, requestId }));
-      }
-    }
-
-    const loginReq = await store.getLoginRequest(requestId);
-    if (!loginReq || loginReq.completed || loginReq.rejected) {
-      const err = "درخواست ورود یافت نشد یا قبلاً پردازش شده است.";
-      if (isJson) return res.status(400).json({ ok: false, error: err });
-      return res.status(400).send(renderApprovalHtmlPage({ error: err, requestId }));
-    }
-
-    // Verify Admin Second Password (different from first password)
-    const verifyRes = verifyAdminSecondPassword({ candidate: secondPassword });
-    if (!verifyRes.valid) {
-      const nextLock = recordFailedAttempt(existingApproveLock);
-      await store.saveLockout(approveLockKey, nextLock);
-      const err = verifyRes.error || "رمز دوم مدیر نادرست است.";
-      if (isJson) return res.status(401).json({ ok: false, error: err });
-      return res.status(401).send(renderApprovalHtmlPage({ error: err, loginReq, requestId, token }));
-    }
-
-    await store.clearLockout(approveLockKey);
-    if (token) {
-      mem.approvalTokens.delete(tokenHash);
-      await store.deleteApprovalToken(tokenHash).catch(() => {});
-    }
-
-    const otpCode = generateOtpCode();
-    await store.approveLoginRequest(requestId, otpCode, OTP_TTL_MS);
-
-    const emailRes = await sendUserOtpEmail({
-      toEmail: loginReq.email,
-      username: loginReq.username,
-      otpCode,
-      expiresMinutes: 10,
+  // Redirect legacy email approval links directly to the Admin Panel
+  const redirectToAdminApprovals = (req: Request, res: Response, rawRequestId: string) => {
+    const safeRequestId = /^[a-zA-Z0-9_-]{4,120}$/.test(rawRequestId) ? rawRequestId : "";
+    const publicSiteOrigin = resolvePublicSiteOrigin({
+      publicSiteUrl: process.env.PUBLIC_SITE_URL,
+      renderExternalUrl: process.env.RENDER_EXTERNAL_URL,
+      appUrl: process.env.APP_URL,
     });
+    const target = safeRequestId
+      ? `${publicSiteOrigin}/?adminPanel=approvals&requestId=${encodeURIComponent(safeRequestId)}`
+      : `${publicSiteOrigin}/?adminPanel=approvals`;
+    res.redirect(302, target);
+  };
 
-    const successMsg = `درخواست ورود ${loginReq.username} با موفقیت تایید شد! کد یکبارمصرف به ایمیل ${loginReq.email} ارسال گردید.`;
+  app.get("/api/auth/approve-magic/:requestId/:token", (req: Request, res: Response) => {
+    redirectToAdminApprovals(req, res, String(req.params.requestId || ""));
+  });
 
-    if (isJson) {
-      return res.json({
-        ok: true,
-        requestId,
-        otpDispatched: emailRes.ok,
-        emailError: emailRes.error,
-        message: successMsg,
-      });
-    }
+  app.get("/approve", (req: Request, res: Response) => {
+    redirectToAdminApprovals(req, res, String(req.query.requestId || ""));
+  });
 
-    return res.send(renderApprovalHtmlPage({
-      success: successMsg,
-      loginReq,
-    }));
+  // Legacy second-password approval endpoint removed — approvals now happen directly in the authenticated Admin Panel
+  app.post("/api/auth/approve-with-second-password", requireCsrfOrigin, (_req: Request, res: Response) => {
+    res.status(410).json({
+      ok: false,
+      error: "تایید با رمز دوم حذف شده است. لطفاً وارد پنل ادمین شده و درخواست را مستقیماً تایید کنید.",
+    });
   });
 
   app.post("/api/auth/logout", requireCsrfOrigin, async (req: Request, res: Response) => {
@@ -938,28 +849,6 @@ export function registerAuthAndSyncRoutes(
 
   app.post("/api/admin/pending-logins/:requestId/approve", requireCsrfOrigin, requireAdmin, async (req: Request, res: Response) => {
     const requestId = String(req.params.requestId || "");
-    const body = req.body as { secondPassword?: unknown } | null;
-    const secondPassword = String(body?.secondPassword || "").trim();
-
-    if (!secondPassword) {
-      res.status(400).json({
-        ok: false,
-        code: "SECOND_PASSWORD_REQUIRED",
-        error: "لطفا رمز دوم مدیر را جهت تایید وارد فرمایید. (Admin second password is required.)",
-      });
-      return;
-    }
-
-    const verifyRes = verifyAdminSecondPassword({ candidate: secondPassword });
-    if (!verifyRes.valid) {
-      res.status(401).json({
-        ok: false,
-        code: "INVALID_SECOND_PASSWORD",
-        error: verifyRes.error || "رمز دوم مدیر نادرست است یا با رمز اول یکسان است.",
-      });
-      return;
-    }
-
     const loginReq = await store.getLoginRequest(requestId);
     if (!loginReq) {
       res.status(404).json({ ok: false, error: "Login request not found." });
@@ -1237,206 +1126,5 @@ export function registerAuthAndSyncRoutes(
   };
 }
 
-function escapeHtml(val: string): string {
-  return String(val)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
 
-function renderApprovalHtmlPage(params: {
-  loginReq?: StoredLoginRequest | null;
-  requestId?: string;
-  token?: string;
-  error?: string;
-  success?: string;
-}): string {
-  const req = params.loginReq;
-  return `<!DOCTYPE html>
-<html dir="rtl" lang="fa">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Market Radar — تایید ورود با رمز دوم مدیر</title>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      padding: 24px;
-      background: #0B0F17;
-      color: #E2E8F0;
-      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .card {
-      max-width: 480px;
-      width: 100%;
-      background: #131A26;
-      border: 1px solid #1E293B;
-      border-radius: 14px;
-      padding: 32px 28px;
-      box-shadow: 0 20px 40px rgba(0,0,0,0.5);
-    }
-    .badge {
-      display: inline-block;
-      padding: 4px 10px;
-      background: #1E293B;
-      color: #F59E0B;
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 1px;
-      border-radius: 6px;
-      margin-bottom: 12px;
-      text-transform: uppercase;
-    }
-    h1 {
-      margin: 0 0 8px;
-      font-size: 20px;
-      color: #F8FAFC;
-    }
-    p.desc {
-      margin: 0 0 20px;
-      font-size: 13px;
-      color: #94A3B8;
-      line-height: 1.6;
-    }
-    .meta-box {
-      background: #0B0F17;
-      border: 1px solid #334155;
-      border-radius: 8px;
-      padding: 14px 16px;
-      margin-bottom: 20px;
-      font-size: 13px;
-    }
-    .meta-row {
-      display: flex;
-      justify-content: space-between;
-      margin: 6px 0;
-    }
-    .meta-label { color: #64748B; }
-    .meta-val { color: #CBD5E1; font-weight: 600; font-family: monospace; }
-    .input-group {
-      margin-bottom: 20px;
-      text-align: right;
-    }
-    label {
-      display: block;
-      font-size: 12px;
-      font-weight: 600;
-      color: #CBD5E1;
-      margin-bottom: 8px;
-    }
-    input[type="password"] {
-      width: 100%;
-      padding: 12px 14px;
-      background: #0B0F17;
-      border: 1px solid #334155;
-      border-radius: 8px;
-      color: #F8FAFC;
-      font-size: 14px;
-      outline: none;
-      transition: border-color 0.15s;
-    }
-    input[type="password"]:focus {
-      border-color: #3B82F6;
-    }
-    .btn-submit {
-      width: 100%;
-      padding: 13px;
-      background: #10B981;
-      color: #0B0F17;
-      font-size: 14px;
-      font-weight: 700;
-      border: none;
-      border-radius: 8px;
-      cursor: pointer;
-      transition: background 0.15s;
-    }
-    .btn-submit:hover {
-      background: #059669;
-    }
-    .alert-error {
-      background: rgba(239, 68, 68, 0.12);
-      border: 1px solid #EF4444;
-      color: #FCA5A5;
-      border-radius: 8px;
-      padding: 12px;
-      font-size: 13px;
-      margin-bottom: 20px;
-      line-height: 1.5;
-    }
-    .alert-success {
-      background: rgba(16, 185, 129, 0.12);
-      border: 1px solid #10B981;
-      color: #6EE7B7;
-      border-radius: 8px;
-      padding: 14px;
-      font-size: 13px;
-      margin-bottom: 20px;
-      line-height: 1.5;
-    }
-    .helper {
-      font-size: 11px;
-      color: #64748B;
-      margin-top: 6px;
-    }
-    .footer-note {
-      text-align: center;
-      margin-top: 24px;
-      font-size: 11px;
-      color: #475569;
-    }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="badge">Market Radar · Security Vault</div>
-    <h1>تایید ورود با رمز دوم مدیر</h1>
-    <p class="desc">جهت تایید نهایی درخواست ورود و ارسال کد یکبارمصرف (OTP) به ایمیل، رمز دوم مدیر الزامی است.</p>
-
-    ${params.error ? `<div class="alert-error">${escapeHtml(params.error)}</div>` : ""}
-    ${params.success ? `<div class="alert-success">${escapeHtml(params.success)}</div>` : ""}
-
-    ${
-      req
-        ? `<div class="meta-box">
-            <div class="meta-row"><span class="meta-label">نام کاربری:</span><span class="meta-val">${escapeHtml(req.username)}</span></div>
-            <div class="meta-row"><span class="meta-label">ایمیل مقصد:</span><span class="meta-val">${escapeHtml(req.email)}</span></div>
-            <div class="meta-row"><span class="meta-label">آدرس IP:</span><span class="meta-val">${escapeHtml(req.ip)}</span></div>
-            <div class="meta-row"><span class="meta-label">شناسه درخواست:</span><span class="meta-val">${escapeHtml(req.requestId.slice(0, 16))}...</span></div>
-          </div>`
-        : ""
-    }
-
-    ${
-      !params.success && (params.requestId || req?.requestId)
-        ? `<form method="POST" action="/api/auth/approve-with-second-password">
-            <input type="hidden" name="requestId" value="${escapeHtml(params.requestId || req?.requestId || "")}" />
-            <input type="hidden" name="token" value="${escapeHtml(params.token || "")}" />
-            <div class="input-group">
-              <label for="secondPassword">رمز دوم مدیر (متفاوت از رمز اول ورود):</label>
-              <input type="password" id="secondPassword" name="secondPassword" placeholder="رمز دوم مدیر را وارد کنید..." required autofocus />
-              <div class="helper">این رمز در متغیر APP_ADMIN_APPROVAL_PASS تعریف شده و با رمز اول متفاوت است.</div>
-            </div>
-            <button type="submit" class="btn-submit">تایید و ارسال کد یکبارمصرف (OTP)</button>
-          </form>`
-        : ""
-    }
-
-    <div style="text-align:center;margin-top:16px;">
-      <a href="${escapeHtml(`${resolvePublicSiteOrigin()}/?adminPanel=approvals${params.requestId || req?.requestId ? `&requestId=${encodeURIComponent(params.requestId || req?.requestId || "")}` : ""}`)}" style="color:#F59E0B;font-size:12px;text-decoration:none;">
-        باز کردن پنل مدیریت در سایت اصلی / Open Admin Panel
-      </a>
-    </div>
-
-    <div class="footer-note">Market Radar Strictly Read-Only Terminal · SMTP 2FA Gate</div>
-  </div>
-</body>
-</html>`;
-}
 

@@ -20,7 +20,6 @@ import {
   fetchLoginStatus,
   loginWithCredentials,
   verifyLoginOtp,
-  approveWithSecondPassword,
   type AuthSessionState,
 } from "../lib/authApi";
 import type { CustomThemePalette, ThemeId } from "../lib/theme";
@@ -70,9 +69,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [stage, setStage] = useState<"credentials" | "pending_approval" | "enter_otp">("credentials");
   const [currentRequestId, setCurrentRequestId] = useState<string | null>(null);
   const [maskedEmail, setMaskedEmail] = useState<string>("");
-  const [isAdminLogin, setIsAdminLogin] = useState(false);
-  const [adminSecondPassInput, setAdminSecondPassInput] = useState("");
-  const [submittingSecondPass, setSubmittingSecondPass] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [remainingAttempts, setRemainingAttempts] = useState<number | null>(null);
@@ -201,34 +197,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         return;
       }
 
-      // If member or admin requiring Stage 2 Admin approval
+      // If member requiring Stage 2 Admin Panel approval
       if (res.stage === "approval_pending" && res.requestId) {
         setCurrentRequestId(res.requestId);
         setMaskedEmail(res.emailMasked || "");
-        setIsAdminLogin(Boolean(res.isAdminLogin));
-        setAdminSecondPassInput("");
         setStage("pending_approval");
       }
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const handleSecondPasswordSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!currentRequestId || !adminSecondPassInput.trim()) return;
-    setError(null);
-    setSubmittingSecondPass(true);
-    try {
-      const res = await approveWithSecondPassword(currentRequestId, adminSecondPassInput.trim());
-      if (res.ok) {
-        setStage("enter_otp");
-        setAdminSecondPassInput("");
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : isFa ? "رمز دوم نادرست است." : "Invalid second password.");
-    } finally {
-      setSubmittingSecondPass(false);
     }
   };
 
@@ -264,8 +240,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     setStage("credentials");
     setCurrentRequestId(null);
     setOtpCode("");
-    setIsAdminLogin(false);
-    setAdminSecondPassInput("");
     setError(null);
   };
 
@@ -599,56 +573,17 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
               <div className="space-y-1.5">
                 <h3 className="text-sm font-semibold text-rm-ink">
-                  {isAdminLogin
-                    ? isFa
-                      ? "تایید ورود مدیر با رمز دوم"
-                      : "Admin Approval via Second Password"
-                    : isFa
-                      ? "در انتظار تایید مدیر سامانه"
-                      : "Awaiting Administrator Approval"}
+                  {isFa ? "در انتظار تایید مدیر سامانه" : "Awaiting Administrator Approval"}
                 </h3>
                 <p className="text-xs text-rm-body leading-relaxed">
                   {isFa
-                    ? "رمز اول ورود تایید شد. اعلان تایید به ایمیل مدیر ارسال گردید؛ کد ۶ رقمی دسترسی پس از تایید با رمز دوم به ایمیل زیر ارسال می‌شود:"
-                    : "Primary password verified. Approval notice sent to admin; a 6-digit access code will be emailed upon second password approval to:"}
+                    ? "مشخصات ورود تایید شد. اعلان تایید به ایمیل مدیر ارسال گردید؛ پس از تایید مدیر در پنل مدیریت، کد ۶ رقمی دسترسی به ایمیل زیر ارسال می‌شود:"
+                    : "Credentials verified. An approval request was sent to the administrator; once approved in the Admin Panel, a 6-digit access code will be emailed to:"}
                 </p>
                 <div dir="ltr" className="font-mono text-xs font-semibold text-rm-accent pt-1">
                   {maskedEmail}
                 </div>
               </div>
-
-              {/* Direct Second Password Entry Form for Admin */}
-              <form
-                onSubmit={handleSecondPasswordSubmit}
-                className="rounded-lg border border-rm-accent/35 bg-rm-input p-3 text-start space-y-2 mt-2"
-              >
-                <label className="block text-xs font-semibold text-rm-accent">
-                  {isFa ? "ورود با رمز دوم مدیر (متفاوت از رمز اول):" : "Enter Admin Second Password (different from 1st):"}
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="password"
-                    value={adminSecondPassInput}
-                    onChange={(e) => setAdminSecondPassInput(e.target.value)}
-                    placeholder={isFa ? "رمز دوم مدیر..." : "Admin Second Password..."}
-                    required
-                    className="flex-1 rounded border border-rm-border bg-rm-surface px-3 py-1.5 text-xs text-rm-ink placeholder:text-rm-subtle focus:border-rm-accent focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={submittingSecondPass || !adminSecondPassInput.trim()}
-                    className="inline-flex items-center gap-1 rounded bg-rm-accent hover:bg-rm-accent-hover px-3 py-1.5 text-xs font-semibold text-rm-accent-contrast disabled:opacity-50"
-                  >
-                    {submittingSecondPass && <Loader2 className="h-3 w-3 animate-spin" />}
-                    <span>{isFa ? "ارسال کد OTP" : "Send OTP"}</span>
-                  </button>
-                </div>
-                <p className="text-[10.5px] text-rm-muted">
-                  {isFa
-                    ? "می‌توانید رمز دوم را همین‌جا وارد کرده یا روی لینک ارسال‌شده در ایمیل کلیک نمایید."
-                    : "You can enter the second password here or click the link sent to your email."}
-                </p>
-              </form>
 
               <div className="rounded-lg border border-rm-border bg-rm-input p-2.5 text-[11px] text-rm-muted flex items-center justify-center gap-2">
                 <Loader2 className="h-3 w-3 animate-spin text-rm-accent" />

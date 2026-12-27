@@ -241,7 +241,7 @@ export async function sendAdminLoginNotice(params: {
   <div style="max-width:540px;margin:0 auto;background:#131A26;border:1px solid #1E293B;border-radius:12px;padding:28px;">
     <h2 style="margin:0 0 16px;color:#F59E0B;font-size:20px;">Market Radar — تایید ورود در پنل ادمین</h2>
     <p style="font-size:14px;color:#94A3B8;margin:0 0 20px;line-height:1.6;">
-      یک درخواست ورود مرحله اول (نام کاربری و رمز عبور) را گذرانده و در انتظار <strong>تایید در بخش ادمین با رمز دوم مدیر</strong> برای ارسال کد یکبارمصرف است.
+      یک درخواست ورود مرحله اول (نام کاربری و رمز عبور) را گذرانده و در انتظار <strong>تایید شما در پنل ادمین</strong> برای ارسال کد یکبارمصرف است.
     </p>
     <div style="background:#0B0F17;border:1px solid #334155;border-radius:8px;padding:16px;margin:0 0 24px;font-size:13px;">
       <p style="margin:4px 0;"><strong style="color:#CBD5E1;">نام کاربری / Username:</strong> ${escapeHtml(params.username)}</p>
@@ -250,7 +250,7 @@ export async function sendAdminLoginNotice(params: {
       <p style="margin:4px 0;"><strong style="color:#CBD5E1;">شناسه درخواست / Request ID:</strong> <code style="color:#F59E0B;">${escapeHtml(params.requestId)}</code></p>
     </div>
     <div style="background:#1E293B;border-left:4px solid #F59E0B;border-radius:4px;padding:12px;margin:0 0 24px;font-size:12px;color:#CBD5E1;">
-      <strong>نکته امنیتی:</strong> با کلیک روی دکمه زیر، به بخش مدیریت کاربران و تایید ورود در سایت اصلی هدایت می‌شوید تا با رمز دوم مدیر درخواست را تایید یا رد کنید.
+      <strong>راهنما:</strong> با کلیک روی دکمه زیر وارد بخش مدیریت کاربران در سایت اصلی می‌شوید و می‌توانید با یک کلیک درخواست را تایید یا رد کنید.
     </div>
     ${
       safeApproveUrl

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   Users,
   UserPlus,
@@ -69,12 +69,6 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
   const [resetPassUserId, setResetPassUserId] = useState<string | null>(null);
   const [newResetPassword, setNewResetPassword] = useState("");
 
-  // Second password approval modal states
-  const [approvingReq, setApprovingReq] = useState<PendingLoginItem | null>(null);
-  const [adminSecondPassword, setAdminSecondPassword] = useState("");
-  const [approvingSubmitting, setApprovingSubmitting] = useState(false);
-  const autoSelectedReqRef = useRef<string | null>(null);
-
   const refreshData = useCallback(async () => {
     try {
       const [uRes, pRes] = await Promise.all([listAdminUsers(), listPendingLogins()]);
@@ -103,19 +97,6 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     }, 5000);
     return () => window.clearInterval(id);
   }, [refreshData]);
-
-  // Auto-focus and open second-password approval box when navigated from an admin email link
-  useEffect(() => {
-    if (!highlightRequestId || loading) return;
-    if (autoSelectedReqRef.current === highlightRequestId) return;
-    const matched = pendingLogins.find((p) => p.requestId === highlightRequestId);
-    if (matched) {
-      autoSelectedReqRef.current = highlightRequestId;
-      setApprovingReq(matched);
-      setAdminSecondPassword("");
-      setError(null);
-    }
-  }, [highlightRequestId, pendingLogins, loading]);
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -147,39 +128,26 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     }
   };
 
-  const handleStartApprove = (req: PendingLoginItem) => {
+  const handleApproveLogin = async (req: PendingLoginItem) => {
     setError(null);
-    setApprovingReq(req);
-    setAdminSecondPassword("");
-  };
-
-  const handleConfirmApprove = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!approvingReq) return;
-    if (!adminSecondPassword) {
-      setError(isFa ? "لطفا رمز دوم مدیر را وارد نمایید." : "Please enter the Admin Second Password.");
-      return;
-    }
-    setApprovingSubmitting(true);
-    setError(null);
+    setActionSuccess(null);
+    setProcessingId(req.requestId);
     try {
-      const res = await approvePendingLogin(approvingReq.requestId, adminSecondPassword);
+      const res = await approvePendingLogin(req.requestId);
       if (res.otpDispatched) {
         setActionSuccess(
           isFa
-            ? `ورود ${approvingReq.username} با رمز دوم تایید شد و کد ۶ رقمی به ${approvingReq.email} ارسال گردید.`
-            : `Approved ${approvingReq.username} with Second Password; access code sent to ${approvingReq.email}.`
+            ? `ورود ${req.username} تایید شد و کد ۶ رقمی به ${req.email} ارسال گردید.`
+            : `Approved ${req.username}; 6-digit access code sent to ${req.email}.`
         );
       } else {
         setError(res.emailError || (isFa ? "تایید شد اما ارسال ایمیل ناموفق بود." : "Approved, but email delivery failed."));
       }
-      setPendingLogins((prev) => prev.filter((p) => p.requestId !== approvingReq.requestId));
-      setApprovingReq(null);
-      setAdminSecondPassword("");
+      setPendingLogins((prev) => prev.filter((p) => p.requestId !== req.requestId));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to approve login request.");
     } finally {
-      setApprovingSubmitting(false);
+      setProcessingId(null);
     }
   };
 
@@ -378,11 +346,15 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
                     <button
                       type="button"
                       disabled={processingId === req.requestId}
-                      onClick={() => handleStartApprove(req)}
+                      onClick={() => void handleApproveLogin(req)}
                       className="inline-flex items-center gap-1.5 rounded border border-rm-jade/60 bg-rm-jade/20 hover:bg-rm-jade/30 px-3 py-1.5 text-xs font-semibold text-rm-jade-ink disabled:opacity-50 transition-colors"
                     >
-                      <Check className="h-3.5 w-3.5" />
-                      <span>{isFa ? "تایید با رمز دوم" : "Approve with 2nd Pass"}</span>
+                      {processingId === req.requestId ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Check className="h-3.5 w-3.5" />
+                      )}
+                      <span>{isFa ? "تایید ورود" : "Approve"}</span>
                     </button>
 
                     <button
@@ -399,65 +371,6 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
               );
             })}
           </div>
-        )}
-
-        {/* Modal Prompt to Enter Admin Second Password */}
-        {approvingReq && (
-          <form
-            onSubmit={handleConfirmApprove}
-            className="rounded-md border border-rm-jade/50 bg-rm-header p-3 space-y-2.5 mt-2"
-          >
-            <div className="flex items-center justify-between text-xs text-rm-jade-ink font-semibold">
-              <span className="flex items-center gap-1.5">
-                <KeyRound className="h-4 w-4" />
-                {isFa
-                  ? `تایید ورود ${approvingReq.username} با رمز دوم مدیر`
-                  : `Confirm Login for ${approvingReq.username} with Second Password`}
-              </span>
-              <button
-                type="button"
-                onClick={() => setApprovingReq(null)}
-                className="text-rm-subtle hover:text-rm-ink"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="text-[11px] text-rm-muted leading-relaxed">
-              {isFa
-                ? "جهت تایید نهایی و صدور کد یکبارمصرف به ایمیل کاربر، رمز دوم مدیر (متفاوت با رمز اول) را وارد فرمایید:"
-                : "To confirm and send the OTP to the user, enter the Admin Second Password (different from primary password):"}
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="password"
-                value={adminSecondPassword}
-                onChange={(e) => setAdminSecondPassword(e.target.value)}
-                placeholder={isFa ? "رمز دوم مدیر را وارد نمایید..." : "Enter Admin Second Password..."}
-                required
-                autoFocus
-                className="flex-1 min-w-[200px] rounded border border-rm-border bg-rm-canvas px-3 py-1.5 text-xs text-rm-ink placeholder:text-rm-subtle focus:border-rm-jade focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={approvingSubmitting || !adminSecondPassword}
-                className="inline-flex items-center gap-1 rounded border border-rm-jade/60 bg-rm-jade/20 hover:bg-rm-jade/30 px-3 py-1.5 text-xs font-semibold text-rm-jade-ink disabled:opacity-50 transition-colors"
-              >
-                {approvingSubmitting ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Check className="h-3.5 w-3.5" />
-                )}
-                <span>{isFa ? "تایید قطعی و ارسال OTP" : "Confirm & Send OTP"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setApprovingReq(null)}
-                className="rounded border border-rm-border bg-rm-surface px-2.5 py-1.5 text-xs text-rm-muted hover:bg-rm-elevated"
-              >
-                {isFa ? "انصراف" : "Cancel"}
-              </button>
-            </div>
-          </form>
         )}
       </div>
 

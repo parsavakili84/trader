@@ -12,8 +12,10 @@ import {
 } from "./arenaNeuralNet";
 import {
   AAT_ARENA_AGENT_ID,
+  APEX_FEARLESS_AGENT_ID,
   DEFAULT_ARENA_GENOMES,
   FVG_ARENA_AGENT_ID,
+  MIRZA_ARENA_AGENT_ID,
   TradingArenaEngine,
   classifyCorrelationGroup,
   computeArenaReward,
@@ -24,8 +26,22 @@ import {
   effectiveExposureSign,
   sanitizeArenaConfig,
 } from "./arenaEngine";
+import {
+  MAX_MISTAKE_MEMORY_ENTRIES,
+  buildMistakePatternKey,
+  evaluateMistakeMemoryGuard,
+  recordMistakeMemoryOutcome,
+} from "./apexFearlessStrategy";
 import { evaluatePureFvgStrategy, scanPureFvgZones } from "./fvgBotStrategy";
-import { DEFAULT_ARENA_CONFIG } from "./arenaTypes";
+import {
+  ARENA_PROFILES,
+  ARENA_PROFILE_IDS,
+  DEFAULT_ARENA_CONFIG,
+  getDefaultConfigForProfile,
+  normalizeArenaProfileId,
+} from "./arenaTypes";
+import { ArenaStore } from "../../server/arena/arenaStore";
+import { ArenaService } from "../../server/arena/arenaService";
 import type { OhlcBar } from "./types";
 
 function makeDeterministicSeq(seedOffset = 0): Float32Array {
@@ -337,7 +353,7 @@ test("TradingArenaEngine runs live ticks, warm start, evolution, and persistence
     storageNotice: null,
     isTickRunning: false,
   });
-  assert.equal(beforePayload.agents.length, 6);
+  assert.equal(beforePayload.agents.length, 8);
   for (const ag of beforePayload.agents) {
     assert.ok(Number.isFinite(ag.equityUsd) && ag.equityUsd >= 0);
     assert.ok(Number.isFinite(ag.fitnessScore));
@@ -369,7 +385,7 @@ test("TradingArenaEngine runs live ticks, warm start, evolution, and persistence
     isTickRunning: false,
   });
   assert.equal(afterPayload.generation, 2);
-  assert.equal(afterPayload.agents.length, 6);
+  assert.equal(afterPayload.agents.length, 8);
   assert.equal(afterPayload.config.initialCapitalUsd, 10000);
   assert.ok(afterPayload.generationHistory.length >= 1);
   assert.ok(Array.isArray(afterPayload.recentEvents));
@@ -592,7 +608,7 @@ test("Calibrated AAT System competes as 5th Arena contender (1x spot-long, immun
     storageNotice: null,
     isTickRunning: false,
   });
-  assert.equal(payloadInit.agents.length, 6);
+  assert.equal(payloadInit.agents.length, 8);
   const aatAgentInit = payloadInit.agents.find((a) => a.id === AAT_ARENA_AGENT_ID);
   assert.ok(aatAgentInit, "Calibrated AAT agent must be present in default arena agents");
   assert.equal(aatAgentInit.genome.styleTag, "AAT_SYSTEM");
@@ -662,9 +678,11 @@ test("Calibrated AAT System competes as 5th Arena contender (1x spot-long, immun
     storageNotice: null,
     isTickRunning: false,
   });
-  assert.equal(migratedPayload.agents.length, 6, "Legacy 4-agent snapshot must hydrate AAT and FVG contenders seamlessly");
+  assert.equal(migratedPayload.agents.length, 8, "Legacy snapshot must hydrate AAT, FVG, Mirza OB, and Apex Fearless contenders seamlessly");
   assert.ok(migratedPayload.agents.some((a) => a.id === AAT_ARENA_AGENT_ID));
   assert.ok(migratedPayload.agents.some((a) => a.id === FVG_ARENA_AGENT_ID));
+  assert.ok(migratedPayload.agents.some((a) => a.id === MIRZA_ARENA_AGENT_ID));
+  assert.ok(migratedPayload.agents.some((a) => a.id === APEX_FEARLESS_AGENT_ID));
 });
 
 test("Pure FVG Strategy detects 3-candle Bullish/Bearish FVGs causally and triggers retest LONG/SHORT & invalidation CLOSE", () => {
@@ -803,6 +821,387 @@ test("FVG Pure Sniper competes as 6th Arena contender, populates fvgTelemetry, s
     "Legacy 5-agent snapshot must hydrate FVG Pure Sniper cleanly"
   );
 });
+
+test("Mirza OB Sniper competes as 7th Arena contender, stays immune to RL mutation, and migrates legacy 6-agent snapshots", () => {
+  const engine = new TradingArenaEngine(
+    {
+      initialCapitalUsd: 10000,
+      maxLeverage: 3,
+      symbols: ["XAUUSD"],
+    },
+    "gold"
+  );
+
+  const goldBars = makeRealisticBars(120, 2900, 0.0005);
+  engine.processLiveTick({
+    feeds: [{ symbol: "XAUUSD", executionSymbol: "XAUUSD", venueUsed: "yahoo", bars: goldBars }],
+    skipped: [],
+  });
+
+  const payload = engine.toApiPayload({
+    storageBackend: "local-fallback",
+    storageNotice: null,
+    isTickRunning: false,
+  });
+  assert.equal(payload.profileId, "gold");
+  assert.equal(payload.agents.length, 8);
+
+  const mirzaAgent = payload.agents.find((a) => a.id === MIRZA_ARENA_AGENT_ID)!;
+  assert.ok(mirzaAgent, "Mirza OB Sniper must exist as 7th Arena contender");
+  assert.equal(mirzaAgent.genome.styleTag, "MIRZA_OB");
+  assert.ok(mirzaAgent.lastInspection !== null, "Mirza OB Sniper must record lastInspection on live tick");
+  assert.equal(mirzaAgent.lastInspection?.lastSymbol, "XAUUSD");
+  assert.equal(mirzaAgent.trainMetrics.stepsTotal, 0, "Mirza OB Sniper must not accumulate RL steps");
+
+  // Immune to RL genetic mutation on evolution
+  engine.evolveGeneration("MANUAL_EVOLVE");
+  const afterEvo = engine.toApiPayload({
+    storageBackend: "local-fallback",
+    storageNotice: null,
+    isTickRunning: false,
+  });
+  const mirzaAfterEvo = afterEvo.agents.find((a) => a.id === MIRZA_ARENA_AGENT_ID)!;
+  assert.equal(mirzaAfterEvo.genome.styleTag, "MIRZA_OB");
+  assert.equal(mirzaAfterEvo.trainMetrics.stepsTotal, 0);
+
+  // Legacy 6-agent snapshot (without Mirza) hydrates seamlessly to 8 agents
+  const exported = engine.exportForPersistence();
+  const legacy6 = {
+    ...exported,
+    agents: exported.agents.filter((a) => a.id !== MIRZA_ARENA_AGENT_ID),
+  };
+  const migrated = new TradingArenaEngine(undefined, "gold");
+  migrated.hydrateFromPersistence(legacy6);
+  const migratedPayload = migrated.toApiPayload({
+    storageBackend: "firestore",
+    storageNotice: null,
+    isTickRunning: false,
+  });
+  assert.equal(migratedPayload.agents.length, 8);
+  assert.ok(migratedPayload.agents.some((a) => a.id === MIRZA_ARENA_AGENT_ID));
+  assert.ok(migratedPayload.agents.some((a) => a.id === APEX_FEARLESS_AGENT_ID));
+});
+
+test("Multi-profile Arena strictly isolates Gold, Crypto, and Forex symbols, storage docs, and service runtimes", async () => {
+  // 1. Profile metadata & normalization checks
+  assert.deepEqual([...ARENA_PROFILE_IDS], ["gold", "crypto", "forex"]);
+  assert.equal(normalizeArenaProfileId("CRYPTO"), "crypto");
+  assert.equal(normalizeArenaProfileId("forex"), "forex");
+  assert.equal(normalizeArenaProfileId("unknown-market"), "gold");
+
+  const goldCfg = getDefaultConfigForProfile("gold");
+  const cryptoCfg = getDefaultConfigForProfile("crypto");
+  const forexCfg = getDefaultConfigForProfile("forex");
+  assert.ok(goldCfg.symbols.every((s) => ARENA_PROFILES.gold.allowedSymbols.includes(s)));
+  assert.ok(cryptoCfg.symbols.every((s) => ARENA_PROFILES.crypto.allowedSymbols.includes(s)));
+  assert.ok(forexCfg.symbols.every((s) => ARENA_PROFILES.forex.allowedSymbols.includes(s)));
+  assert.ok(!goldCfg.symbols.some((s) => cryptoCfg.symbols.includes(s)));
+  assert.ok(!cryptoCfg.symbols.some((s) => forexCfg.symbols.includes(s)));
+
+  // 2. In-memory MlPersistenceAdapter verifies isolated doc keys per profile
+  const memDocs = new Map<string, Record<string, unknown>>();
+  const fakeStore = {
+    async getStatus() {
+      return { storageBackend: "local-fallback" as const, storageNotice: null };
+    },
+    async getUserSubDoc(userId: string, subCollection: string, docId: string) {
+      return memDocs.get(`${userId}/${subCollection}/${docId}`) ?? null;
+    },
+    async setUserSubDoc(userId: string, subCollection: string, docId: string, data: Record<string, unknown>) {
+      memDocs.set(`${userId}/${subCollection}/${docId}`, structuredClone(data));
+    },
+    async setUserSubDocsBatch(
+      userId: string,
+      subCollection: string,
+      docs: Array<{ docId: string; data: Record<string, unknown> }>
+    ) {
+      for (const d of docs) {
+        memDocs.set(`${userId}/${subCollection}/${d.docId}`, structuredClone(d.data));
+      }
+    },
+    async deleteUserSubDoc(userId: string, subCollection: string, docId: string) {
+      memDocs.delete(`${userId}/${subCollection}/${docId}`);
+    },
+    async listUserSubCollection(userId: string, subCollection: string) {
+      const prefix = `${userId}/${subCollection}/`;
+      const rows: Array<{ id: string; data: Record<string, unknown> }> = [];
+      for (const [k, v] of memDocs.entries()) {
+        if (k.startsWith(prefix)) {
+          rows.push({ id: k.slice(prefix.length), data: structuredClone(v) });
+        }
+      }
+      return rows;
+    },
+  };
+
+  const arenaStore = new ArenaStore(fakeStore);
+  const service = new ArenaService(arenaStore);
+
+  // Attempt cross-market symbol injection: BTCUSDT into gold profile must be rejected back to gold symbols
+  const { state: goldUpdated } = await service.updateConfig({ symbols: ["BTCUSDT", "EURUSD", "XAUUSD"] }, "gold");
+  assert.deepEqual(goldUpdated.config.symbols, ["XAUUSD"]);
+  assert.equal(goldUpdated.profileId, "gold");
+
+  // Evolve ONLY crypto profile — gold and forex must stay at generation 1
+  const { state: cryptoEvolved } = await service.evolveNow("crypto");
+  assert.equal(cryptoEvolved.profileId, "crypto");
+  assert.equal(cryptoEvolved.generation, 2);
+
+  const goldState = await service.getStatePayload("gold");
+  const forexState = await service.getStatePayload("forex");
+  assert.equal(goldState.generation, 1, "Evolving crypto profile must not affect gold profile");
+  assert.equal(forexState.generation, 1, "Evolving crypto profile must not affect forex profile");
+  assert.equal(goldState.agents.length, 8);
+  assert.equal(cryptoEvolved.agents.length, 8);
+  assert.equal(forexState.agents.length, 8);
+
+  // Verify profilesOverview returns all 3 profiles with accurate independent generations
+  assert.ok(Array.isArray(goldState.profilesOverview) && goldState.profilesOverview.length === 3);
+  const overviewCrypto = goldState.profilesOverview!.find((p) => p.profileId === "crypto")!;
+  const overviewGold = goldState.profilesOverview!.find((p) => p.profileId === "gold")!;
+  assert.equal(overviewCrypto.generation, 2);
+  assert.equal(overviewGold.generation, 1);
+
+  // Flush dirty profiles to store and verify strictly separate doc keys
+  await service.flushToStorage();
+  const storedKeys = Array.from(memDocs.keys());
+  assert.ok(storedKeys.some((k) => k.endsWith("/gold__arena_config_state")));
+  assert.ok(storedKeys.some((k) => k.endsWith("/crypto__arena_config_state")));
+  assert.ok(!storedKeys.some((k) => k.endsWith("/forex__arena_config_state")), "Clean forex profile should not waste writes");
+
+  // Re-hydrate a brand-new ArenaService from the same store and verify full isolation persisted
+  const restoredService = new ArenaService(new ArenaStore(fakeStore));
+  const restoredCrypto = await restoredService.getStatePayload("crypto");
+  const restoredGold = await restoredService.getStatePayload("gold");
+  assert.equal(restoredCrypto.generation, 2);
+  assert.equal(restoredGold.generation, 1);
+});
+
+test("Apex Fearless Alpha Mistake-Memory Ledger blocks repeat losses, boosts proven wins, and enforces 48-entry cap", () => {
+  const baseTs = Math.floor(Date.UTC(2025, 3, 7, 10, 0, 0) / 1000);
+  const key = buildMistakePatternKey({
+    symbol: "BTCUSDT",
+    side: "LONG",
+    setupTag: "FVG_RETEST",
+    session: "LONDON",
+    regime: "RANGING",
+  });
+
+  // 1st loss -> CAUTION + short cooldown
+  let ledger = recordMistakeMemoryOutcome({
+    ledger: [],
+    symbol: "BTCUSDT",
+    side: "LONG",
+    setupTag: "FVG_RETEST",
+    session: "LONDON",
+    regime: "RANGING",
+    realizedR: -0.9,
+    wasLiquidated: false,
+    closedBarTime: baseTs,
+    barIntervalSec: 3600,
+    nowIso: "2025-04-07T10:00:00.000Z",
+  });
+  assert.equal(ledger[0].status, "CAUTION");
+  const duringCooldown = evaluateMistakeMemoryGuard({
+    ledger,
+    patternKey: key,
+    currentBarTime: baseTs + 3600,
+  });
+  assert.equal(duringCooldown.decision, "BLOCKED_MISTAKE", "Fresh loss must enforce cooldown block");
+
+  // 2nd consecutive loss -> HARD BLOCKED
+  ledger = recordMistakeMemoryOutcome({
+    ledger,
+    symbol: "BTCUSDT",
+    side: "LONG",
+    setupTag: "FVG_RETEST",
+    session: "LONDON",
+    regime: "RANGING",
+    realizedR: -1.0,
+    wasLiquidated: false,
+    closedBarTime: baseTs + 8 * 3600,
+    barIntervalSec: 3600,
+    nowIso: "2025-04-07T18:00:00.000Z",
+  });
+  assert.equal(ledger[0].status, "BLOCKED");
+  const afterTwoLosses = evaluateMistakeMemoryGuard({
+    ledger,
+    patternKey: key,
+    currentBarTime: baseTs + 200 * 3600,
+  });
+  assert.equal(afterTwoLosses.decision, "BLOCKED_MISTAKE", "2 consecutive losses must permanently block pattern");
+
+  // Two strong wins on another pattern -> PROVEN (boosted sizing)
+  const winKey = buildMistakePatternKey({
+    symbol: "XAUUSD",
+    side: "LONG",
+    setupTag: "FVG_OB_SWEEP",
+    session: "OVERLAP",
+    regime: "TRENDING_BULL",
+  });
+  for (let w = 0; w < 2; w++) {
+    ledger = recordMistakeMemoryOutcome({
+      ledger,
+      symbol: "XAUUSD",
+      side: "LONG",
+      setupTag: "FVG_OB_SWEEP",
+      session: "OVERLAP",
+      regime: "TRENDING_BULL",
+      realizedR: 2.1,
+      wasLiquidated: false,
+      closedBarTime: baseTs + (w + 1) * 3600,
+      barIntervalSec: 3600,
+      nowIso: `2025-04-08T0${w + 1}:00:00.000Z`,
+    });
+  }
+  const provenGuard = evaluateMistakeMemoryGuard({
+    ledger,
+    patternKey: winKey,
+    currentBarTime: baseTs + 10 * 3600,
+  });
+  assert.equal(provenGuard.decision, "BOOSTED_PROVEN");
+  assert.ok(provenGuard.riskMultiplier > 1.0);
+
+  // Bounded cap <= MAX_MISTAKE_MEMORY_ENTRIES (48) preserves BLOCKED & PROVEN entries
+  for (let i = 0; i < 65; i++) {
+    ledger = recordMistakeMemoryOutcome({
+      ledger,
+      symbol: `SYM${i}USDT`,
+      side: "SHORT",
+      setupTag: "NEURAL_STRIKE",
+      session: "ASIA",
+      regime: "SQUEEZE",
+      realizedR: 0.2,
+      wasLiquidated: false,
+      closedBarTime: baseTs + i * 3600,
+      barIntervalSec: 3600,
+      nowIso: new Date(Date.UTC(2025, 4, 1) + i * 60_000).toISOString(),
+    });
+  }
+  assert.equal(ledger.length, MAX_MISTAKE_MEMORY_ENTRIES);
+  assert.ok(ledger.some((e) => e.key === key && e.status === "BLOCKED"), "BLOCKED rules must survive pruning");
+  assert.ok(ledger.some((e) => e.key === winKey && e.status === "PROVEN"), "PROVEN rules must survive pruning");
+});
+
+test("Apex Fearless Alpha trades aggressively (3-5% risk, liq-safe up to 5x), blocks repeat mistakes, and keeps memory across evolution", () => {
+  const engine = new TradingArenaEngine(
+    {
+      initialCapitalUsd: 10000,
+      maxLeverage: 5,
+      symbols: ["BTCUSDT"],
+    },
+    "crypto"
+  );
+
+  // Build realistic bars ending in a clean Bullish FVG retest + strong bullish rejection
+  const baseTime = Math.floor(Date.UTC(2025, 2, 3, 12, 0, 0) / 1000); // Monday 12:00 UTC
+  const bars: OhlcBar[] = [];
+  for (let i = 0; i < 65; i++) {
+    bars.push({
+      time: baseTime + i * 3600,
+      closeTime: (baseTime + (i + 1) * 3600) * 1000 - 1,
+      open: 90000,
+      high: 90350,
+      low: 89650,
+      close: 90050,
+      volume: 1400,
+    });
+  }
+  bars.push(
+    { time: baseTime + 65 * 3600, closeTime: (baseTime + 66 * 3600) * 1000 - 1, open: 90000, high: 90300, low: 89800, close: 90100, volume: 1500 },
+    { time: baseTime + 66 * 3600, closeTime: (baseTime + 67 * 3600) * 1000 - 1, open: 90100, high: 93600, low: 90050, close: 93400, volume: 4600 },
+    { time: baseTime + 67 * 3600, closeTime: (baseTime + 68 * 3600) * 1000 - 1, open: 93400, high: 93900, low: 91900, close: 93500, volume: 2300 },
+    { time: baseTime + 68 * 3600, closeTime: (baseTime + 69 * 3600) * 1000 - 1, open: 91100, high: 92400, low: 90800, close: 92200, volume: 2500 }
+  );
+
+  engine.processLiveTick({
+    feeds: [{ symbol: "BTCUSDT", executionSymbol: "BTCUSDT", venueUsed: "binance", bars }],
+    skipped: [],
+    stochastic: false,
+  });
+
+  const payload = engine.toApiPayload({
+    storageBackend: "local-fallback",
+    storageNotice: null,
+    isTickRunning: false,
+  });
+  const apex = payload.agents.find((a) => a.id === APEX_FEARLESS_AGENT_ID)!;
+  assert.ok(apex, "Apex Fearless Alpha must exist as 8th contender");
+  assert.equal(apex.genome.styleTag, "APEX_FEARLESS");
+  assert.ok(apex.lastInspection?.apexTelemetry, "Apex telemetry must populate on live tick");
+  assert.equal(apex.openPositions.length, 1, "Apex Fearless should open aggressive LONG on clean FVG retest");
+
+  const pos = apex.openPositions[0];
+  assert.equal(pos.side, "LONG");
+  assert.ok(pos.leverage >= 2.0 && pos.leverage <= 5.0, `Expected smart aggressive leverage in [2, 5], got ${pos.leverage}`);
+  assert.ok(pos.stopPrice > pos.liquidationPrice, "Stop-loss must sit strictly safer than liquidation price");
+  assert.ok(
+    apex.lastInspection!.apexTelemetry!.activeRiskPct >= 3.0 && apex.lastInspection!.apexTelemetry!.activeRiskPct <= 5.0,
+    `Expected 3-5% aggressive risk, got ${apex.lastInspection!.apexTelemetry!.activeRiskPct}`
+  );
+
+  // Now simulate a sharp stop-out candle to record the loss in Mistake Memory
+  const slHitBar: OhlcBar = {
+    time: baseTime + 69 * 3600,
+    closeTime: (baseTime + 70 * 3600) * 1000 - 1,
+    open: 92000,
+    high: 92100,
+    low: pos.stopPrice - 200,
+    close: pos.stopPrice - 150,
+    volume: 3000,
+  };
+  engine.processLiveTick({
+    feeds: [{ symbol: "BTCUSDT", executionSymbol: "BTCUSDT", venueUsed: "binance", bars: [...bars, slHitBar] }],
+    skipped: [],
+    stochastic: false,
+  });
+
+  const afterLossPayload = engine.toApiPayload({
+    storageBackend: "local-fallback",
+    storageNotice: null,
+    isTickRunning: false,
+  });
+  const apexAfterLoss = afterLossPayload.agents.find((a) => a.id === APEX_FEARLESS_AGENT_ID)!;
+  assert.ok(
+    (apexAfterLoss.mistakeMemory?.length ?? 0) >= 1,
+    "Losing trade must be logged into Apex Fearless Mistake-Memory Ledger"
+  );
+  const loggedEntry = apexAfterLoss.mistakeMemory![0];
+  assert.ok(
+    loggedEntry.status === "CAUTION" || loggedEntry.status === "BLOCKED",
+    `Expected CAUTION or BLOCKED after stop-out, got ${loggedEntry.status}`
+  );
+
+  // Generation evolution must preserve Apex Fearless Mistake-Memory Ledger
+  engine.evolveGeneration("MANUAL_EVOLVE");
+  const afterEvo = engine.toApiPayload({
+    storageBackend: "local-fallback",
+    storageNotice: null,
+    isTickRunning: false,
+  });
+  const apexAfterEvo = afterEvo.agents.find((a) => a.id === APEX_FEARLESS_AGENT_ID)!;
+  assert.ok(
+    (apexAfterEvo.mistakeMemory?.length ?? 0) >= 1,
+    "Apex Fearless Mistake-Memory Ledger must persist across generation evolution"
+  );
+
+  // Legacy 7-agent snapshot (missing Apex Fearless) migrates cleanly to 8 contenders
+  const exported = engine.exportForPersistence();
+  const legacy7 = {
+    ...exported,
+    agents: exported.agents.filter((a) => a.id !== APEX_FEARLESS_AGENT_ID),
+  };
+  const migrated = new TradingArenaEngine(undefined, "crypto");
+  migrated.hydrateFromPersistence(legacy7);
+  const migratedPayload = migrated.toApiPayload({
+    storageBackend: "firestore",
+    storageNotice: null,
+    isTickRunning: false,
+  });
+  assert.equal(migratedPayload.agents.length, 8);
+  assert.ok(migratedPayload.agents.some((a) => a.id === APEX_FEARLESS_AGENT_ID));
+});
+
 
 
 
