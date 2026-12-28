@@ -1519,6 +1519,70 @@ async function createServer() {
     distCandidates.find((d) => fs.existsSync(path.join(d, "index.html"))) ??
     path.join(currentDir, "dist");
 
+  const serverBootAtUtc = new Date().toISOString();
+  const devBuildId =
+    process.env.MARKET_RADAR_DEV_BUILD_ID || `dev-${Date.now().toString(36)}`;
+  if (!isProd && !process.env.MARKET_RADAR_DEV_BUILD_ID) {
+    process.env.MARKET_RADAR_DEV_BUILD_ID = devBuildId;
+  }
+
+  const readCurrentAppVersion = (): { buildId: string; builtAtUtc: string; mode: "prod" | "dev" } => {
+    if (isProd) {
+      const versionFile = path.join(distDir, "app-version.json");
+      try {
+        if (fs.existsSync(versionFile)) {
+          const parsed = JSON.parse(fs.readFileSync(versionFile, "utf-8")) as {
+            buildId?: unknown;
+            builtAtUtc?: unknown;
+          };
+          if (typeof parsed.buildId === "string" && parsed.buildId.trim()) {
+            return {
+              buildId: parsed.buildId.trim(),
+              builtAtUtc:
+                typeof parsed.builtAtUtc === "string" ? parsed.builtAtUtc : serverBootAtUtc,
+              mode: "prod",
+            };
+          }
+        }
+        const indexPath = path.join(distDir, "index.html");
+        if (fs.existsSync(indexPath)) {
+          const stat = fs.statSync(indexPath);
+          return {
+            buildId: `prod-${Math.floor(stat.mtimeMs).toString(36)}`,
+            builtAtUtc: stat.mtime.toISOString(),
+            mode: "prod",
+          };
+        }
+      } catch {
+        // fall through to boot build id
+      }
+      return {
+        buildId: `prod-${serverBootAtUtc.replace(/[-:.TZ]/g, "").slice(0, 14)}`,
+        builtAtUtc: serverBootAtUtc,
+        mode: "prod",
+      };
+    }
+    return {
+      buildId: devBuildId,
+      builtAtUtc: serverBootAtUtc,
+      mode: "dev",
+    };
+  };
+
+  app.get("/api/app-version", (_req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    const ver = readCurrentAppVersion();
+    res.json({
+      ok: true,
+      buildId: ver.buildId,
+      builtAtUtc: ver.builtAtUtc,
+      mode: ver.mode,
+      serverTimeUtc: new Date().toISOString(),
+    });
+  });
+
   if (!isProd) {
     // Serve a zero-WebSocket /@vite/client shim so Vite 8's client never attempts
     // a failing HMR WebSocket connection when HMR/WS is disabled.
@@ -1575,7 +1639,27 @@ export class ErrorOverlay {}
     });
     app.use(vite.middlewares);
   } else if (fs.existsSync(distDir)) {
-    app.use(express.static(distDir));
+    const noCacheNames = new Set([
+      "index.html",
+      "sw.js",
+      "registerSW.js",
+      "manifest.webmanifest",
+      "app-version.json",
+    ]);
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          const baseName = path.basename(filePath);
+          if (noCacheNames.has(baseName) || baseName.startsWith("workbox-")) {
+            res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+            res.setHeader("Pragma", "no-cache");
+            res.setHeader("Expires", "0");
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          }
+        },
+      })
+    );
     app.get("*", (req: Request, res: Response) => {
       const p = req.path;
       if (p.startsWith("/api/")) {
@@ -1586,6 +1670,9 @@ export class ErrorOverlay {}
         res.status(404).end();
         return;
       }
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+      res.setHeader("Pragma", "no-cache");
+      res.setHeader("Expires", "0");
       res.sendFile(path.join(distDir, "index.html"));
     });
   }

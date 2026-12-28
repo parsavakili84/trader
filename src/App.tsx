@@ -116,6 +116,13 @@ import {
 import type { MlPipelinePanelInfo } from "./components/MlForecastPanel";
 import { collectMlTrainingSamples } from "./quant/mlPipeline";
 import { AuthGate } from "./components/AuthGate";
+import { usePwaUpdate } from "./lib/usePwaUpdate";
+import {
+  OfflineIndicator,
+  PwaHeaderUpdateButton,
+  PwaSidebarActions,
+  PwaUpdateBanner,
+} from "./components/PwaControls";
 import {
   buildWatchlistRowFromSnapshot,
   scanWatchlistSymbols,
@@ -407,6 +414,7 @@ export const App: React.FC = () => {
     setPreviewTheme(null);
   }, []);
 
+  const pwaUpdate = usePwaUpdate();
   const profileInfo = PROFILE_TIMEFRAMES[config.timeframeProfile] ?? PROFILE_TIMEFRAMES.swing;
   const [selectedSymbol, setSelectedSymbol] = useState<string>(config.symbols[0] ?? "XAUUSD");
   const [selectedTimeframe, setSelectedTimeframe] = useState<Timeframe>(profileInfo.defaultTf);
@@ -2199,17 +2207,25 @@ export const App: React.FC = () => {
 
   if (authChecking || !isAuthenticated) {
     return (
-      <AuthGate
-        session={authSession}
-        loading={authChecking}
-        lang={lang}
-        onToggleLang={() => setLang((prev) => (prev === "fa" ? "en" : "fa"))}
-        onRefreshSession={refreshAuthSession}
-        themeId={activeThemeId}
-        customPalette={activeCustomPalette}
-        onSelectTheme={handleSelectTheme}
-        pendingAdminRedirect={Boolean(pendingAdminDeepLink)}
-      />
+      <>
+        {pwaUpdate.updateAvailable && !pwaUpdate.bannerDismissed && (
+          <div className="fixed top-3 inset-x-3 z-50 mx-auto max-w-2xl">
+            <PwaUpdateBanner update={pwaUpdate} lang={lang} compact />
+          </div>
+        )}
+        <AuthGate
+          session={authSession}
+          loading={authChecking}
+          lang={lang}
+          onToggleLang={() => setLang((prev) => (prev === "fa" ? "en" : "fa"))}
+          onRefreshSession={refreshAuthSession}
+          themeId={activeThemeId}
+          customPalette={activeCustomPalette}
+          onSelectTheme={handleSelectTheme}
+          pendingAdminRedirect={Boolean(pendingAdminDeepLink)}
+        />
+        <OfflineIndicator lang={lang} />
+      </>
     );
   }
 
@@ -2410,6 +2426,13 @@ export const App: React.FC = () => {
           <span className="text-[10px] text-rm-subtle font-mono">···</span>
         </button>
 
+        {/* Web App (PWA) Update, Cache Reset & Install Controls */}
+        <PwaSidebarActions
+          update={pwaUpdate}
+          lang={lang}
+          onActionDone={() => setMobileNavOpen(false)}
+        />
+
         {/* Compact Row: Language, Theme Switcher, Settings, Lock */}
         <div className="flex items-center justify-between gap-1.5">
           <button
@@ -2602,6 +2625,8 @@ export const App: React.FC = () => {
                 </button>
               )}
 
+              <PwaHeaderUpdateButton update={pwaUpdate} lang={lang} />
+
               {authUser && (
                 <SyncSaveButton
                   lang={lang}
@@ -2643,6 +2668,9 @@ export const App: React.FC = () => {
 
         {/* Main Content */}
         <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 sm:px-6 py-4 space-y-4">
+          {/* New Web App / PWA Version Available Banner */}
+          <PwaUpdateBanner update={pwaUpdate} lang={lang} />
+
           {/* Admin Maintenance Mode Active Reminder */}
           {isAdmin && siteRuntime?.maintenance.enabled && (
             <div className="flex items-center justify-between gap-3 rounded-lg border border-rm-amber/50 bg-rm-surface px-4 py-2 text-xs text-rm-amber">
@@ -3739,6 +3767,8 @@ export const App: React.FC = () => {
         }}
         onJumpToTools={(section) => setActiveTab(section)}
       />
+
+      <OfflineIndicator lang={lang} />
     </div>
   );
 };
