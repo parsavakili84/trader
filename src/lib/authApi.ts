@@ -342,7 +342,7 @@ export async function createAdminUser(payload: {
 
 export async function updateAdminUser(
   userId: string,
-  patch: { active?: boolean; displayName?: string; email?: string; newPassword?: string }
+  patch: { active?: boolean; displayName?: string; email?: string; role?: AuthRole; newPassword?: string }
 ): Promise<ManagedUser> {
   const res = await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
     method: "PATCH",

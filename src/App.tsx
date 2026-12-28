@@ -21,6 +21,10 @@ import {
   Crosshair,
   Layers,
   ShieldCheck,
+  AlertTriangle,
+  Megaphone,
+  CheckCircle2,
+  OctagonAlert,
 } from "lucide-react";
 import { RadarBrandMark } from "./components/RadarBrandMark";
 import {
@@ -174,6 +178,9 @@ import { MirzaBotView, type MirzaBotLiveSummary } from "./components/MirzaBotVie
 import { UnifiedBotStatusStrip } from "./components/UnifiedBotStatusStrip";
 import { CrossBotAnalyticsPanel } from "./components/CrossBotAnalyticsPanel";
 import { AdvancedTechDrawer } from "./components/AdvancedTechDrawer";
+import { AdminControlCenter, type AdminSectionId } from "./components/AdminControlCenter";
+import { fetchPublicSiteRuntimeConfig } from "./lib/adminApi";
+import type { ManagedSiteModuleKey, PublicSiteRuntimeConfig } from "./lib/adminTypes";
 import { fetchAatStatus } from "./lib/aatApi";
 import type { AatStatusPayload } from "./aat/types";
 import {
@@ -203,7 +210,7 @@ const NOTIF_SETTINGS_KEY = "market_radar_notif_settings_v1";
 const LANG_STORAGE_KEY = "market_radar_lang_v1";
 const WORKSPACE_TAB_KEY = "market_radar_tab_v1";
 
-const VALID_WORKSPACE_TABS: WorkspaceTab[] = ["overview", "aat", "fvg", "mirza", "arena", "ai_history", "smc_macro", "research"];
+const VALID_WORKSPACE_TABS: WorkspaceTab[] = ["overview", "aat", "fvg", "mirza", "arena", "ai_history", "smc_macro", "research", "admin"];
 
 const DEFAULT_NOTIF_SETTINGS: NotificationSettings = {
   minTier: "TIER_1_AND_2",
@@ -327,8 +334,23 @@ export const App: React.FC = () => {
     return null;
   });
   const [settingsInitialTab, setSettingsInitialTab] = useState<"settings" | "users">("settings");
+  const [adminInitialSection, setAdminInitialSection] = useState<AdminSectionId>("overview");
   const [highlightApprovalRequestId, setHighlightApprovalRequestId] = useState<string | null>(null);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState<number>(0);
+  const [siteRuntime, setSiteRuntime] = useState<PublicSiteRuntimeConfig | null>(null);
+  const [dismissedAnnouncementIds, setDismissedAnnouncementIds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem("market_radar_dismissed_ann_v1");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.filter((x): x is string => typeof x === "string");
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+  const seenAnnouncementIdsRef = useRef<Set<string>>(new Set());
   const [showSettings, setShowSettings] = useState<boolean>(() => {
     if (typeof window !== "undefined") {
       const qs = new URLSearchParams(window.location.search);
@@ -507,12 +529,13 @@ export const App: React.FC = () => {
   const isAuthenticated = Boolean(authSession?.authenticated && authUser);
   const isAdmin = Boolean(isAuthenticated && authSession?.role === "admin");
 
-  // Open Admin Approvals panel automatically when arriving from an admin email link (?adminPanel=approvals&requestId=...)
+  // Open Full Admin Control Center automatically when arriving from an admin email link (?adminPanel=approvals&requestId=...)
   useEffect(() => {
     if (!isAdmin || !pendingAdminDeepLink) return;
-    setSettingsInitialTab("users");
+    setAdminInitialSection("users");
     setHighlightApprovalRequestId(pendingAdminDeepLink.requestId);
-    setShowSettings(true);
+    setActiveTab("admin");
+    setShowSettings(false);
     setPendingAdminDeepLink(null);
     if (typeof window !== "undefined" && window.location.search) {
       try {
@@ -523,6 +546,36 @@ export const App: React.FC = () => {
       }
     }
   }, [isAdmin, pendingAdminDeepLink]);
+
+  // Load live site-wide runtime config (branding, maintenance mode, module visibility, announcements)
+  const reloadSiteRuntimeConfig = useCallback(async () => {
+    if (!isAuthenticated) return;
+    const rt = await fetchPublicSiteRuntimeConfig();
+    if (rt) setSiteRuntime(rt);
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setSiteRuntime(null);
+      return;
+    }
+    void reloadSiteRuntimeConfig();
+    const id = window.setInterval(() => void reloadSiteRuntimeConfig(), 60_000);
+    return () => window.clearInterval(id);
+  }, [isAuthenticated, reloadSiteRuntimeConfig]);
+
+  const handleDismissAnnouncement = useCallback((id: string) => {
+    setDismissedAnnouncementIds((prev) => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id].slice(-60);
+      try {
+        window.localStorage.setItem("market_radar_dismissed_ann_v1", JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
 
   // Poll pending login approvals count for admins to show a live badge on the Admin sidebar button
   useEffect(() => {
@@ -775,6 +828,40 @@ export const App: React.FC = () => {
     },
     [notificationsEnabled, soundEnabled, audioConfig, notifSettings.cooldownMinutes]
   );
+
+  // Push unseen admin announcements into the in-app NotificationCenter
+  useEffect(() => {
+    if (!siteRuntime?.announcements?.length) return;
+    const allowInApp = siteRuntime.notifications?.globalInAppEnabled ?? true;
+    if (!allowInApp) return;
+    for (const ann of siteRuntime.announcements) {
+      if (seenAnnouncementIdsRef.current.has(ann.id)) continue;
+      seenAnnouncementIdsRef.current.add(ann.id);
+      if (!ann.pushToNotificationCenter) continue;
+      const kind: RadarNotificationItem["kind"] =
+        ann.severity === "critical"
+          ? "BEARISH_WARNING"
+          : ann.severity === "success"
+          ? "BULLISH_WATCH"
+          : "MACRO_ALERT";
+      const title = lang === "fa" ? ann.titleFa || ann.titleEn : ann.titleEn || ann.titleFa;
+      const body = lang === "fa" ? ann.bodyFa || ann.bodyEn : ann.bodyEn || ann.bodyFa;
+      const item: RadarNotificationItem = {
+        id: `ann-${ann.id}`,
+        title,
+        body,
+        kind,
+        timestampUtc: ann.createdAtUtc,
+      };
+      setNotifications((prev) => {
+        if (prev.some((x) => x.id === item.id)) return prev;
+        return [item, ...prev].slice(0, 12);
+      });
+      if (ann.playSound && soundEnabled) {
+        playAlertTone(kind, audioConfig);
+      }
+    }
+  }, [siteRuntime, lang, soundEnabled, audioConfig]);
 
   // Sync Arena events into the Notification Center (skips historical events on first load)
   const ingestArenaState = useCallback(
@@ -1949,10 +2036,56 @@ export const App: React.FC = () => {
     activeTab === "ai_history" || activeTab === "smc_macro" || activeTab === "research";
   const regimeInfo = labelRegime(snapshot?.regime.current, lang);
 
-  const topNavItems: Array<{
+  const isModuleVisible = useCallback(
+    (key: ManagedSiteModuleKey): boolean => {
+      if (!siteRuntime) return true;
+      const level = siteRuntime.modules[key] ?? "enabled";
+      if (level === "disabled") return false;
+      if (level === "admin_only") return isAdmin;
+      return true;
+    },
+    [siteRuntime, isAdmin]
+  );
+
+  // Enforce access guard if current tab becomes restricted or non-admin tries to open "admin"
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    if (activeTab === "admin") {
+      if (!isAdmin) setActiveTab("overview");
+      return;
+    }
+    const modKey = activeTab as ManagedSiteModuleKey;
+    if (!isModuleVisible(modKey)) {
+      const fallbackOrder: ManagedSiteModuleKey[] = [
+        "overview",
+        "arena",
+        "aat",
+        "fvg",
+        "mirza",
+        "smc_macro",
+        "ai_history",
+        "research",
+      ];
+      const firstAllowed = fallbackOrder.find((k) => isModuleVisible(k));
+      if (firstAllowed && firstAllowed !== modKey) {
+        setActiveTab(firstAllowed as WorkspaceTab);
+      }
+    }
+  }, [activeTab, isAuthenticated, isAdmin, isModuleVisible]);
+
+  const firstVisibleToolsTab: WorkspaceTab | null = isModuleVisible("smc_macro")
+    ? "smc_macro"
+    : isModuleVisible("ai_history")
+    ? "ai_history"
+    : isModuleVisible("research")
+    ? "research"
+    : null;
+
+  const allTopNavItems: Array<{
     key: "overview" | "aat" | "fvg" | "mirza" | "arena" | "tools";
     testId: string;
     active: boolean;
+    visible: boolean;
     labelFa: string;
     labelEn: string;
     descFa: string;
@@ -1964,6 +2097,7 @@ export const App: React.FC = () => {
       key: "overview",
       testId: "tab-overview",
       active: activeTab === "overview",
+      visible: isModuleVisible("overview"),
       labelFa: "نمای کلی",
       labelEn: "Overview",
       descFa: "قیمت، نمودار و تصمیم",
@@ -1978,6 +2112,7 @@ export const App: React.FC = () => {
       key: "aat",
       testId: "tab-aat",
       active: activeTab === "aat",
+      visible: isModuleVisible("aat"),
       labelFa: "ربات مجازی",
       labelEn: "AAT Bot",
       descFa: "معامله‌گر خودکار اسپات",
@@ -1992,6 +2127,7 @@ export const App: React.FC = () => {
       key: "fvg",
       testId: "tab-fvg",
       active: activeTab === "fvg",
+      visible: isModuleVisible("fvg"),
       labelFa: "ربات FVG",
       labelEn: "FVG Bot",
       descFa: "ورود، حد ضرر و تارگت FVG",
@@ -2006,6 +2142,7 @@ export const App: React.FC = () => {
       key: "mirza",
       testId: "tab-mirza",
       active: activeTab === "mirza",
+      visible: isModuleVisible("mirza"),
       labelFa: "ربات میرزا",
       labelEn: "Mirza Bot",
       descFa: "اوردربلاک ۱ ساعته، CHoCH و IDM",
@@ -2020,10 +2157,11 @@ export const App: React.FC = () => {
       key: "arena",
       testId: "tab-arena",
       active: activeTab === "arena",
+      visible: isModuleVisible("arena"),
       labelFa: "آرنا",
       labelEn: "Arena",
-      descFa: "رقابت مدل‌های هوش مصنوعی و AAT",
-      descEn: "AI & AAT live competition",
+      descFa: "رقابت ۸ بات در طلا، کریپتو و فارکس",
+      descEn: "8-bot Gold, Crypto & Forex arena",
       icon: <Trophy className="h-4 w-4 shrink-0" />,
       onClick: () => {
         setActiveTab("arena");
@@ -2034,19 +2172,28 @@ export const App: React.FC = () => {
       key: "tools",
       testId: "tab-tools",
       active: isToolsTabActive,
+      visible: firstVisibleToolsTab !== null,
       labelFa: "تحلیل و ابزارها",
       labelEn: "Tools",
       descFa: "ساختار، آموزش و گزارش",
       descEn: "SMC, AI & signal audit",
       icon: <Wrench className="h-4 w-4 shrink-0" />,
       onClick: () => {
-        if (!isToolsTabActive) setActiveTab("smc_macro");
+        if (!isToolsTabActive && firstVisibleToolsTab) setActiveTab(firstVisibleToolsTab);
         setMobileNavOpen(false);
       },
     },
   ];
 
-  const activeNavItem = topNavItems.find((i) => i.active) ?? topNavItems[0];
+  const topNavItems = allTopNavItems.filter((item) => item.visible);
+
+  const activeNavItem =
+    activeTab === "admin"
+      ? {
+          labelFa: "مرکز مدیریت کل سایت",
+          labelEn: "Admin Control Center",
+        }
+      : topNavItems.find((i) => i.active) ?? topNavItems[0] ?? allTopNavItems[0];
 
   if (authChecking || !isAuthenticated) {
     return (
@@ -2061,6 +2208,52 @@ export const App: React.FC = () => {
         onSelectTheme={handleSelectTheme}
         pendingAdminRedirect={Boolean(pendingAdminDeepLink)}
       />
+    );
+  }
+
+  // Maintenance Mode Gate for non-admin members (or everyone if bypass is disabled)
+  if (siteRuntime?.maintenance.enabled && (!isAdmin || !siteRuntime.maintenance.allowAdminsBypass)) {
+    return (
+      <div
+        dir={isFa ? "rtl" : "ltr"}
+        className="min-h-screen bg-rm-canvas text-rm-ink flex items-center justify-center p-6"
+      >
+        <div className="max-w-lg w-full bg-rm-surface border border-rm-border rounded-xl p-6 space-y-4 text-center">
+          <div className="w-12 h-12 rounded-xl bg-rm-amber/15 border border-rm-amber/40 text-rm-amber flex items-center justify-center mx-auto">
+            <AlertTriangle className="w-6 h-6" />
+          </div>
+          <h1 className="text-lg font-bold text-rm-ink">
+            {isFa
+              ? siteRuntime.maintenance.titleFa || "سایت در حال بروزرسانی است"
+              : siteRuntime.maintenance.titleEn || "System Maintenance"}
+          </h1>
+          <p className="text-sm text-rm-body leading-relaxed">
+            {isFa
+              ? siteRuntime.maintenance.messageFa ||
+                "در حال انجام بروزرسانی و بهینه‌سازی سیستم هستیم. لطفاً دقایقی دیگر مجدداً تلاش کنید."
+              : siteRuntime.maintenance.messageEn ||
+                "We are performing scheduled maintenance. Please check back shortly."}
+          </p>
+          <div className="flex items-center justify-center gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => void reloadSiteRuntimeConfig()}
+              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-rm-accent text-rm-accent-contrast text-xs font-semibold"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              {isFa ? "بررسی مجدد" : "Check Again"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg border border-rm-border bg-rm-elevated text-xs font-medium text-rm-body hover:text-rm-ink"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              {isFa ? "خروج" : "Sign Out"}
+            </button>
+          </div>
+        </div>
+      </div>
     );
   }
 
@@ -2157,29 +2350,41 @@ export const App: React.FC = () => {
           </button>
         </div>
 
-        {/* Direct Admin Panel & Login Approvals Trigger (Admins Only) */}
+        {/* Direct Full-Site Admin Control Center Trigger (Admins Only) */}
         {isAdmin && (
           <button
             type="button"
             onClick={() => {
-              setSettingsInitialTab("users");
+              setAdminInitialSection(pendingApprovalsCount > 0 ? "users" : "overview");
               setHighlightApprovalRequestId(null);
-              setShowSettings(true);
+              setActiveTab("admin");
               setMobileNavOpen(false);
             }}
             data-testid="open-admin-panel-btn"
             className={`w-full inline-flex items-center justify-between rounded-md border px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
-              pendingApprovalsCount > 0
+              activeTab === "admin"
+                ? "border-rm-accent bg-rm-accent text-rm-accent-contrast"
+                : pendingApprovalsCount > 0
                 ? "border-rm-jade/60 bg-rm-jade/12 text-rm-jade-ink hover:bg-rm-jade/20"
                 : "border-rm-border bg-rm-elevated text-rm-ink hover:border-rm-accent/60 hover:text-rm-accent-hover"
             }`}
           >
             <span className="inline-flex items-center gap-2">
-              <ShieldCheck className="h-3.5 w-3.5 text-rm-jade" />
-              <span>{isFa ? "پنل ادمین و تایید ورود" : "Admin & Login Approvals"}</span>
+              <ShieldCheck
+                className={`h-3.5 w-3.5 ${
+                  activeTab === "admin" ? "text-rm-accent-contrast" : "text-rm-jade"
+                }`}
+              />
+              <span>{isFa ? "پنل مدیریت کل سایت" : "Full Admin Center"}</span>
             </span>
             {pendingApprovalsCount > 0 && (
-              <span className="rounded-full bg-rm-jade px-1.5 py-0.5 text-[10px] font-mono font-bold text-rm-accent-contrast">
+              <span
+                className={`rounded px-1.5 py-0.5 text-[10px] font-mono tabular-nums font-bold ${
+                  activeTab === "admin"
+                    ? "bg-black/20 text-rm-accent-contrast"
+                    : "bg-rm-jade text-rm-accent-contrast"
+                }`}
+              >
                 {pendingApprovalsCount}
               </span>
             )}
@@ -2313,7 +2518,9 @@ export const App: React.FC = () => {
               </button>
 
               <span className="lg:hidden font-display text-lg text-rm-accent whitespace-nowrap">
-                {isFa ? "رادار مارکت" : "Radar Market"}
+                {isFa
+                  ? siteRuntime?.branding.siteNameFa || "رادار مارکت"
+                  : siteRuntime?.branding.siteNameEn || "Radar Market"}
               </span>
 
               <span className="hidden lg:inline font-display text-xl text-rm-ink whitespace-nowrap">
@@ -2348,32 +2555,34 @@ export const App: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleToggleDataMode}
-                data-testid="data-mode-toggle"
-                title={
-                  isFa
-                    ? "تغییر بین داده زنده بازار و داده آزمایشی"
-                    : "Switch between Live feed and Demo data"
-                }
-                className={`inline-flex items-center gap-1 rounded-md border border-rm-border bg-rm-surface px-2.5 py-1.5 text-xs whitespace-nowrap shrink-0 transition-colors ${
-                  snapshot?.dataSource === "live"
-                    ? "text-rm-jade hover:border-rm-jade/50"
-                    : "text-rm-amber hover:border-rm-amber/50"
-                }`}
-              >
-                {snapshot?.dataSource === "live" ? (
-                  <Radio className="h-3.5 w-3.5" />
-                ) : (
-                  <Database className="h-3.5 w-3.5" />
-                )}
-                <span>
-                  {snapshot?.dataSource === "live"
-                    ? isFa ? "زنده" : "Live"
-                    : isFa ? "آزمایشی" : "Demo"}
-                </span>
-              </button>
+              {(isAdmin || !siteRuntime || siteRuntime.marketDefaults.allowDemoModeSwitch) && (
+                <button
+                  type="button"
+                  onClick={handleToggleDataMode}
+                  data-testid="data-mode-toggle"
+                  title={
+                    isFa
+                      ? "تغییر بین داده زنده بازار و داده آزمایشی"
+                      : "Switch between Live feed and Demo data"
+                  }
+                  className={`inline-flex items-center gap-1 rounded-md border border-rm-border bg-rm-surface px-2.5 py-1.5 text-xs whitespace-nowrap shrink-0 transition-colors ${
+                    snapshot?.dataSource === "live"
+                      ? "text-rm-jade hover:border-rm-jade/50"
+                      : "text-rm-amber hover:border-rm-amber/50"
+                  }`}
+                >
+                  {snapshot?.dataSource === "live" ? (
+                    <Radio className="h-3.5 w-3.5" />
+                  ) : (
+                    <Database className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {snapshot?.dataSource === "live"
+                      ? isFa ? "زنده" : "Live"
+                      : isFa ? "آزمایشی" : "Demo"}
+                  </span>
+                </button>
+              )}
 
               {isAdvanced && (
                 <button
@@ -2432,6 +2641,80 @@ export const App: React.FC = () => {
 
         {/* Main Content */}
         <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 sm:px-6 py-4 space-y-4">
+          {/* Admin Maintenance Mode Active Reminder */}
+          {isAdmin && siteRuntime?.maintenance.enabled && (
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-rm-amber/50 bg-rm-surface px-4 py-2 text-xs text-rm-amber">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span className="truncate font-medium">
+                  {isFa
+                    ? "حالت تعمیرات سایت فعال است (فقط ادمین‌ها به سیستم دسترسی دارند)."
+                    : "Site Maintenance Mode is ON (only admins can currently access the platform)."}
+                </span>
+              </div>
+              {activeTab !== "admin" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminInitialSection("site");
+                    setActiveTab("admin");
+                  }}
+                  className="text-[11px] font-semibold underline whitespace-nowrap shrink-0"
+                >
+                  {isFa ? "مدیریت حالت تعمیرات" : "Manage Maintenance"}
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Pinned Admin Announcements Strip */}
+          {siteRuntime &&
+            siteRuntime.announcements
+              .filter((a) => a.pinned && !dismissedAnnouncementIds.includes(a.id))
+              .map((ann) => {
+                const toneClass =
+                  ann.severity === "critical"
+                    ? "border-rm-crimson/45 text-rm-crimson"
+                    : ann.severity === "warning"
+                    ? "border-rm-amber/45 text-rm-amber"
+                    : ann.severity === "success"
+                    ? "border-rm-jade/45 text-rm-jade"
+                    : "border-rm-accent/45 text-rm-accent";
+                const SevIcon =
+                  ann.severity === "critical"
+                    ? OctagonAlert
+                    : ann.severity === "warning"
+                    ? AlertTriangle
+                    : ann.severity === "success"
+                    ? CheckCircle2
+                    : Megaphone;
+                const title = isFa ? ann.titleFa || ann.titleEn : ann.titleEn || ann.titleFa;
+                const body = isFa ? ann.bodyFa || ann.bodyEn : ann.bodyEn || ann.bodyFa;
+                return (
+                  <div
+                    key={ann.id}
+                    data-testid="site-announcement-banner"
+                    className={`flex items-start justify-between gap-3 rounded-lg border bg-rm-surface px-4 py-2.5 text-xs ${toneClass}`}
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <SevIcon className="h-4 w-4 mt-0.5 shrink-0" />
+                      <div className="min-w-0">
+                        <span className="font-bold text-rm-ink me-2">{title}</span>
+                        <span className="text-rm-body leading-relaxed">{body}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDismissAnnouncement(ann.id)}
+                      aria-label={isFa ? "بستن اعلان" : "Dismiss announcement"}
+                      className="text-rm-muted hover:text-rm-ink shrink-0 p-0.5"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                );
+              })}
+
           {/* Optional Calm 1-Line First-Visit Guide (Dismissible, No Popup) */}
           {!welcomeDismissed && activeTab === "overview" && (
             <div
@@ -2442,8 +2725,10 @@ export const App: React.FC = () => {
                 <Info className="h-3.5 w-3.5 text-rm-accent shrink-0" />
                 <span>
                   {isFa
-                    ? "راهنمای سریع رادار مارکت: «نمای کلی» قیمت، نمودار و تصمیم ساده را نشان می‌دهد · «ربات مجازی» شبیه‌سازی مستقل اسپات است · «آرنا» رقابت ۴ مدل هوش مصنوعی روی داده واقعی است · آمارهای تخصصی در «جزئیات فنی» قرار دارند."
-                    : "Quick guide: Overview shows price, chart & simple verdict · AAT Bot runs spot paper trading · Arena compares 4 AI models live · Deep stats live in Tech Details."}
+                    ? siteRuntime?.branding.welcomeBannerFa ||
+                      "راهنمای سریع رادار مارکت: «نمای کلی» قیمت، نمودار و تصمیم ساده را نشان می‌دهد · «ربات مجازی» شبیه‌سازی مستقل اسپات است · «آرنا» رقابت ۸ بات هوش مصنوعی در طلا، کریپتو و فارکس است · آمارهای تخصصی در «جزئیات فنی» قرار دارند."
+                    : siteRuntime?.branding.welcomeBannerEn ||
+                      "Quick guide: Overview shows price, chart & simple verdict · AAT Bot runs spot paper trading · Arena compares 8 AI bots across Gold, Crypto & Forex · Deep stats live in Tech Details."}
                 </span>
               </div>
               <button
@@ -2458,7 +2743,22 @@ export const App: React.FC = () => {
             </div>
           )}
 
+          {/* FULL-WORKSPACE ADMIN CONTROL CENTER (Admins Only) */}
+          {activeTab === "admin" && isAdmin && (
+            <div data-testid="workspace-admin">
+              <AdminControlCenter
+                lang={lang}
+                currentUserId={authUser?.userId ?? null}
+                initialSection={adminInitialSection}
+                highlightRequestId={highlightApprovalRequestId}
+                onRuntimeConfigUpdated={() => void reloadSiteRuntimeConfig()}
+                onExitAdmin={() => setActiveTab("overview")}
+              />
+            </div>
+          )}
+
           {/* Focused Market Bar: Symbol, Timeframe & Active Price Summary */}
+          {activeTab !== "admin" && (
           <section
             aria-label={isFa ? "انتخاب نماد، تایم‌فریم و وضعیت لحظه‌ای" : "Symbol selector and live price summary"}
             data-testid="persistent-price-header"
@@ -2593,8 +2893,10 @@ export const App: React.FC = () => {
               </div>
             )}
           </section>
+          )}
 
           {/* Data Disclosure Notice */}
+          {activeTab !== "admin" && (
           <div className="rounded border border-rm-border/80 bg-rm-surface/60 px-3 py-2 text-[11px] text-rm-muted flex items-center justify-between gap-2">
             <span>
               {isFa
@@ -2602,6 +2904,7 @@ export const App: React.FC = () => {
                 : "Note: Volume Profile (POC/VAH/VAL) is an OHLCV-derived approximation, not exchange tape."}
             </span>
           </div>
+          )}
 
           {/* Sub-navigation bar when inside "تحلیل و ابزارها" */}
           {isToolsTabActive && (
@@ -2613,40 +2916,45 @@ export const App: React.FC = () => {
               {[
                 {
                   id: "smc_macro" as WorkspaceTab,
+                  modKey: "smc_macro" as ManagedSiteModuleKey,
                   testId: "tab-smc-macro",
                   fa: "ساختار بازار و اخبار کلان",
                   en: "Structure & Macro",
                 },
                 {
                   id: "ai_history" as WorkspaceTab,
+                  modKey: "ai_history" as ManagedSiteModuleKey,
                   testId: "tab-ai-history",
                   fa: "آموزش و تاریخچه هوش مصنوعی",
                   en: "AI & History",
                 },
                 {
                   id: "research" as WorkspaceTab,
+                  modKey: "research" as ManagedSiteModuleKey,
                   testId: "tab-research",
                   fa: "ممیزی، هشدارها و پژوهش",
                   en: "Audit, Alerts & Research",
                 },
-              ].map((sub) => {
-                const active = activeTab === sub.id;
-                return (
-                  <button
-                    key={sub.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    data-testid={sub.testId}
-                    onClick={() => setActiveTab(sub.id)}
-                    className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      active ? "bg-rm-elevated text-rm-accent" : "text-rm-muted hover:text-rm-ink"
-                    }`}
-                  >
-                    {isFa ? sub.fa : sub.en}
-                  </button>
-                );
-              })}
+              ]
+                .filter((sub) => isModuleVisible(sub.modKey))
+                .map((sub) => {
+                  const active = activeTab === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      data-testid={sub.testId}
+                      onClick={() => setActiveTab(sub.id)}
+                      className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                        active ? "bg-rm-elevated text-rm-accent" : "text-rm-muted hover:text-rm-ink"
+                      }`}
+                    >
+                      {isFa ? sub.fa : sub.en}
+                    </button>
+                  );
+                })}
             </div>
           )}
 
@@ -2672,7 +2980,7 @@ export const App: React.FC = () => {
           )}
 
           {/* Loading skeleton */}
-          {!snapshot && activeTab !== "arena" && activeTab !== "aat" && activeTab !== "fvg" && activeTab !== "mirza" && (
+          {!snapshot && activeTab !== "arena" && activeTab !== "aat" && activeTab !== "fvg" && activeTab !== "mirza" && activeTab !== "admin" && (
             <div className="rounded-lg border border-rm-border bg-rm-surface p-10 text-center text-sm text-rm-muted">
               {isFa
                 ? "در حال اجرای اسکن تکنیکال، مدل ML و داده‌های فاندامنتال طلا..."
@@ -3261,12 +3569,14 @@ export const App: React.FC = () => {
                 playbook={snapshot.smcPlaybook}
                 lang={lang}
               />
-              <div dir="ltr">
-                <BriefingPanel
-                  snapshot={snapshot}
-                  sharedContradictions={confluence?.conflictsEn}
-                />
-              </div>
+              {isModuleVisible("gemini_briefing") && (
+                <div dir="ltr">
+                  <BriefingPanel
+                    snapshot={snapshot}
+                    sharedContradictions={confluence?.conflictsEn}
+                  />
+                </div>
+              )}
             </div>
 
             <div className="xl:col-span-6 space-y-4">

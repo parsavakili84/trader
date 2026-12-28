@@ -323,6 +323,11 @@ test("HTTP Routes: pure liveness zero side effects, cross-account spoofing -> 40
       }
       next();
     },
+    listActiveSessions: async () => [],
+    revokeSession: async () => {},
+    revokeOtherSessions: async () => 0,
+    revokeUserSessions: async () => 0,
+    setAuditHook: () => {},
   };
 
   registerAatRoutes(app, mockAuthGate, adapter);

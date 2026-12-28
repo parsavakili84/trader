@@ -20,6 +20,7 @@ import { registerMarketBrainRoutes } from "./server/arena/marketBrainService";
 import { registerAatRoutes } from "./server/aat/aatRoutes";
 import { registerFvgRoutes } from "./server/fvg/fvgService";
 import { ServerCheckpointCoordinator, registerCheckpointRoutes } from "./server/checkpointCoordinator";
+import { registerAdminControlRoutes } from "./server/adminControlService";
 import { isAllowedRequestOrigin } from "./server/authSecurity";
 import { logger } from "./server/logger";
 
@@ -587,7 +588,7 @@ async function createServer() {
   // Autonomous Real-Market Multi-Generation Deep RL Trading Arena (4 RL bots + Calibrated AAT System)
   const arenaService = registerArenaRoutes(app, authGate, authGate.store, () => aatService.getArenaAatEvaluator());
   // Isolated Per-Market Deep Neural Specialists (strict symbol__timeframe separation, multi-year real history)
-  registerMarketBrainRoutes(app, authGate, authGate.store);
+  const marketBrainService = registerMarketBrainRoutes(app, authGate, authGate.store);
   // Standalone 24/7 FVG Bot (Turso-synced config, paper trades, HTF 4H/1D trend filter & trigger alerts)
   const fvgService = registerFvgRoutes(app, authGate, authGate.store);
 
@@ -600,6 +601,17 @@ async function createServer() {
   });
   checkpointCoordinator.startPeriodicLoop();
   registerCheckpointRoutes(app, authGate, checkpointCoordinator, authGate.store);
+
+  // Full-Site Granular Admin Control Center (site config, emails, notifications, sessions, bots, AI, audit)
+  const adminControlService = registerAdminControlRoutes(app, {
+    store: authGate.store,
+    authGate,
+    arenaService,
+    aatService,
+    fvgService,
+    marketBrainService,
+    checkpointCoordinator,
+  });
   await authGate.store.logDiagnostics();
 
   const handleLivenessCheck = (_req: Request, res: Response) => {
@@ -1395,6 +1407,19 @@ async function createServer() {
   });
 
   app.post("/api/briefing", authGate.requireCsrfOrigin, authGate.requireFullAuth, async (req: Request, res: Response) => {
+    const authRole =
+      (req as Request & { authSession?: { user?: { role?: "admin" | "member" } } }).authSession?.user?.role === "admin"
+        ? "admin"
+        : "member";
+    if (!adminControlService.isModuleAccessible("gemini_briefing", authRole)) {
+      res.status(200).json({
+        ok: false,
+        fallback: true,
+        code: "MODULE_DISABLED_BY_ADMIN",
+        error: "Gemini AI briefing is currently disabled by site administrator.",
+      });
+      return;
+    }
     const body = req.body as { snapshotSummary?: Record<string, unknown> } | null;
     if (!body || typeof body.snapshotSummary !== "object" || body.snapshotSummary === null) {
       res.status(400).json({ ok: false, error: "Missing pre-computed snapshotSummary JSON." });
@@ -1617,6 +1642,7 @@ export class ErrorOverlay {}
       }, 8000);
       if (typeof shutdownTimer.unref === "function") shutdownTimer.unref();
 
+      await adminControlService.flushAdminDocs();
       await checkpointCoordinator.flushAll({ force: true, reason });
       checkpointCoordinator.stopPeriodicLoop();
       aatService.stopBackgroundSchedulerLoop();

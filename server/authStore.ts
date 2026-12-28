@@ -988,7 +988,7 @@ export class AuthAndSyncStore {
 
   async updateUser(
     userId: string,
-    patch: { active?: boolean; displayName?: string; email?: string; newPlainPassword?: string }
+    patch: { active?: boolean; displayName?: string; email?: string; role?: UserRole; newPlainPassword?: string }
   ): Promise<PublicUserRecord | null> {
     if (!isSafeDocId(userId)) return null;
     const existing = await this.getUserById(userId);
@@ -996,6 +996,7 @@ export class AuthAndSyncStore {
 
     const updates: Partial<StoredUserRecord> = {};
     if (typeof patch.active === "boolean") updates.active = patch.active;
+    if (patch.role === "admin" || patch.role === "member") updates.role = patch.role;
     if (typeof patch.displayName === "string" && patch.displayName.trim()) {
       updates.displayName = patch.displayName.trim().slice(0, 80);
     }
@@ -1304,6 +1305,27 @@ export class AuthAndSyncStore {
     );
   }
 
+  async listActiveSessions(): Promise<StoredSessionRecord[]> {
+    const now = Date.now();
+    return this.runWithFallback(
+      async (db) => {
+        const snap = await db.collection("authSessions").get();
+        const out: StoredSessionRecord[] = [];
+        for (const doc of snap.docs) {
+          const d = doc.data() as unknown as StoredSessionRecord | undefined;
+          if (d && typeof d.sid === "string" && d.user && typeof d.expiresAtMs === "number" && d.expiresAtMs > now) {
+            out.push(d);
+          }
+        }
+        return out.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      },
+      () =>
+        Object.values(this.localState.sessions)
+          .filter((s) => s.expiresAtMs > now)
+          .sort((a, b) => b.createdAtMs - a.createdAtMs)
+    );
+  }
+
   /* -------------------- Persistent Approval Token Storage ------------------ */
 
   async saveApprovalToken(tokenHash: string, requestId: string, expiresAtMs: number): Promise<void> {
@@ -1434,6 +1456,41 @@ export class AuthAndSyncStore {
         this.persistLocalFile();
       }
     );
+  }
+
+  async listLockouts(): Promise<Array<{ keyHash: string; record: LockoutRecord }>> {
+    return this.runWithFallback(
+      async (db) => {
+        const snap = await db.collection("authLockouts").get();
+        const out: Array<{ keyHash: string; record: LockoutRecord }> = [];
+        for (const doc of snap.docs) {
+          const d = doc.data();
+          if (!d) continue;
+          out.push({
+            keyHash: doc.id,
+            record: {
+              failures: Number(d.failures ?? 0),
+              lockoutLevel: Number(d.lockoutLevel ?? 0),
+              lastFailureAtMs: Number(d.lastFailureAtMs ?? 0),
+              lockedUntilMs: Number(d.lockedUntilMs ?? 0),
+            },
+          });
+        }
+        return out.sort((a, b) => b.record.lastFailureAtMs - a.record.lastFailureAtMs);
+      },
+      () =>
+        Object.entries(this.localState.lockouts)
+          .map(([keyHash, record]) => ({ keyHash, record }))
+          .sort((a, b) => b.record.lastFailureAtMs - a.record.lastFailureAtMs)
+    );
+  }
+
+  async clearAllLockouts(): Promise<number> {
+    const existing = await this.listLockouts();
+    for (const item of existing) {
+      await this.clearLockout(item.keyHash);
+    }
+    return existing.length;
   }
 
   /* ------------------ Unified User & AI Sync Persistence ------------------- */

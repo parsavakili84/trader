@@ -176,12 +176,25 @@ function sanitizeJsonObject(val: unknown, maxBytes: number): Record<string, unkn
   }
 }
 
+export interface AuthAuditEventInput {
+  actor: string;
+  category: "users" | "auth" | "email" | "security";
+  action: string;
+  target: string;
+  summary: string;
+}
+
 export interface AuthMiddlewareBundle {
   requireFullAuth: (req: Request, res: Response, next: NextFunction) => void;
   requireAdmin: (req: Request, res: Response, next: NextFunction) => void;
   requireCsrfOrigin: (req: Request, res: Response, next: NextFunction) => void;
   /** The backing store (single firebase-admin app + local fallback) — shared with ML routes. */
   store: AuthAndSyncStore;
+  listActiveSessions: () => Promise<ServerSessionRecord[]>;
+  revokeSession: (sid: string) => Promise<void>;
+  revokeOtherSessions: (keepSid: string) => Promise<number>;
+  revokeUserSessions: (userId: string) => Promise<number>;
+  setAuditHook: (fn: (evt: AuthAuditEventInput) => void) => void;
 }
 
 export function registerAuthAndSyncRoutes(
@@ -190,6 +203,14 @@ export function registerAuthAndSyncRoutes(
 ): AuthMiddlewareBundle {
   const mem = getGlobalAuthMemory(opts.isElectronRuntime);
   const store = opts.store ?? new AuthAndSyncStore();
+  let auditHook: ((evt: AuthAuditEventInput) => void) | null = null;
+  const emitAudit = (evt: AuthAuditEventInput) => {
+    try {
+      auditHook?.(evt);
+    } catch {
+      // ignore audit hook failures
+    }
+  };
 
   const resolveSession = async (req: Request): Promise<ServerSessionRecord | null> => {
     const cookies = parseCookies(req.headers.cookie);
@@ -787,6 +808,13 @@ export function registerAuthAndSyncRoutes(
         role,
         createdBy: session.user.username,
       });
+      emitAudit({
+        actor: session.user.username,
+        category: "users",
+        action: "create_user",
+        target: created.username,
+        summary: `Created ${created.role} account ${created.username} (${created.email})`,
+      });
       res.status(201).json({ ok: true, user: created });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Could not create user.";
@@ -795,16 +823,25 @@ export function registerAuthAndSyncRoutes(
   });
 
   app.patch("/api/admin/users/:userId", requireCsrfOrigin, requireAdmin, async (req: Request, res: Response) => {
+    const session = (req as Request & { authSession?: ServerSessionRecord }).authSession!;
     const userId = String(req.params.userId || "");
     const body = req.body as {
       active?: unknown;
       displayName?: unknown;
       email?: unknown;
+      role?: unknown;
       newPassword?: unknown;
     } | null;
 
-    const patch: { active?: boolean; displayName?: string; email?: string; newPlainPassword?: string } = {};
+    const patch: {
+      active?: boolean;
+      displayName?: string;
+      email?: string;
+      role?: UserRole;
+      newPlainPassword?: string;
+    } = {};
     if (typeof body?.active === "boolean") patch.active = body.active;
+    if (body?.role === "admin" || body?.role === "member") patch.role = body.role;
     if (typeof body?.displayName === "string") patch.displayName = body.displayName;
     if (typeof body?.email === "string" && isValidEmail(body.email)) patch.email = body.email;
     if (typeof body?.newPassword === "string" && body.newPassword.trim().length >= PASSWORD_MIN_LENGTH) {
@@ -825,10 +862,19 @@ export function registerAuthAndSyncRoutes(
       await store.deleteUserSessions(userId).catch(() => {});
     }
 
+    emitAudit({
+      actor: session.user.username,
+      category: "users",
+      action: "update_user",
+      target: updated.username,
+      summary: `Updated user ${updated.username} (active=${updated.active}, role=${updated.role}${patch.newPlainPassword ? ", password reset" : ""})`,
+    });
+
     res.json({ ok: true, user: updated });
   });
 
   app.delete("/api/admin/users/:userId", requireCsrfOrigin, requireAdmin, async (req: Request, res: Response) => {
+    const session = (req as Request & { authSession?: ServerSessionRecord }).authSession!;
     const userId = String(req.params.userId || "");
     const deleted = await store.deleteUser(userId);
     if (!deleted) {
@@ -839,6 +885,13 @@ export function registerAuthAndSyncRoutes(
       if (s.user.userId === userId) mem.sessions.delete(sid);
     }
     await store.deleteUserSessions(userId).catch(() => {});
+    emitAudit({
+      actor: session.user.username,
+      category: "users",
+      action: "delete_user",
+      target: userId,
+      summary: `Deleted user account ${userId} and revoked active sessions`,
+    });
     res.json({ ok: true });
   });
 
@@ -848,6 +901,7 @@ export function registerAuthAndSyncRoutes(
   });
 
   app.post("/api/admin/pending-logins/:requestId/approve", requireCsrfOrigin, requireAdmin, async (req: Request, res: Response) => {
+    const session = (req as Request & { authSession?: ServerSessionRecord }).authSession!;
     const requestId = String(req.params.requestId || "");
     const loginReq = await store.getLoginRequest(requestId);
     if (!loginReq) {
@@ -869,6 +923,14 @@ export function registerAuthAndSyncRoutes(
       expiresMinutes: 10,
     });
 
+    emitAudit({
+      actor: session.user.username,
+      category: "auth",
+      action: "approve_login",
+      target: loginReq.username,
+      summary: `Approved member login for ${loginReq.username} (OTP sent=${emailRes.ok})`,
+    });
+
     res.json({
       ok: true,
       requestId,
@@ -878,15 +940,31 @@ export function registerAuthAndSyncRoutes(
   });
 
   app.post("/api/admin/pending-logins/:requestId/reject", requireCsrfOrigin, requireAdmin, async (req: Request, res: Response) => {
+    const session = (req as Request & { authSession?: ServerSessionRecord }).authSession!;
     const requestId = String(req.params.requestId || "");
     await store.rejectLoginRequest(requestId);
+    emitAudit({
+      actor: session.user.username,
+      category: "auth",
+      action: "reject_login",
+      target: requestId,
+      summary: `Rejected pending login request ${requestId}`,
+    });
     res.json({ ok: true });
   });
 
   app.post("/api/admin/smtp-test", requireCsrfOrigin, requireAdmin, async (req: Request, res: Response) => {
+    const session = (req as Request & { authSession?: ServerSessionRecord }).authSession!;
     const body = req.body as { testEmail?: unknown } | null;
     const testEmail = typeof body?.testEmail === "string" ? body.testEmail.trim() : undefined;
     const result = await testSmtpConnection(testEmail);
+    emitAudit({
+      actor: session.user.username,
+      category: "email",
+      action: "smtp_test",
+      target: testEmail || "default",
+      summary: `SMTP test ${result.ok ? "succeeded" : `failed (${result.error || "error"})`}`,
+    });
     res.json(result);
   });
 
@@ -1118,11 +1196,63 @@ export function registerAuthAndSyncRoutes(
     res.json({ ok: true });
   });
 
+  const listActiveSessions = async (): Promise<ServerSessionRecord[]> => {
+    pruneExpiredSessions(mem.sessions);
+    const persisted = await store.listActiveSessions().catch(() => []);
+    const merged = new Map<string, ServerSessionRecord>();
+    const now = Date.now();
+    for (const s of persisted) {
+      if (s.expiresAtMs > now) merged.set(s.sid, s);
+    }
+    for (const [sid, s] of mem.sessions.entries()) {
+      if (s.expiresAtMs > now) merged.set(sid, s);
+    }
+    return Array.from(merged.values()).sort((a, b) => b.createdAtMs - a.createdAtMs);
+  };
+
+  const revokeSession = async (sid: string): Promise<void> => {
+    mem.sessions.delete(sid);
+    await store.deleteSession(sid).catch(() => {});
+  };
+
+  const revokeOtherSessions = async (keepSid: string): Promise<number> => {
+    const all = await listActiveSessions();
+    let count = 0;
+    for (const s of all) {
+      if (s.sid !== keepSid) {
+        mem.sessions.delete(s.sid);
+        await store.deleteSession(s.sid).catch(() => {});
+        count += 1;
+      }
+    }
+    return count;
+  };
+
+  const revokeUserSessions = async (userId: string): Promise<number> => {
+    const all = await listActiveSessions();
+    let count = 0;
+    for (const s of all) {
+      if (s.user.userId === userId) {
+        mem.sessions.delete(s.sid);
+        count += 1;
+      }
+    }
+    await store.deleteUserSessions(userId).catch(() => {});
+    return count;
+  };
+
   return {
     requireFullAuth,
     requireAdmin,
     requireCsrfOrigin,
     store,
+    listActiveSessions,
+    revokeSession,
+    revokeOtherSessions,
+    revokeUserSessions,
+    setAuditHook: (fn) => {
+      auditHook = fn;
+    },
   };
 }
 
