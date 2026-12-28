@@ -101,6 +101,7 @@ interface AdminControlCenterProps {
   initialSection?: AdminSectionId;
   highlightRequestId?: string | null;
   onRuntimeConfigUpdated: () => void;
+  onPendingApprovalsCountChange?: (count: number) => void;
   onExitAdmin?: () => void;
 }
 
@@ -141,6 +142,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
   initialSection = "overview",
   highlightRequestId = null,
   onRuntimeConfigUpdated,
+  onPendingApprovalsCountChange,
   onExitAdmin,
 }) => {
   const isFa = lang === "fa";
@@ -462,6 +464,11 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
     setBusyApprovalId(requestId);
     try {
       const res = await approvePendingLogin(requestId);
+      setPendingLogins((prev) =>
+        prev.map((item) =>
+          item.requestId === requestId ? { ...item, approved: true, approvedAtMs: Date.now() } : item
+        )
+      );
       await refreshUsersAndPending();
       await refreshEmails();
       showBanner(
@@ -484,6 +491,9 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
     setBusyApprovalId(requestId);
     try {
       await rejectPendingLogin(requestId);
+      setPendingLogins((prev) =>
+        prev.map((item) => (item.requestId === requestId ? { ...item, rejected: true } : item))
+      );
       await refreshUsersAndPending();
       showBanner("ok", isFa ? "درخواست ورود رد شد." : "Login request rejected.");
     } catch (err) {
@@ -705,6 +715,12 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
     () => pendingLogins.filter((p) => !p.approved && !p.rejected).length,
     [pendingLogins]
   );
+
+  useEffect(() => {
+    if (!loading) {
+      onPendingApprovalsCountChange?.(pendingActiveCount);
+    }
+  }, [loading, pendingActiveCount, onPendingApprovalsCountChange]);
 
   const navItems: Array<{
     id: AdminSectionId;

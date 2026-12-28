@@ -1884,7 +1884,7 @@ export const TradingArenaView: React.FC<TradingArenaViewProps> = ({
                   <label className="flex items-center gap-1.5 cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={draftConfig.alerts?.emailEnabled ?? true}
+                      checked={draftConfig.alerts?.emailEnabled ?? false}
                       onChange={(e) =>
                         setDraftConfig({
                           ...draftConfig,

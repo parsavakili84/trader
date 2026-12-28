@@ -80,6 +80,7 @@ async function dispatchHighConfidenceFvgEntryAlert(params: {
         title: `FVG ${plan.side} Signal — ${symbol}`,
         bodyLines: lines,
         accent: plan.side === "LONG" ? "emerald" : "rose",
+        category: "fvg_signal",
       }).catch((err) => {
         logger.apiError("High-confidence FVG email alert failed", err, {
           symbol,

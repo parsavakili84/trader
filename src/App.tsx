@@ -587,7 +587,9 @@ export const App: React.FC = () => {
     const poll = async () => {
       try {
         const items = await listPendingLogins();
-        if (!cancelled) setPendingApprovalsCount(items.length);
+        if (!cancelled) {
+          setPendingApprovalsCount(items.filter((r) => !r.approved && !r.rejected).length);
+        }
       } catch {
         // ignore transient poll errors
       }
@@ -598,7 +600,7 @@ export const App: React.FC = () => {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [isAdmin, showSettings]);
+  }, [isAdmin, showSettings, activeTab]);
   const [cloudLoading, setCloudLoading] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
@@ -2752,6 +2754,7 @@ export const App: React.FC = () => {
                 initialSection={adminInitialSection}
                 highlightRequestId={highlightApprovalRequestId}
                 onRuntimeConfigUpdated={() => void reloadSiteRuntimeConfig()}
+                onPendingApprovalsCountChange={setPendingApprovalsCount}
                 onExitAdmin={() => setActiveTab("overview")}
               />
             </div>

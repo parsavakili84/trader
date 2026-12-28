@@ -862,10 +862,11 @@ export function runMirzaBotBacktest(
   }
 
   let openPos: OpenPos | null = null;
-  const startBar = Math.min(bars.length - 1, 24);
+  const startBar = bars.length > 0 ? Math.min(bars.length - 1, 24) : 0;
 
   for (let i = startBar; i < bars.length; i++) {
     const bar = bars[i];
+    if (!bar) continue;
 
     // 1. Resolve open trade first (adverse-first)
     if (openPos) {

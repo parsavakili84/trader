@@ -118,6 +118,10 @@ test("AdminControlService: sanitizes site config, enforces module access levels,
     const defaults = createDefaultSiteAdminConfig();
     assert.equal(defaults.modules.overview, "enabled");
     assert.equal(defaults.maintenance.enabled, false);
+    assert.equal(defaults.email.categories.arena_alert, false);
+    assert.equal(defaults.email.categories.fvg_signal, false);
+    assert.equal(defaults.email.categories.admin_login_notice, false);
+    assert.equal(defaults.notifications.emailAlertsEnabled, false);
 
     const updated = await service.updateSiteConfig(
       {
@@ -136,8 +140,23 @@ test("AdminControlService: sanitizes site config, enforces module access levels,
           ...defaults.maintenance,
           enabled: true,
         },
+        email: {
+          ...defaults.email,
+          categories: {
+            ...defaults.email.categories,
+            arena_alert: true,
+          },
+          templates: {
+            ...defaults.email.templates,
+            arena_alert: {
+              ...defaults.email.templates.arena_alert,
+              enabled: true,
+            },
+          },
+        },
         notifications: {
           ...defaults.notifications,
+          emailAlertsEnabled: true,
           defaultCooldownMinutes: 9999,
           fvgMinConfidencePct: 120,
         },
@@ -158,7 +177,7 @@ test("AdminControlService: sanitizes site config, enforces module access levels,
 
     await service.flushAdminDocs();
 
-    // Verify persistence across fresh instance
+    // Verify persistence across fresh instance (including explicit admin opt-in for arena_alert)
     const store2 = new AuthAndSyncStore(storePath);
     const service2 = new AdminControlService(createMockDeps(store2));
     await service2.ensureHydrated();
@@ -166,6 +185,8 @@ test("AdminControlService: sanitizes site config, enforces module access levels,
     assert.equal(reloaded.branding.siteNameEn, "Custom Radar");
     assert.equal(reloaded.maintenance.enabled, true);
     assert.equal(reloaded.modules.arena, "admin_only");
+    assert.equal(reloaded.email.categories.arena_alert, true);
+    assert.equal(reloaded.notifications.emailAlertsEnabled, true);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

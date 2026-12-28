@@ -153,3 +153,11 @@ test("runMirzaBotBacktest executes deterministically and produces session breakd
   assert.equal(report.sessionBreakdown.length, 4);
   assert.ok(report.winRatePct >= 0 && report.winRatePct <= 100);
 });
+
+test("runMirzaBotBacktest handles empty bars array safely without throwing", () => {
+  const report = runMirzaBotBacktest([], DEFAULT_MIRZA_BOT_CONFIG);
+  assert.equal(report.totalTrades, 0);
+  assert.equal(report.equityCurve.length, 0);
+  assert.equal(report.endingEquityUsd, DEFAULT_MIRZA_BOT_CONFIG.accountBalanceUsd);
+});
+

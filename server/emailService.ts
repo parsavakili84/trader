@@ -62,17 +62,29 @@ function interpolateTemplate(tpl: string, vars: Record<string, string>): string 
 
 function checkCategoryAllowed(category: EmailCategory): { allowed: boolean; reason?: string } {
   if (category === "smtp_test") return { allowed: true };
+  const isAutomated =
+    category === "arena_alert" ||
+    category === "fvg_signal" ||
+    category === "admin_login_notice";
   const rt = getRuntimeEmailSettings();
-  if (!rt) return { allowed: true };
+  if (!rt) {
+    // Automated/background emails are strictly OFF until Admin Control config explicitly enables them
+    if (isAutomated) {
+      return {
+        allowed: false,
+        reason: `Automated email '${category}' is OFF by default until enabled by Admin.`,
+      };
+    }
+    return { allowed: true };
+  }
   if (!rt.masterEnabled) {
     return { allowed: false, reason: "Email sending is globally paused in Admin Panel." };
   }
-  if (category !== "admin_login_notice" && category !== "user_otp") {
-    if (rt.categories[category] === false) {
-      return { allowed: false, reason: `Email category '${category}' is disabled in Admin Panel.` };
-    }
-  } else if (rt.categories[category] === false) {
+  if (rt.categories[category] !== true) {
     return { allowed: false, reason: `Email category '${category}' is disabled in Admin Panel.` };
+  }
+  if (rt.templates?.[category]?.enabled === false) {
+    return { allowed: false, reason: `Email template '${category}' is disabled in Admin Panel.` };
   }
   return { allowed: true };
 }
@@ -223,14 +235,17 @@ async function dispatchEmail(payload: {
 }): Promise<{ ok: boolean; messageId?: string; error?: string }> {
   const policy = checkCategoryAllowed(payload.category);
   if (!policy.allowed) {
-    recordDelivery({
-      category: payload.category,
-      to: payload.to,
-      subject: payload.subject,
-      status: "skipped",
-      error: policy.reason,
-      actor: payload.actor,
-    });
+    // Avoid flooding delivery history with routine background bot ticks when bot alerts are OFF
+    if (payload.category !== "arena_alert" && payload.category !== "fvg_signal") {
+      recordDelivery({
+        category: payload.category,
+        to: payload.to,
+        subject: payload.subject,
+        status: "skipped",
+        error: policy.reason,
+        actor: payload.actor,
+      });
+    }
     return { ok: false, error: policy.reason };
   }
 

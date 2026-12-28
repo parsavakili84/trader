@@ -104,8 +104,8 @@ export interface ArenaAlertConfig {
 
 export const DEFAULT_ARENA_ALERT_CONFIG: ArenaAlertConfig = {
   enabled: true,
-  emailEnabled: true,
-  telegramEnabled: true,
+  emailEnabled: false,
+  telegramEnabled: false,
   notifyOnOpen: true,
   notifyOnClose: true,
   notifyOnEvolution: true,

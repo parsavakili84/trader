@@ -139,10 +139,10 @@ export function createDefaultSiteAdminConfig(): SiteAdminConfig {
       fromNameOverride: "",
       notifyEmailOverride: "",
       categories: {
-        admin_login_notice: true,
+        admin_login_notice: false,
         user_otp: true,
-        arena_alert: true,
-        fvg_signal: true,
+        arena_alert: false,
+        fvg_signal: false,
         admin_broadcast: true,
       },
       templates: {
@@ -151,7 +151,7 @@ export function createDefaultSiteAdminConfig(): SiteAdminConfig {
           heading: "Market Radar — تایید ورود در پنل ادمین",
           footerNote:
             "در صورت باز نشدن دکمه، مستقیماً وارد پنل مدیریت Market Radar شوید و از بخش مدیریت کاربران اقدام کنید.",
-          enabled: true,
+          enabled: false,
         },
         user_otp: {
           subjectTemplate: "Your Market Radar Access Code: {{otpCode}}",
@@ -165,14 +165,14 @@ export function createDefaultSiteAdminConfig(): SiteAdminConfig {
           heading: "Market Radar AI Trading Arena",
           footerNote:
             "Market Radar AI Trading Arena (simulation on real market prices — not financial advice).",
-          enabled: true,
+          enabled: false,
         },
         fvg_signal: {
           subjectTemplate: "[Market Radar FVG] {{title}}",
           heading: "Market Radar FVG Bot Alert",
           footerNote:
             "Market Radar 24/7 FVG Simulation Signal (read-only research alert — not financial advice).",
-          enabled: true,
+          enabled: false,
         },
         admin_broadcast: {
           subjectTemplate: "[Market Radar] {{subject}}",
@@ -189,8 +189,8 @@ export function createDefaultSiteAdminConfig(): SiteAdminConfig {
       defaultSessionFilter: "ALL_HOURS",
       defaultBearishReversalOverride: true,
       defaultCooldownMinutes: 30,
-      emailAlertsEnabled: true,
-      telegramAlertsEnabled: true,
+      emailAlertsEnabled: false,
+      telegramAlertsEnabled: false,
       arenaMilestoneAlerts: true,
       fvgHighConfAlerts: true,
       fvgMinConfidencePct: 75,
@@ -442,7 +442,18 @@ export class AdminControlService {
     }
   ) {
     // Wire live email runtime settings & delivery recorder immediately
-    setEmailRuntimeConfigProvider(() => this.config.email);
+    setEmailRuntimeConfigProvider(() => ({
+      ...this.config.email,
+      categories: {
+        ...this.config.email.categories,
+        arena_alert:
+          this.config.email.categories.arena_alert &&
+          this.config.notifications.emailAlertsEnabled,
+        fvg_signal:
+          this.config.email.categories.fvg_signal &&
+          this.config.notifications.emailAlertsEnabled,
+      },
+    }));
     setEmailDeliveryRecorder((entry) => {
       const item: EmailLogItem = {
         id: `eml_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
@@ -471,11 +482,24 @@ export class AdminControlService {
       ]);
 
       if (cfgDoc && typeof cfgDoc === "object") {
-        this.config = sanitizeSiteAdminConfig(
+        const rawDoc = cfgDoc as Record<string, unknown>;
+        const hydrated = sanitizeSiteAdminConfig(
           cfgDoc,
           createDefaultSiteAdminConfig(),
-          String(cfgDoc.updatedBy || "system")
+          String(rawDoc.updatedBy || "system")
         );
+        // One-time migration for configs created before automated emails became strictly opt-in
+        if (rawDoc.emailOptInMigrated !== true) {
+          hydrated.email.categories.arena_alert = false;
+          hydrated.email.categories.fvg_signal = false;
+          hydrated.email.categories.admin_login_notice = false;
+          hydrated.email.templates.arena_alert.enabled = false;
+          hydrated.email.templates.fvg_signal.enabled = false;
+          hydrated.email.templates.admin_login_notice.enabled = false;
+          hydrated.notifications.emailAlertsEnabled = false;
+          this.schedulePersist(DOC_SITE_CONFIG);
+        }
+        this.config = hydrated;
       }
       if (logsDoc && Array.isArray(logsDoc.items)) {
         this.emailLogs = (logsDoc.items as EmailLogItem[]).slice(0, MAX_EMAIL_LOGS);
@@ -510,7 +534,10 @@ export class AdminControlService {
         ADMIN_OWNER_ID,
         ADMIN_SUBCOLLECTION,
         DOC_SITE_CONFIG,
-        this.config as unknown as Record<string, unknown>
+        {
+          ...(this.config as unknown as Record<string, unknown>),
+          emailOptInMigrated: true,
+        }
       );
     } else if (docId === DOC_EMAIL_LOGS) {
       await this.deps.store.setUserSubDoc(
@@ -801,7 +828,7 @@ export class AdminControlService {
         totalUsers: users.length,
         activeUsers: users.filter((u) => u.active).length,
         adminUsers: users.filter((u) => u.role === "admin").length,
-        pendingLogins: pendingLogins.length,
+        pendingLogins: pendingLogins.filter((p) => !p.approved && !p.rejected).length,
         activeSessions: sessions.length,
         activeLockouts,
         emailsSent24h,
