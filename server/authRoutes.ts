@@ -16,11 +16,9 @@ import {
   USERNAME_MIN_LENGTH,
   buildSessionCookieOptions,
   constantTimeHexEqual,
-  createEmptyLockout,
   generateOtpCode,
   getLockoutRetryAfterSeconds,
   hashIdentifier,
-  hashPassword,
   isAllowedRequestOrigin,
   isLoopbackHost,
   isValidEmail,
@@ -29,7 +27,6 @@ import {
   normalizeUsername,
   parseCookies,
   recordFailedAttempt,
-  resolvePublicSiteOrigin,
   sha256Hex,
   signSessionId,
   verifyOtp,
@@ -38,15 +35,11 @@ import {
 } from "./authSecurity";
 import {
   AuthAndSyncStore,
-  type PublicLoginRequest,
-  type PublicUserRecord,
-  type StoredUserRecord,
   type UserRole,
 } from "./authStore";
 import {
   getSmtpStatus,
   isSmtpConfigured,
-  sendAdminLoginNotice,
   sendUserOtpEmail,
   testSmtpConnection,
 } from "./emailService";
@@ -67,13 +60,13 @@ export interface ServerSessionRecord {
 }
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const OTP_RESEND_COOLDOWN_MS = 45 * 1000; // 45 seconds cooldown between OTP resends
 const MAX_SESSIONS = 2000;
 const GLOBAL_KEY = "__marketRadarAuthState_v2__";
 
 interface GlobalAuthMemory {
   sessionSecret: string;
   sessions: Map<string, ServerSessionRecord>;
-  approvalTokens: Map<string, { requestId: string; expiresAtMs: number }>;
 }
 
 function resolveSessionSecret(isElectronRuntime: boolean): string {
@@ -97,7 +90,6 @@ function getGlobalAuthMemory(isElectronRuntime = false): GlobalAuthMemory {
     g[GLOBAL_KEY] = {
       sessionSecret: resolveSessionSecret(isElectronRuntime),
       sessions: new Map(),
-      approvalTokens: new Map(),
     };
   }
   return g[GLOBAL_KEY]!;
@@ -109,21 +101,6 @@ function pruneExpiredSessions(map: Map<string, ServerSessionRecord>): void {
     if (v.expiresAtMs <= now) map.delete(k);
   }
   while (map.size >= MAX_SESSIONS) {
-    const oldest = map.keys().next().value;
-    if (!oldest) break;
-    map.delete(oldest);
-  }
-}
-
-// Bound the in-memory approval-token map (it is not lockout state, but it grows
-// per login request): drop expired entries first, then cap total size.
-const MAX_APPROVAL_TOKENS = 500;
-function pruneApprovalTokens(map: Map<string, { requestId: string; expiresAtMs: number }>): void {
-  const now = Date.now();
-  for (const [k, v] of map.entries()) {
-    if (v.expiresAtMs <= now) map.delete(k);
-  }
-  while (map.size >= MAX_APPROVAL_TOKENS) {
     const oldest = map.keys().next().value;
     if (!oldest) break;
     map.delete(oldest);
@@ -550,7 +527,7 @@ export function registerAuthAndSyncRoutes(
       return;
     }
 
-    // Members require Admin Panel approval + SMTP Email OTP
+    // Direct Email OTP Verification for member accounts (no second password, no admin approval)
     if (!isSmtpConfigured()) {
       res.status(503).json({
         ok: false,
@@ -572,51 +549,143 @@ export function registerAuthAndSyncRoutes(
       userAgent,
     });
 
-    // Send email alert to Administrator pointing directly to the real production site's Admin Panel
-    const publicSiteOrigin = resolvePublicSiteOrigin({
-      publicSiteUrl: process.env.PUBLIC_SITE_URL,
-      renderExternalUrl: process.env.RENDER_EXTERNAL_URL,
-      appUrl: process.env.APP_URL,
-    });
-    const approveUrl = `${publicSiteOrigin}/?adminPanel=approvals&requestId=${encodeURIComponent(loginReq.requestId)}`;
+    const otpCode = generateOtpCode();
+    const issuedReq = await store.approveLoginRequest(loginReq.requestId, otpCode, OTP_TTL_MS);
+    if (!issuedReq) {
+      res.status(500).json({
+        ok: false,
+        code: "OTP_ISSUE_FAILED",
+        error: "Could not generate email verification code. Please try again.",
+      });
+      return;
+    }
 
-    void sendAdminLoginNotice({
+    const emailRes = await sendUserOtpEmail({
+      toEmail: matchedEmail,
       username: cleanUser,
-      email: matchedEmail,
-      ip,
-      userAgent,
-      requestId: loginReq.requestId,
-      approveUrl,
-    }).catch(() => {});
+      otpCode,
+      expiresMinutes: Math.round(OTP_TTL_MS / 60_000),
+    });
+
+    if (!emailRes.ok) {
+      await store.rejectLoginRequest(loginReq.requestId).catch(() => {});
+      res.status(503).json({
+        ok: false,
+        code: "OTP_EMAIL_FAILED",
+        error:
+          emailRes.error ||
+          "Could not send verification code to your email. Please try again or check email settings.",
+      });
+      return;
+    }
+
+    emitAudit({
+      actor: cleanUser,
+      category: "auth",
+      action: "send_login_otp",
+      target: cleanUser,
+      summary: `Direct email OTP dispatched to ${maskEmail(matchedEmail)} (no admin approval needed)`,
+    });
 
     res.json({
       ok: true,
-      stage: "approval_pending",
+      stage: "otp_required",
       requestId: loginReq.requestId,
       username: cleanUser,
       isAdminLogin: false,
       emailMasked: maskEmail(matchedEmail),
-      message: "مشخصات مرحله اول تایید شد. در انتظار تایید مدیر در پنل مدیریت برای ارسال کد یکبارمصرف.",
+      otpExpiresAtMs: issuedReq.otpExpiresAtMs,
+      resendCooldownSec: Math.round(OTP_RESEND_COOLDOWN_MS / 1000),
+      message: "کد ۶ رقمی تایید به ایمیل شما ارسال شد.",
     });
   });
 
-  // Poll login request status (while user waits for Admin approval)
-  app.get("/api/auth/login-status/:requestId", async (req: Request, res: Response) => {
-    const requestId = String(req.params.requestId || "");
+  // Resend 6-digit Email OTP directly to the user with server-enforced cooldown
+  app.post("/api/auth/resend-otp", requireCsrfOrigin, async (req: Request, res: Response) => {
+    const otpLockKey = `otp_${getClientLockoutKey(req, mem.sessionSecret)}`;
+    const existingOtpLock = await store.getLockout(otpLockKey);
+    const otpRetryAfter = getLockoutRetryAfterSeconds(existingOtpLock);
+    if (otpRetryAfter > 0) {
+      res.setHeader("Retry-After", String(otpRetryAfter));
+      res.status(429).json({
+        ok: false,
+        code: "LOCKED_OUT",
+        retryAfterSec: otpRetryAfter,
+        error: `Too many invalid attempts. Try again in ${otpRetryAfter}s.`,
+      });
+      return;
+    }
+
+    const body = req.body as { requestId?: unknown } | null;
+    const requestId = String(body?.requestId || "").trim();
+    if (!requestId) {
+      res.status(400).json({ ok: false, error: "Invalid verification session." });
+      return;
+    }
+
     const loginReq = await store.getLoginRequest(requestId);
-    if (!loginReq) {
-      res.status(404).json({ ok: false, error: "Login request expired or not found." });
+    if (!loginReq || loginReq.completed || loginReq.rejected) {
+      res.status(400).json({
+        ok: false,
+        code: "SESSION_EXPIRED",
+        error: "Verification session expired. Please sign in again.",
+      });
+      return;
+    }
+
+    const now = Date.now();
+    const lastSentAt = loginReq.approvedAtMs || loginReq.createdAtMs || 0;
+    const elapsedMs = now - lastSentAt;
+    if (elapsedMs < OTP_RESEND_COOLDOWN_MS) {
+      const waitSec = Math.ceil((OTP_RESEND_COOLDOWN_MS - elapsedMs) / 1000);
+      res.setHeader("Retry-After", String(waitSec));
+      res.status(429).json({
+        ok: false,
+        code: "RESEND_COOLDOWN",
+        retryAfterSec: waitSec,
+        error: `Please wait ${waitSec}s before requesting another code.`,
+      });
+      return;
+    }
+
+    if (!isSmtpConfigured()) {
+      res.status(503).json({
+        ok: false,
+        code: "SMTP_UNCONFIGURED",
+        error: "SMTP email server is not configured.",
+      });
+      return;
+    }
+
+    const otpCode = generateOtpCode();
+    const refreshed = await store.approveLoginRequest(requestId, otpCode, OTP_TTL_MS);
+    if (!refreshed) {
+      res.status(400).json({ ok: false, error: "Could not refresh verification code." });
+      return;
+    }
+
+    const emailRes = await sendUserOtpEmail({
+      toEmail: loginReq.email,
+      username: loginReq.username,
+      otpCode,
+      expiresMinutes: Math.round(OTP_TTL_MS / 60_000),
+    });
+
+    if (!emailRes.ok) {
+      res.status(503).json({
+        ok: false,
+        code: "OTP_EMAIL_FAILED",
+        error: emailRes.error || "Could not resend verification email.",
+      });
       return;
     }
 
     res.json({
       ok: true,
-      requestId: loginReq.requestId,
-      approved: loginReq.approved,
-      rejected: loginReq.rejected,
-      completed: loginReq.completed,
+      requestId,
       emailMasked: maskEmail(loginReq.email),
-      otpExpiresAtMs: loginReq.otpExpiresAtMs,
+      otpExpiresAtMs: refreshed.otpExpiresAtMs,
+      resendCooldownSec: Math.round(OTP_RESEND_COOLDOWN_MS / 1000),
     });
   });
 
@@ -710,36 +779,6 @@ export function registerAuthAndSyncRoutes(
     issueSessionCookie(req, res, session);
 
     res.json({ ok: true, stage: "authenticated", user: sessionUser });
-  });
-
-  // Redirect legacy email approval links directly to the Admin Panel
-  const redirectToAdminApprovals = (req: Request, res: Response, rawRequestId: string) => {
-    const safeRequestId = /^[a-zA-Z0-9_-]{4,120}$/.test(rawRequestId) ? rawRequestId : "";
-    const publicSiteOrigin = resolvePublicSiteOrigin({
-      publicSiteUrl: process.env.PUBLIC_SITE_URL,
-      renderExternalUrl: process.env.RENDER_EXTERNAL_URL,
-      appUrl: process.env.APP_URL,
-    });
-    const target = safeRequestId
-      ? `${publicSiteOrigin}/?adminPanel=approvals&requestId=${encodeURIComponent(safeRequestId)}`
-      : `${publicSiteOrigin}/?adminPanel=approvals`;
-    res.redirect(302, target);
-  };
-
-  app.get("/api/auth/approve-magic/:requestId/:token", (req: Request, res: Response) => {
-    redirectToAdminApprovals(req, res, String(req.params.requestId || ""));
-  });
-
-  app.get("/approve", (req: Request, res: Response) => {
-    redirectToAdminApprovals(req, res, String(req.query.requestId || ""));
-  });
-
-  // Legacy second-password approval endpoint removed — approvals now happen directly in the authenticated Admin Panel
-  app.post("/api/auth/approve-with-second-password", requireCsrfOrigin, (_req: Request, res: Response) => {
-    res.status(410).json({
-      ok: false,
-      error: "تایید با رمز دوم حذف شده است. لطفاً وارد پنل ادمین شده و درخواست را مستقیماً تایید کنید.",
-    });
   });
 
   app.post("/api/auth/logout", requireCsrfOrigin, async (req: Request, res: Response) => {
@@ -891,64 +930,6 @@ export function registerAuthAndSyncRoutes(
       action: "delete_user",
       target: userId,
       summary: `Deleted user account ${userId} and revoked active sessions`,
-    });
-    res.json({ ok: true });
-  });
-
-  app.get("/api/admin/pending-logins", requireAdmin, async (_req: Request, res: Response) => {
-    const requests = await store.listPendingLoginRequests();
-    res.json({ ok: true, requests });
-  });
-
-  app.post("/api/admin/pending-logins/:requestId/approve", requireCsrfOrigin, requireAdmin, async (req: Request, res: Response) => {
-    const session = (req as Request & { authSession?: ServerSessionRecord }).authSession!;
-    const requestId = String(req.params.requestId || "");
-    const loginReq = await store.getLoginRequest(requestId);
-    if (!loginReq) {
-      res.status(404).json({ ok: false, error: "Login request not found." });
-      return;
-    }
-
-    const otpCode = generateOtpCode();
-    const approved = await store.approveLoginRequest(requestId, otpCode, OTP_TTL_MS);
-    if (!approved) {
-      res.status(400).json({ ok: false, error: "Could not approve request." });
-      return;
-    }
-
-    const emailRes = await sendUserOtpEmail({
-      toEmail: loginReq.email,
-      username: loginReq.username,
-      otpCode,
-      expiresMinutes: 10,
-    });
-
-    emitAudit({
-      actor: session.user.username,
-      category: "auth",
-      action: "approve_login",
-      target: loginReq.username,
-      summary: `Approved member login for ${loginReq.username} (OTP sent=${emailRes.ok})`,
-    });
-
-    res.json({
-      ok: true,
-      requestId,
-      otpDispatched: emailRes.ok,
-      emailError: emailRes.error,
-    });
-  });
-
-  app.post("/api/admin/pending-logins/:requestId/reject", requireCsrfOrigin, requireAdmin, async (req: Request, res: Response) => {
-    const session = (req as Request & { authSession?: ServerSessionRecord }).authSession!;
-    const requestId = String(req.params.requestId || "");
-    await store.rejectLoginRequest(requestId);
-    emitAudit({
-      actor: session.user.username,
-      category: "auth",
-      action: "reject_login",
-      target: requestId,
-      summary: `Rejected pending login request ${requestId}`,
     });
     res.json({ ok: true });
   });

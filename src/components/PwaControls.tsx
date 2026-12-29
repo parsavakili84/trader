@@ -138,7 +138,7 @@ export const PwaHeaderUpdateButton: React.FC<PwaHeaderUpdateButtonProps> = ({
             ? "بررسی وجود نسخه جدید وب‌اپلیکیشن"
             : "Check for Web App updates"
       }
-      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-60 ${
+      className={`inline-flex items-center gap-1 sm:gap-1.5 rounded-md border px-2 sm:px-2.5 min-h-[34px] text-[11px] sm:text-xs font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-60 ${
         update.updateAvailable
           ? "border-rm-jade/60 bg-rm-jade/15 text-rm-jade-ink hover:bg-rm-jade/25"
           : recentUpToDate
@@ -406,7 +406,7 @@ export const OfflineIndicator: React.FC<OfflineIndicatorProps> = ({ lang }) => {
       aria-live="polite"
       data-testid="pwa-offline-indicator"
       dir={isFa ? "rtl" : "ltr"}
-      className="fixed bottom-4 start-4 z-50 flex items-center gap-2 rounded-lg border border-rm-amber/50 bg-rm-surface px-3.5 py-2 text-xs font-medium text-rm-amber shadow-lg"
+      className="fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom,0px))] lg:bottom-4 start-3 sm:start-4 z-50 flex items-center gap-2 rounded-lg border border-rm-amber/50 bg-rm-surface px-3 py-2 text-xs font-medium text-rm-amber shadow-lg"
     >
       <WifiOff className="h-3.5 w-3.5 shrink-0" />
       <span>

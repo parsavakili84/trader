@@ -15,6 +15,7 @@ import {
   Lock,
   Mail,
   Pause,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
@@ -25,7 +26,6 @@ import {
   Sliders,
   Trash2,
   Unlock,
-  UserCheck,
   UserPlus,
   Users,
   X,
@@ -62,16 +62,12 @@ import {
   wakeAllAdminEngines,
 } from "../lib/adminApi";
 import {
-  approvePendingLogin,
   createAdminUser,
   deleteAdminUser,
   listAdminUsers,
-  listPendingLoginRequests,
-  rejectPendingLogin,
   updateAdminUser,
   type AuthRole,
   type ManagedUser,
-  type PendingLoginItem,
   type SmtpStatus,
 } from "../lib/authApi";
 import {
@@ -99,9 +95,7 @@ interface AdminControlCenterProps {
   lang: "en" | "fa";
   currentUserId?: string | null;
   initialSection?: AdminSectionId;
-  highlightRequestId?: string | null;
   onRuntimeConfigUpdated: () => void;
-  onPendingApprovalsCountChange?: (count: number) => void;
   onExitAdmin?: () => void;
 }
 
@@ -140,9 +134,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
   lang,
   currentUserId,
   initialSection = "overview",
-  highlightRequestId = null,
   onRuntimeConfigUpdated,
-  onPendingApprovalsCountChange,
   onExitAdmin,
 }) => {
   const isFa = lang === "fa";
@@ -157,7 +149,6 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
   const [overview, setOverview] = useState<AdminOverviewPayload | null>(null);
   const [config, setConfig] = useState<SiteAdminConfig | null>(null);
   const [users, setUsers] = useState<ManagedUser[]>([]);
-  const [pendingLogins, setPendingLogins] = useState<PendingLoginItem[]>([]);
   const [smtpStatus, setSmtpStatus] = useState<SmtpStatus | null>(null);
   const [emailLogs, setEmailLogs] = useState<EmailLogItem[]>([]);
   const [announcements, setAnnouncements] = useState<SiteAnnouncement[]>([]);
@@ -184,8 +175,10 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [resetPwdUserId, setResetPwdUserId] = useState<string | null>(null);
   const [resetPwdValue, setResetPwdValue] = useState("");
+  const [editUserId, setEditUserId] = useState<string | null>(null);
+  const [editDisplayName, setEditDisplayName] = useState("");
+  const [editEmail, setEditEmail] = useState("");
   const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
-  const [busyApprovalId, setBusyApprovalId] = useState<string | null>(null);
 
   // Security & Audit section filters
   const [auditSearch, setAuditSearch] = useState("");
@@ -203,12 +196,6 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
     }
   }, [initialSection]);
 
-  useEffect(() => {
-    if (highlightRequestId) {
-      setSection("users");
-    }
-  }, [highlightRequestId]);
-
   const loadAll = useCallback(async (isInitial = false) => {
     if (isInitial) setLoading(true);
     else setRefreshing(true);
@@ -217,7 +204,6 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
         ovRes,
         cfgRes,
         usrRes,
-        pendRes,
         emRes,
         notRes,
         sesRes,
@@ -227,7 +213,6 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
         fetchAdminOverview(),
         fetchSiteAdminConfig(),
         listAdminUsers(),
-        listPendingLoginRequests(),
         fetchEmailLogs(),
         fetchAdminNotifications(),
         fetchAdminSessions(),
@@ -240,7 +225,6 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       setConfig(cfgRes);
       setUsers(usrRes.users);
       setSmtpStatus(emRes.smtpStatus || usrRes.smtpStatus);
-      setPendingLogins(pendRes);
       setEmailLogs(emRes.logs);
       setAnnouncements(notRes.announcements);
       setSessions(sesRes);
@@ -306,16 +290,14 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
     }
   }, []);
 
-  const refreshUsersAndPending = useCallback(async () => {
+  const refreshUsers = useCallback(async () => {
     try {
-      const [usrRes, pendRes, ovRes, audRes] = await Promise.all([
+      const [usrRes, ovRes, audRes] = await Promise.all([
         listAdminUsers(),
-        listPendingLoginRequests(),
         fetchAdminOverview(),
         fetchAdminAuditLogs(),
       ]);
       setUsers(usrRes.users);
-      setPendingLogins(pendRes);
       setOverview(ovRes);
       setAuditLogs(audRes);
     } catch {
@@ -458,50 +440,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
     showBanner("ok", isFa ? "فایل پشتیبان تنظیمات دانلود شد." : "Configuration JSON backup downloaded.");
   };
 
-  /* --------------------------- Users & Approvals handlers --------------------------- */
-
-  const handleApproveLogin = async (requestId: string) => {
-    setBusyApprovalId(requestId);
-    try {
-      const res = await approvePendingLogin(requestId);
-      setPendingLogins((prev) =>
-        prev.map((item) =>
-          item.requestId === requestId ? { ...item, approved: true, approvedAtMs: Date.now() } : item
-        )
-      );
-      await refreshUsersAndPending();
-      await refreshEmails();
-      showBanner(
-        res.otpDispatched ? "ok" : "err",
-        res.otpDispatched
-          ? isFa
-            ? "درخواست ورود تایید شد و کد ۶ رقمی OTP برای کاربر ایمیل گردید."
-            : "Login approved and 6-digit OTP emailed to the user."
-          : res.emailError ||
-              (isFa ? "تایید ثبت شد اما ارسال ایمیل OTP با خطا مواجه شد." : "Approved, but OTP email failed.")
-      );
-    } catch (err) {
-      showBanner("err", err instanceof Error ? err.message : "Approval failed");
-    } finally {
-      setBusyApprovalId(null);
-    }
-  };
-
-  const handleRejectLogin = async (requestId: string) => {
-    setBusyApprovalId(requestId);
-    try {
-      await rejectPendingLogin(requestId);
-      setPendingLogins((prev) =>
-        prev.map((item) => (item.requestId === requestId ? { ...item, rejected: true } : item))
-      );
-      await refreshUsersAndPending();
-      showBanner("ok", isFa ? "درخواست ورود رد شد." : "Login request rejected.");
-    } catch (err) {
-      showBanner("err", err instanceof Error ? err.message : "Rejection failed");
-    } finally {
-      setBusyApprovalId(null);
-    }
-  };
+  /* --------------------------- User Management handlers --------------------------- */
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -521,7 +460,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       setNewPassword("");
       setNewRole("member");
       setShowCreateUser(false);
-      await refreshUsersAndPending();
+      await refreshUsers();
       showBanner("ok", isFa ? "حساب کاربری جدید با موفقیت ایجاد شد." : "New user account created.");
     } catch (err) {
       showBanner("err", err instanceof Error ? err.message : "Failed to create user");
@@ -534,7 +473,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
     setBusyUserId(u.userId);
     try {
       await updateAdminUser(u.userId, { active: !u.active });
-      await refreshUsersAndPending();
+      await refreshUsers();
       showBanner(
         "ok",
         u.active
@@ -557,7 +496,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
     setBusyUserId(u.userId);
     try {
       await updateAdminUser(u.userId, { role: nextRole });
-      await refreshUsersAndPending();
+      await refreshUsers();
       showBanner(
         "ok",
         isFa
@@ -566,6 +505,34 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       );
     } catch (err) {
       showBanner("err", err instanceof Error ? err.message : "Role update failed");
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleSaveUserEdit = async (u: ManagedUser) => {
+    const trimmedEmail = editEmail.trim();
+    const trimmedName = editDisplayName.trim();
+    if (!trimmedEmail || !trimmedEmail.includes("@")) {
+      showBanner("err", isFa ? "لطفاً یک آدرس ایمیل معتبر وارد کنید." : "Please enter a valid email address.");
+      return;
+    }
+    setBusyUserId(u.userId);
+    try {
+      await updateAdminUser(u.userId, {
+        displayName: trimmedName || u.username,
+        email: trimmedEmail,
+      });
+      setEditUserId(null);
+      await refreshUsers();
+      showBanner(
+        "ok",
+        isFa
+          ? `اطلاعات کاربر ${u.username} با موفقیت بروزرسانی شد.`
+          : `Profile for ${u.username} updated successfully.`
+      );
+    } catch (err) {
+      showBanner("err", err instanceof Error ? err.message : "Profile update failed");
     } finally {
       setBusyUserId(null);
     }
@@ -581,7 +548,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       await updateAdminUser(u.userId, { newPassword: resetPwdValue });
       setResetPwdUserId(null);
       setResetPwdValue("");
-      await refreshUsersAndPending();
+      await refreshUsers();
       showBanner(
         "ok",
         isFa
@@ -600,7 +567,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
     try {
       await deleteAdminUser(u.userId);
       setConfirmDeleteUserId(null);
-      await refreshUsersAndPending();
+      await refreshUsers();
       showBanner("ok", isFa ? `کاربر ${u.username} به‌طور کامل حذف شد.` : `User ${u.username} deleted.`);
     } catch (err) {
       showBanner("err", err instanceof Error ? err.message : "Delete failed");
@@ -711,17 +678,6 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
     });
   }, [auditLogs, auditSearch, auditCategory]);
 
-  const pendingActiveCount = useMemo(
-    () => pendingLogins.filter((p) => !p.approved && !p.rejected).length,
-    [pendingLogins]
-  );
-
-  useEffect(() => {
-    if (!loading) {
-      onPendingApprovalsCountChange?.(pendingActiveCount);
-    }
-  }, [loading, pendingActiveCount, onPendingApprovalsCountChange]);
-
   const navItems: Array<{
     id: AdminSectionId;
     labelFa: string;
@@ -737,10 +693,10 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
     },
     {
       id: "users",
-      labelFa: "کاربران و تایید ورود",
-      labelEn: "Users & Approvals",
+      labelFa: "مدیریت کاربران",
+      labelEn: "User Management",
       icon: <Users className="w-4 h-4 shrink-0" />,
-      counter: pendingActiveCount > 0 ? pendingActiveCount : undefined,
+      counter: users.length > 0 ? users.length : undefined,
     },
     {
       id: "emails",
@@ -948,8 +904,8 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                   </div>
                   <div className="mt-1 text-[11px] text-rm-subtle font-mono tabular-nums">
                     {isFa
-                      ? `${overview.counts.adminUsers} ادمین · ${overview.counts.pendingLogins} در انتظار تایید`
-                      : `${overview.counts.adminUsers} admins · ${overview.counts.pendingLogins} pending`}
+                      ? `${overview.counts.adminUsers} ادمین · ${Math.max(0, overview.counts.totalUsers - overview.counts.activeUsers)} مسدود`
+                      : `${overview.counts.adminUsers} admins · ${Math.max(0, overview.counts.totalUsers - overview.counts.activeUsers)} suspended`}
                   </div>
                 </div>
 
@@ -1202,99 +1158,30 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
             </div>
           )}
 
-          {/* ======================== 2. USERS & APPROVALS ======================== */}
+          {/* ======================== 2. USER MANAGEMENT ======================== */}
           {section === "users" && (
             <div className="space-y-4">
-              {/* Pending Login Approvals Queue */}
-              <div className="bg-rm-surface border border-rm-border rounded-xl p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2">
-                    <UserCheck className="w-4 h-4 text-rm-amber shrink-0" />
-                    <h2 className="text-sm font-bold text-rm-ink">
-                      {isFa ? "صف تایید درخواست‌های ورود اعضا" : "Pending Member Login Approvals"}
-                    </h2>
-                    <span className="font-mono tabular-nums text-xs text-rm-muted">
-                      ({pendingActiveCount})
+              {/* Direct Email OTP Verification Note */}
+              <div className="bg-rm-surface border border-rm-border rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex items-start gap-2.5">
+                  <Mail className="w-4 h-4 text-rm-jade shrink-0 mt-0.5" />
+                  <div className="text-xs text-rm-body leading-relaxed">
+                    <span className="font-semibold text-rm-ink">
+                      {isFa ? "ورود مستقیم با کد ایمیلی (OTP) فعال است: " : "Direct Email OTP Login Active: "}
                     </span>
+                    {isFa
+                      ? "پس از ورود نام کاربری و رمز عبور، کد ۶ رقمی یکبارمصرف مستقیماً به ایمیل ثبت‌شده کاربر ارسال می‌شود و نیازی به تایید دستی ادمین نیست."
+                      : "After password verification, a 6-digit one-time code is emailed directly to each member without requiring manual admin approval."}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void refreshUsersAndPending()}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-rm-muted hover:text-rm-ink"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    {isFa ? "بروزرسانی" : "Refresh"}
-                  </button>
                 </div>
-
-                {pendingLogins.length === 0 ? (
-                  <p className="text-xs text-rm-muted py-2">
-                    {isFa ? "در حال حاضر هیچ درخواست ورود در صف انتظار نیست." : "No pending login requests at the moment."}
-                  </p>
-                ) : (
-                  <div className="divide-y divide-rm-border">
-                    {pendingLogins.map((req) => {
-                      const highlighted = highlightRequestId === req.requestId;
-                      const busy = busyApprovalId === req.requestId;
-                      return (
-                        <div
-                          key={req.requestId}
-                          className={`py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                            highlighted ? "bg-rm-amber/10 -mx-2 px-2 rounded-lg" : ""
-                          }`}
-                        >
-                          <div className="min-w-0 space-y-0.5">
-                            <div className="flex items-center gap-2 flex-wrap text-xs">
-                              <span className="font-bold text-rm-ink">{req.username}</span>
-                              <span className="text-rm-subtle">·</span>
-                              <span className="font-mono text-rm-body">{req.email}</span>
-                              <span className="text-rm-subtle">·</span>
-                              <span className="font-mono tabular-nums text-[11px] text-rm-muted">
-                                {formatDateShort(req.createdAtMs, isFa)}
-                              </span>
-                            </div>
-                            <div className="text-[11px] text-rm-subtle font-mono truncate">
-                              IP: {req.ip} · {req.userAgent}
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            {req.approved ? (
-                              <span className="text-xs font-semibold text-rm-jade">
-                                {isFa ? "تایید شده (در انتظار کد OTP)" : "Approved (Awaiting OTP)"}
-                              </span>
-                            ) : req.rejected ? (
-                              <span className="text-xs font-semibold text-rm-crimson">
-                                {isFa ? "رد شده" : "Rejected"}
-                              </span>
-                            ) : (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => void handleApproveLogin(req.requestId)}
-                                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-rm-jade text-white text-xs font-semibold hover:opacity-90 whitespace-nowrap"
-                                >
-                                  {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                                  {isFa ? "تایید و ارسال کد" : "Approve & Send OTP"}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => void handleRejectLogin(req.requestId)}
-                                  className="inline-flex items-center gap-1 h-8 px-3 rounded-lg border border-rm-crimson/40 text-rm-crimson text-xs font-semibold hover:bg-rm-crimson/10 whitespace-nowrap"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                  {isFa ? "رد" : "Reject"}
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                <button
+                  type="button"
+                  onClick={() => void refreshUsers()}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-rm-muted hover:text-rm-ink shrink-0 self-end sm:self-center"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  {isFa ? "بروزرسانی" : "Refresh"}
+                </button>
               </div>
 
               {/* Users Directory + Create User */}
@@ -1306,8 +1193,8 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                     </h2>
                     <p className="text-xs text-rm-muted mt-0.5">
                       {isFa
-                        ? "ایجاد کاربر، تغییر نقش (ادمین/عضو)، تعلیق فوری، بازنشانی رمز عبور و حذف حساب"
-                        : "Create users, switch admin/member roles, suspend access, reset passwords, or remove accounts"}
+                        ? "ایجاد کاربر، ویرایش ایمیل و نام نمایشی، تغییر نقش (ادمین/عضو)، تعلیق فوری، بازنشانی رمز عبور و حذف حساب"
+                        : "Create users, edit email/display name, switch admin/member roles, suspend access, reset passwords, or remove accounts"}
                     </p>
                   </div>
                   <button
@@ -1491,8 +1378,29 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                                     type="button"
                                     disabled={busy}
                                     onClick={() => {
+                                      if (editUserId === u.userId) {
+                                        setEditUserId(null);
+                                      } else {
+                                        setEditUserId(u.userId);
+                                        setEditDisplayName(u.displayName);
+                                        setEditEmail(u.email);
+                                        setResetPwdUserId(null);
+                                      }
+                                    }}
+                                    title={isFa ? "ویرایش نام و ایمیل" : "Edit Name & Email"}
+                                    className="h-7 px-2 rounded border border-rm-border text-[11px] text-rm-body hover:text-rm-ink inline-flex items-center gap-1 whitespace-nowrap"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                    {isFa ? "ویرایش" : "Edit"}
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => {
                                       setResetPwdUserId(resetPwdUserId === u.userId ? null : u.userId);
                                       setResetPwdValue("");
+                                      setEditUserId(null);
                                     }}
                                     title={isFa ? "تغییر رمز عبور" : "Reset Password"}
                                     className="h-7 px-2 rounded border border-rm-border text-[11px] text-rm-body hover:text-rm-ink inline-flex items-center gap-1 whitespace-nowrap"
@@ -1547,6 +1455,49 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                                 </div>
                               </td>
                             </tr>
+
+                            {editUserId === u.userId && (
+                              <tr className="bg-rm-elevated/60">
+                                <td colSpan={5} className="p-2.5">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-[11px] font-medium text-rm-muted">
+                                      {isFa ? `ویرایش ${u.username}:` : `Edit ${u.username}:`}
+                                    </span>
+                                    <input
+                                      type="text"
+                                      value={editDisplayName}
+                                      onChange={(e) => setEditDisplayName(e.target.value)}
+                                      placeholder={isFa ? "نام نمایشی" : "Display name"}
+                                      className="h-8 px-2.5 rounded bg-rm-surface border border-rm-border text-xs text-rm-ink w-40"
+                                    />
+                                    <input
+                                      type="email"
+                                      dir="ltr"
+                                      value={editEmail}
+                                      onChange={(e) => setEditEmail(e.target.value)}
+                                      placeholder="user@domain.com"
+                                      className="h-8 px-2.5 rounded bg-rm-surface border border-rm-border text-xs font-mono text-rm-ink w-56"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void handleSaveUserEdit(u)}
+                                      className="h-8 px-3 rounded bg-rm-accent text-rm-accent-contrast text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1"
+                                    >
+                                      {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                                      {isFa ? "ذخیره تغییرات" : "Save"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditUserId(null)}
+                                      className="h-8 px-2.5 rounded border border-rm-border text-xs text-rm-muted"
+                                    >
+                                      {isFa ? "انصراف" : "Cancel"}
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
 
                             {resetPwdUserId === u.userId && (
                               <tr className="bg-rm-elevated/60">

@@ -30,7 +30,6 @@ export interface AuthSessionState {
   role: AuthRole | null;
   masterConfigured: boolean;
   needsMasterSetup: boolean;
-  approvalPassConfigured?: boolean;
   smtpStatus: SmtpStatus;
   storageBackend: "firestore" | "local-fallback";
   storageNotice: string | null;
@@ -46,20 +45,6 @@ export interface ManagedUser {
   active: boolean;
   createdAt: string;
   lastLoginAt: string | null;
-}
-
-export interface PendingLoginItem {
-  requestId: string;
-  userId: string;
-  username: string;
-  email: string;
-  role: AuthRole;
-  ip: string;
-  userAgent: string;
-  approved: boolean;
-  rejected: boolean;
-  createdAtMs: number;
-  approvedAtMs: number | null;
 }
 
 type UnauthorizedListener = (code: string) => void;
@@ -120,7 +105,6 @@ export async function fetchAuthSession(): Promise<AuthSessionState> {
     role: data.role ?? null,
     masterConfigured: Boolean(data.masterConfigured),
     needsMasterSetup: Boolean(data.needsMasterSetup),
-    approvalPassConfigured: Boolean(data.approvalPassConfigured),
     smtpStatus: data.smtpStatus || {
       configured: false,
       host: null,
@@ -160,11 +144,13 @@ export async function loginWithCredentials(
   password: string
 ): Promise<{
   ok: boolean;
-  stage?: "authenticated" | "approval_pending";
+  stage?: "authenticated" | "otp_required";
   requestId?: string;
   username?: string;
   isAdminLogin?: boolean;
   emailMasked?: string;
+  otpExpiresAtMs?: number | null;
+  resendCooldownSec?: number;
   user?: SessionUser;
   error?: string;
   code?: string;
@@ -182,11 +168,13 @@ export async function loginWithCredentials(
   );
   const data = (await res.json().catch(() => null)) as {
     ok?: boolean;
-    stage?: "authenticated" | "approval_pending";
+    stage?: "authenticated" | "otp_required";
     requestId?: string;
     username?: string;
     isAdminLogin?: boolean;
     emailMasked?: string;
+    otpExpiresAtMs?: number | null;
+    resendCooldownSec?: number;
     user?: SessionUser;
     error?: string;
     code?: string;
@@ -206,31 +194,40 @@ export async function loginWithCredentials(
   return { ...data, ok: true };
 }
 
-export async function fetchLoginStatus(requestId: string): Promise<{
+export async function resendLoginOtp(requestId: string): Promise<{
   ok: boolean;
-  approved?: boolean;
-  rejected?: boolean;
-  completed?: boolean;
   emailMasked?: string;
   otpExpiresAtMs?: number | null;
+  resendCooldownSec?: number;
+  retryAfterSec?: number;
+  code?: string;
   error?: string;
 }> {
   const res = await apiFetch(
-    `/api/auth/login-status/${encodeURIComponent(requestId)}`,
-    { method: "GET" },
+    "/api/auth/resend-otp",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ requestId }),
+    },
     { suppressAuthRedirect: true }
   );
   const data = (await res.json().catch(() => null)) as {
     ok?: boolean;
-    approved?: boolean;
-    rejected?: boolean;
-    completed?: boolean;
     emailMasked?: string;
     otpExpiresAtMs?: number | null;
+    resendCooldownSec?: number;
+    retryAfterSec?: number;
+    code?: string;
     error?: string;
   } | null;
   if (!res.ok || !data?.ok) {
-    return { ok: false, error: data?.error || "Could not verify request status." };
+    return {
+      ok: false,
+      code: data?.code,
+      retryAfterSec: Number(data?.retryAfterSec || 0),
+      error: data?.error || "Could not resend verification code.",
+    };
   }
   return { ...data, ok: true };
 }
@@ -367,51 +364,6 @@ export async function deleteAdminUser(userId: string): Promise<void> {
   const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
   if (!res.ok || !data?.ok) {
     throw new Error(data?.error || "Could not delete user.");
-  }
-}
-
-export async function listPendingLoginRequests(): Promise<PendingLoginItem[]> {
-  const res = await apiFetch("/api/admin/pending-logins", { method: "GET" });
-  const data = (await res.json().catch(() => null)) as {
-    ok?: boolean;
-    error?: string;
-    requests?: PendingLoginItem[];
-  } | null;
-  if (!res.ok || !data?.ok) {
-    throw new Error(data?.error || "Could not load login requests.");
-  }
-  return data.requests || [];
-}
-
-export const listPendingLogins = listPendingLoginRequests;
-
-export async function approvePendingLogin(
-  requestId: string
-): Promise<{ ok: boolean; otpDispatched: boolean; emailError?: string }> {
-  const res = await apiFetch(`/api/admin/pending-logins/${encodeURIComponent(requestId)}/approve`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({}),
-  });
-  const data = (await res.json().catch(() => null)) as {
-    ok?: boolean;
-    otpDispatched?: boolean;
-    emailError?: string;
-    error?: string;
-  } | null;
-  if (!res.ok || !data?.ok) {
-    throw new Error(data?.error || "Could not approve login request.");
-  }
-  return { ok: true, otpDispatched: Boolean(data.otpDispatched), emailError: data.emailError };
-}
-
-export async function rejectPendingLogin(requestId: string): Promise<void> {
-  const res = await apiFetch(`/api/admin/pending-logins/${encodeURIComponent(requestId)}/reject`, {
-    method: "POST",
-  });
-  const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
-  if (!res.ok || !data?.ok) {
-    throw new Error(data?.error || "Could not reject login request.");
   }
 }
 

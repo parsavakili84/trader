@@ -14,7 +14,6 @@ interface SetupWizardProps {
   onClose?: () => void;
   isAdmin?: boolean;
   initialTab?: "settings" | "users";
-  highlightRequestId?: string | null;
   lang?: "en" | "fa";
   themeId: ThemeId;
   customPalette: CustomThemePalette;
@@ -37,7 +36,6 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
   onClose,
   isAdmin = false,
   initialTab = "settings",
-  highlightRequestId = null,
   lang = "en",
   themeId,
   customPalette,
@@ -53,7 +51,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
     if (isAdmin && initialTab === "users") {
       setModalTab("users");
     }
-  }, [isAdmin, initialTab, highlightRequestId]);
+  }, [isAdmin, initialTab]);
   const [draftThemeId, setDraftThemeId] = useState<ThemeId>(themeId);
   const [draftPalette, setDraftPalette] = useState<CustomThemePalette>(customPalette);
   const [watchlistPreset, setWatchlistPreset] = useState<
@@ -199,14 +197,14 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
               }`}
             >
               <Users className="h-3.5 w-3.5" />
-              <span>{lang === "fa" ? "مدیریت کاربران و تایید ورود" : "Users & Logins (Admin)"}</span>
+              <span>{lang === "fa" ? "مدیریت کاربران" : "User Management"}</span>
             </button>
           </div>
         )}
 
         {isAdmin && modalTab === "users" ? (
           <div className="max-h-[75vh] overflow-y-auto px-6 py-5">
-            <UserManagementPanel lang={lang} highlightRequestId={highlightRequestId} />
+            <UserManagementPanel lang={lang} />
           </div>
         ) : (
         <form onSubmit={handleSave} className="max-h-[80vh] overflow-y-auto px-6 py-5 space-y-5">

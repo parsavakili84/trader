@@ -1,7 +1,5 @@
 import React, { useEffect, useState } from "react";
 import {
-  Shield,
-  Lock,
   User,
   KeyRound,
   Eye,
@@ -12,13 +10,12 @@ import {
   Languages,
   Mail,
   ArrowRight,
-  Clock,
   RefreshCw,
 } from "lucide-react";
 import {
   bootstrapMasterAdmin,
-  fetchLoginStatus,
   loginWithCredentials,
+  resendLoginOtp,
   verifyLoginOtp,
   type AuthSessionState,
 } from "../lib/authApi";
@@ -35,7 +32,6 @@ interface AuthGateProps {
   themeId: ThemeId;
   customPalette: CustomThemePalette;
   onSelectTheme: (id: ThemeId) => void;
-  pendingAdminRedirect?: boolean;
 }
 
 function formatCountdown(totalSec: number): string {
@@ -54,7 +50,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   themeId,
   customPalette,
   onSelectTheme,
-  pendingAdminRedirect = false,
 }) => {
   const isFa = lang === "fa";
 
@@ -65,10 +60,16 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [otpCode, setOtpCode] = useState("");
 
-  // Flow states
-  const [stage, setStage] = useState<"credentials" | "pending_approval" | "enter_otp">("credentials");
+  // Two-step direct email OTP flow (no second password, no admin approval)
+  const [stage, setStage] = useState<"credentials" | "enter_otp">("credentials");
   const [currentRequestId, setCurrentRequestId] = useState<string | null>(null);
   const [maskedEmail, setMaskedEmail] = useState<string>("");
+  const [otpExpiresAtMs, setOtpExpiresAtMs] = useState<number | null>(null);
+  const [otpRemainingSec, setOtpRemainingSec] = useState<number>(0);
+  const [resendCooldownSec, setResendCooldownSec] = useState<number>(0);
+  const [resending, setResending] = useState(false);
+  const [resendNotice, setResendNotice] = useState<string | null>(null);
+
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [remainingAttempts, setRemainingAttempts] = useState<number | null>(null);
@@ -90,41 +91,29 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     return () => window.clearInterval(id);
   }, [lockoutSec]);
 
-  // Polling for Admin approval when in pending_approval stage
+  // Resend cooldown timer
   useEffect(() => {
-    if (stage !== "pending_approval" || !currentRequestId) return;
-    let cancelled = false;
+    if (resendCooldownSec <= 0) return;
+    const id = window.setInterval(() => {
+      setResendCooldownSec((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [resendCooldownSec]);
 
-    const checkStatus = async () => {
-      try {
-        const res = await fetchLoginStatus(currentRequestId);
-        if (cancelled) return;
-        if (res.rejected) {
-          setError(
-            isFa
-              ? "درخواست ورود توسط مدیر سامانه رد شد."
-              : "Login request was rejected by the administrator."
-          );
-          setStage("credentials");
-          setCurrentRequestId(null);
-        } else if (res.approved) {
-          setStage("enter_otp");
-          setError(null);
-        }
-      } catch {
-        // ignore polling errors
-      }
+  // OTP expiration timer
+  useEffect(() => {
+    if (stage !== "enter_otp" || !otpExpiresAtMs) {
+      setOtpRemainingSec(0);
+      return;
+    }
+    const update = () => {
+      const diff = Math.max(0, Math.ceil((otpExpiresAtMs - Date.now()) / 1000));
+      setOtpRemainingSec(diff);
     };
-
-    const intervalId = window.setInterval(() => {
-      void checkStatus();
-    }, 2500);
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(intervalId);
-    };
-  }, [stage, currentRequestId, isFa]);
+    update();
+    const id = window.setInterval(update, 1000);
+    return () => window.clearInterval(id);
+  }, [stage, otpExpiresAtMs]);
 
   // First-run Master Admin bootstrap
   const handleBootstrap = async (e: React.FormEvent) => {
@@ -156,11 +145,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     }
   };
 
-  // Stage 1: Submit Username & Password
+  // Step 1: Submit Username & Password -> Directly sends 6-digit email code to user
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (lockoutSec > 0) return;
     setError(null);
+    setResendNotice(null);
 
     if (!username.trim() || !password.trim()) {
       setError(isFa ? "لطفاً نام کاربری و رمز عبور را وارد کنید." : "Please enter your username and password.");
@@ -185,38 +175,47 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             : res.code === "SMTP_UNCONFIGURED"
               ? isFa
                 ? "سرور ارسال ایمیل (SMTP) هنوز توسط مدیر تنظیم نشده است."
-                : "SMTP server is not configured yet. Contact your administrator."
-              : res.error || (isFa ? "نام کاربری یا رمز عبور نامعتبر است." : "Invalid username or password.")
+                : "Email server (SMTP) is not configured yet. Contact your administrator."
+              : res.code === "OTP_EMAIL_FAILED"
+                ? isFa
+                  ? `ارسال کد تایید به ایمیل با خطا مواجه شد: ${res.error || ""}`
+                  : res.error || "Could not send verification email."
+                : res.error || (isFa ? "نام کاربری یا رمز عبور نامعتبر است." : "Invalid username or password.")
         );
         return;
       }
 
-      // If directly authenticated (e.g. Master Admin)
+      // Admin signs in directly with primary password
       if (res.stage === "authenticated") {
         await onRefreshSession();
         return;
       }
 
-      // If member requiring Stage 2 Admin Panel approval
-      if (res.stage === "approval_pending" && res.requestId) {
+      // Member: 6-digit verification code was emailed directly to user
+      if (res.stage === "otp_required" && res.requestId) {
         setCurrentRequestId(res.requestId);
         setMaskedEmail(res.emailMasked || "");
-        setStage("pending_approval");
+        setOtpExpiresAtMs(res.otpExpiresAtMs ?? Date.now() + 10 * 60 * 1000);
+        setResendCooldownSec(res.resendCooldownSec ?? 45);
+        setRemainingAttempts(null);
+        setOtpCode("");
+        setStage("enter_otp");
       }
     } finally {
       setSubmitting(false);
     }
   };
 
-  // Stage 2: Submit 6-digit OTP Code
+  // Step 2: Submit 6-digit Email OTP Code
   const handleOtpSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentRequestId) return;
     setError(null);
+    setResendNotice(null);
 
     const cleanCode = otpCode.replace(/\D/g, "");
     if (cleanCode.length !== 6) {
-      setError(isFa ? "کد تایید باید ۶ رقم باشد." : "Access code must be 6 digits.");
+      setError(isFa ? "کد تایید باید ۶ رقم باشد." : "Verification code must be 6 digits.");
       return;
     }
 
@@ -227,7 +226,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         if (typeof res.remainingAttempts === "number") {
           setRemainingAttempts(res.remainingAttempts);
         }
-        setError(res.error || (isFa ? "کد تایید نامعتبر است." : "Invalid access code."));
+        setError(
+          res.code === "OTP_EXPIRED"
+            ? isFa
+              ? "مهلت کد تایید به پایان رسیده است. لطفاً درخواست ارسال مجدد کد بدهید."
+              : "Verification code expired. Please request a new code."
+            : res.error || (isFa ? "کد تایید نامعتبر است." : "Invalid verification code.")
+        );
         return;
       }
       await onRefreshSession();
@@ -236,10 +241,49 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     }
   };
 
+  const handleResendOtp = async () => {
+    if (!currentRequestId || resending || resendCooldownSec > 0) return;
+    setError(null);
+    setResendNotice(null);
+    setResending(true);
+    try {
+      const res = await resendLoginOtp(currentRequestId);
+      if (!res.ok) {
+        if (res.code === "RESEND_COOLDOWN" && res.retryAfterSec) {
+          setResendCooldownSec(res.retryAfterSec);
+        }
+        if (res.code === "SESSION_EXPIRED") {
+          handleReset();
+          setError(
+            isFa
+              ? "نشست ورود منقضی شد. لطفاً مجدداً نام کاربری و رمز عبور را وارد کنید."
+              : "Verification session expired. Please sign in again."
+          );
+          return;
+        }
+        setError(res.error || (isFa ? "ارسال مجدد کد با خطا مواجه شد." : "Could not resend code."));
+        return;
+      }
+      if (res.otpExpiresAtMs) setOtpExpiresAtMs(res.otpExpiresAtMs);
+      setResendCooldownSec(res.resendCooldownSec ?? 45);
+      setOtpCode("");
+      setResendNotice(
+        isFa
+          ? `کد ۶ رقمی جدید به ایمیل ${res.emailMasked || maskedEmail} ارسال شد.`
+          : `A new 6-digit code was emailed to ${res.emailMasked || maskedEmail}.`
+      );
+    } finally {
+      setResending(false);
+    }
+  };
+
   const handleReset = () => {
     setStage("credentials");
     setCurrentRequestId(null);
     setOtpCode("");
+    setOtpExpiresAtMs(null);
+    setResendCooldownSec(0);
+    setResendNotice(null);
     setError(null);
   };
 
@@ -273,7 +317,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         </button>
       </div>
 
-      {/* Main Single-Elevation Access Vault Card */}
+      {/* Main Single-Elevation Access Card */}
       <div className="w-full max-w-md rounded-xl border border-rm-border bg-rm-surface shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="border-b border-rm-border px-6 py-6 text-center space-y-3">
@@ -281,10 +325,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             {stage === "enter_otp" ? (
               <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-rm-jade/45 bg-rm-jade/12 text-rm-jade">
                 <Mail className="h-5 w-5" />
-              </div>
-            ) : stage === "pending_approval" ? (
-              <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-rm-accent/45 bg-rm-accent/12 text-rm-accent">
-                <Clock className="h-5 w-5" />
               </div>
             ) : (
               <RadarBrandMark lang={lang} size="lg" showSubtitle={false} centered />
@@ -294,32 +334,21 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             <h1 className="text-base font-semibold text-rm-body">
               {stage === "enter_otp"
                 ? isFa
-                  ? "تایید کد دسترسی"
-                  : "Verify Access Code"
-                : stage === "pending_approval"
+                  ? "تایید کد ارسال‌شده به ایمیل"
+                  : "Verify Email Code"
+                : needsMasterSetup
                   ? isFa
-                    ? "تایید مرحله دوم ورود"
-                    : "Second-Step Approval"
-                  : needsMasterSetup
-                    ? isFa
-                      ? "راه‌اندازی حساب مدیر سامانه"
-                      : "Initial Master Admin Setup"
-                    : isFa
-                      ? "ورود امن به پنل کاربری"
-                      : "Secure Workspace Access"}
+                    ? "راه‌اندازی حساب مدیر سامانه"
+                    : "Initial Master Admin Setup"
+                  : isFa
+                    ? "ورود امن به پنل کاربری"
+                    : "Secure Workspace Access"}
             </h1>
             <p className="mt-1 text-xs text-rm-muted leading-relaxed">
               {isFa
-                ? "احراز هویت دومرحله‌ای با رمز عبور و تایید ایمیلی مدیر سامانه."
-                : "Two-step authentication with credentials and admin-approved email OTP."}
+                ? "ورود امن با نام کاربری، رمز عبور و کد تایید یکبارمصرف ارسال‌شده به ایمیل شما."
+                : "Sign in with your password and a 6-digit verification code sent directly to your email."}
             </p>
-            {pendingAdminRedirect && !loading && !needsMasterSetup && (
-              <div className="mt-2.5 rounded-md border border-rm-jade/40 bg-rm-jade/10 px-3 py-2 text-[11px] text-rm-jade-ink leading-relaxed">
-                {isFa
-                  ? "لینک تایید ورود دریافت شد. پس از ورود با حساب مدیر، بخش «مدیریت کاربران و تایید ورود» به صورت خودکار باز می‌شود."
-                  : "Approval link detected. Sign in as Administrator and the Users & Logins approval panel will open automatically."}
-              </div>
-            )}
           </div>
 
           {/* Two-Step Progress Indicator */}
@@ -344,29 +373,17 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
               <span
                 className={`inline-flex items-center gap-1.5 ${
-                  stage === "pending_approval"
-                    ? "text-rm-accent font-semibold"
-                    : stage === "enter_otp"
-                      ? "text-rm-jade font-semibold"
-                      : "text-rm-subtle"
+                  stage === "enter_otp" ? "text-rm-jade font-semibold" : "text-rm-subtle"
                 }`}
               >
                 <span
                   className={`flex h-4 w-4 items-center justify-center rounded-full border font-mono text-[10px] ${
-                    stage !== "credentials" ? "border-rm-accent/70" : "border-rm-border"
+                    stage === "enter_otp" ? "border-rm-jade/70" : "border-rm-border"
                   }`}
                 >
                   2
                 </span>
-                <span>
-                  {stage === "enter_otp"
-                    ? isFa
-                      ? "کد ایمیل (OTP)"
-                      : "Email OTP"
-                    : isFa
-                      ? "تایید مدیر و ایمیل"
-                      : "Admin Approval"}
-                </span>
+                <span>{isFa ? "کد تایید ایمیل" : "Email Code"}</span>
               </span>
             </div>
           )}
@@ -458,7 +475,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               </button>
             </form>
           ) : stage === "credentials" ? (
-            /* Stage 1: Username & Password Form */
+            /* Step 1: Username & Password Form */
             <form onSubmit={handleLoginSubmit} className="space-y-4" data-testid="login-form">
               {!smtpConfigured && (
                 <div
@@ -466,12 +483,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   className="rounded-lg border border-rm-amber/40 bg-rm-amber/10 p-3 text-[11.5px] text-rm-body leading-relaxed space-y-1"
                 >
                   <p className="font-semibold text-rm-amber-ink">
-                    {isFa ? "توجه: سرور ایمیل (SMTP) هنوز تنظیم نشده است" : "Notice: SMTP Email Server Not Configured"}
+                    {isFa ? "توجه: سرور ایمیل (SMTP) هنوز تنظیم نشده است" : "Notice: Email Server Not Configured"}
                   </p>
                   <p>
                     {isFa
-                      ? "مدیر اصلی می‌تواند با رمز ورود وارد شود، اما ورود سایر کاربران مستلزم تنظیم متغیرهای SMTP_HOST و SMTP_PASS در بخش Settings > Secrets است."
-                      : "Master admin can sign in with credentials, but member accounts require SMTP_HOST and SMTP_PASS configured in Settings > Secrets."}
+                      ? "مدیر اصلی می‌تواند با رمز عبور وارد شود، اما ارسال کد تایید ایمیلی برای کاربران عادی نیازمند تنظیم ایمیل سرور (SMTP یا Webhook) است."
+                      : "Master admin can sign in directly, while member email OTP codes require SMTP or email webhook secrets configured."}
                   </p>
                 </div>
               )}
@@ -564,65 +581,52 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 <span>{isFa ? "ورود به حساب" : "Sign In"}</span>
               </button>
             </form>
-          ) : stage === "pending_approval" ? (
-            /* Stage 2A: Waiting for Admin Approval */
-            <div className="space-y-4 py-2 text-center" data-testid="pending-approval-view">
-              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-rm-accent/10 border border-rm-accent/35">
-                <Clock className="h-7 w-7 text-rm-accent" />
-              </div>
-
-              <div className="space-y-1.5">
-                <h3 className="text-sm font-semibold text-rm-ink">
-                  {isFa ? "در انتظار تایید مدیر سامانه" : "Awaiting Administrator Approval"}
-                </h3>
-                <p className="text-xs text-rm-body leading-relaxed">
-                  {isFa
-                    ? "مشخصات ورود تایید شد. اعلان تایید به ایمیل مدیر ارسال گردید؛ پس از تایید مدیر در پنل مدیریت، کد ۶ رقمی دسترسی به ایمیل زیر ارسال می‌شود:"
-                    : "Credentials verified. An approval request was sent to the administrator; once approved in the Admin Panel, a 6-digit access code will be emailed to:"}
-                </p>
-                <div dir="ltr" className="font-mono text-xs font-semibold text-rm-accent pt-1">
-                  {maskedEmail}
-                </div>
-              </div>
-
-              <div className="rounded-lg border border-rm-border bg-rm-input p-2.5 text-[11px] text-rm-muted flex items-center justify-center gap-2">
-                <Loader2 className="h-3 w-3 animate-spin text-rm-accent" />
-                <span>{isFa ? "بررسی خودکار وضعیت تایید ایمیلی هر چند ثانیه..." : "Checking approval status in real-time..."}</span>
-              </div>
-
-              {error && (
-                <div role="alert" className="rounded-lg border border-rm-crimson/45 bg-rm-crimson/12 px-3 py-2 text-xs text-rm-crimson-ink">
-                  {error}
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={handleReset}
-                className="text-xs text-rm-muted hover:text-rm-ink underline underline-offset-4"
-              >
-                {isFa ? "انصراف و بازگشت به صفحه ورود" : "Cancel & Return to Login"}
-              </button>
-            </div>
           ) : (
-            /* Stage 2B: Enter 6-digit Email OTP */
+            /* Step 2: Enter 6-digit Email OTP Code sent directly to user */
             <form onSubmit={handleOtpSubmit} className="space-y-4" data-testid="otp-form">
-              <div className="rounded-lg border border-rm-jade/45 bg-rm-jade/12 p-3 text-xs text-rm-jade-ink leading-relaxed flex items-center gap-2.5">
-                <CheckCircle2 className="h-5 w-5 text-rm-jade shrink-0" />
-                <div>
-                  <p className="font-semibold">{isFa ? "درخواست شما تایید شد!" : "Request Approved!"}</p>
+              <div className="rounded-lg border border-rm-jade/45 bg-rm-jade/12 p-3 text-xs text-rm-jade-ink leading-relaxed flex items-start gap-2.5">
+                <Mail className="h-4 w-4 text-rm-jade shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <p className="font-semibold">
+                    {isFa ? "کد تایید به ایمیل شما ارسال شد" : "Verification Code Sent"}
+                  </p>
                   <p className="text-[11px] opacity-90">
-                    {isFa
-                      ? `کد ۶ رقمی دسترسی به ایمیل ${maskedEmail} ارسال شد.`
-                      : `A 6-digit access code was sent to ${maskedEmail}.`}
+                    {isFa ? (
+                      <>
+                        کد ۶ رقمی یکبارمصرف مستقیماً به ایمیل{" "}
+                        <span dir="ltr" className="font-mono font-semibold">
+                          {maskedEmail}
+                        </span>{" "}
+                        ارسال گردید.
+                      </>
+                    ) : (
+                      <>
+                        A 6-digit verification code was sent directly to{" "}
+                        <span dir="ltr" className="font-mono font-semibold">
+                          {maskedEmail}
+                        </span>
+                        .
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
 
               <div className="space-y-1.5 text-center">
-                <label htmlFor="otp-input" className="block text-xs font-medium text-rm-body">
-                  {isFa ? "کد ۶ رقمی ارسال‌شده به ایمیل" : "Enter 6-Digit Email Code"}
-                </label>
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor="otp-input" className="font-medium text-rm-body">
+                    {isFa ? "کد ۶ رقمی ایمیل" : "6-Digit Email Code"}
+                  </label>
+                  {otpRemainingSec > 0 ? (
+                    <span dir="ltr" className="font-mono text-[11px] tabular-nums text-rm-muted">
+                      {isFa ? `اعتبار: ${formatCountdown(otpRemainingSec)}` : `Expires in ${formatCountdown(otpRemainingSec)}`}
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-rm-crimson-ink">
+                      {isFa ? "کد منقضی شد" : "Code expired"}
+                    </span>
+                  )}
+                </div>
                 <input
                   id="otp-input"
                   data-testid="otp-code-input"
@@ -638,6 +642,16 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   className="w-full text-center tracking-[0.4em] font-mono text-2xl font-bold rounded-lg border border-rm-border bg-rm-input px-3.5 py-3 text-rm-jade placeholder:text-rm-subtle focus:border-rm-jade focus:outline-none"
                 />
               </div>
+
+              {resendNotice && (
+                <div
+                  role="status"
+                  className="rounded-lg border border-rm-jade/40 bg-rm-jade/10 px-3 py-2 text-xs text-rm-jade-ink flex items-center gap-2"
+                >
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-rm-jade" />
+                  <span>{resendNotice}</span>
+                </div>
+              )}
 
               {error && (
                 <div role="alert" className="rounded-lg border border-rm-crimson/45 bg-rm-crimson/12 px-3 py-2 text-xs text-rm-crimson-ink flex items-center gap-2">
@@ -660,16 +674,39 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 className="w-full rounded-lg bg-rm-accent py-2.5 text-sm font-semibold text-rm-accent-contrast hover:bg-rm-accent-hover disabled:opacity-50 transition-colors inline-flex items-center justify-center gap-2"
               >
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                <span>{isFa ? "تایید کد و ورود نهایی" : "Verify & Unlock Workspace"}</span>
+                <span>{isFa ? "تایید کد و ورود به حساب" : "Verify & Sign In"}</span>
               </button>
 
-              <div className="text-center pt-1">
+              <div className="flex items-center justify-between gap-2 pt-1 text-xs">
+                <button
+                  type="button"
+                  data-testid="resend-otp-btn"
+                  disabled={resending || resendCooldownSec > 0}
+                  onClick={() => void handleResendOtp()}
+                  className="inline-flex items-center gap-1.5 text-rm-accent hover:text-rm-accent-hover disabled:text-rm-subtle disabled:cursor-not-allowed transition-colors"
+                >
+                  {resending ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {resendCooldownSec > 0
+                      ? isFa
+                        ? `ارسال مجدد (${resendCooldownSec} ثانیه)`
+                        : `Resend in ${resendCooldownSec}s`
+                      : isFa
+                        ? "ارسال مجدد کد به ایمیل"
+                        : "Resend Email Code"}
+                  </span>
+                </button>
+
                 <button
                   type="button"
                   onClick={handleReset}
-                  className="text-xs text-rm-muted hover:text-rm-ink underline underline-offset-4"
+                  className="text-rm-muted hover:text-rm-ink underline underline-offset-4"
                 >
-                  {isFa ? "بازگشت به مرحله ورود" : "Back to Credentials"}
+                  {isFa ? "بازگشت به ورود" : "Back to Login"}
                 </button>
               </div>
             </form>

@@ -22,7 +22,6 @@ import {
   verifyOtp,
   verifyPassword,
   verifySignedSessionCookie,
-  verifyAdminSecondPassword,
 } from "./authSecurity";
 
 test("scrypt password hashing verifies valid password and rejects wrong password", () => {
@@ -160,43 +159,15 @@ test("health response contract satisfies cron-job pingers and uptime monitors", 
   assert.match(payload.timestamp, /^\d{4}-\d{2}-\d{2}T/);
 });
 
-test("verifyAdminSecondPassword validates second password and enforces difference from primary password", () => {
-  const primaryPass = "ParsaAdmin@2026!";
-  const secondPass = "ParsaApproval#2026!";
-
-  // Valid match
-  const validRes = verifyAdminSecondPassword({
-    candidate: secondPass,
-    primaryPassword: primaryPass,
-    configuredApprovalPass: secondPass,
-  });
-  assert.equal(validRes.valid, true);
-
-  // Rejection when second password is the same as first password
-  const sameAsFirst = verifyAdminSecondPassword({
-    candidate: primaryPass,
-    primaryPassword: primaryPass,
-    configuredApprovalPass: secondPass,
-  });
-  assert.equal(sameAsFirst.valid, false);
-  assert.match(sameAsFirst.error || "", /متفاوت/);
-
-  // Wrong second password
-  const wrongRes = verifyAdminSecondPassword({
-    candidate: "WrongSecondPass123!",
-    primaryPassword: primaryPass,
-    configuredApprovalPass: secondPass,
-  });
-  assert.equal(wrongRes.valid, false);
-  assert.match(wrongRes.error || "", /نادرست/);
-
-  // Empty candidate
-  const emptyRes = verifyAdminSecondPassword({
-    candidate: "",
-    primaryPassword: primaryPass,
-    configuredApprovalPass: secondPass,
-  });
-  assert.equal(emptyRes.valid, false);
+test("OTP verification rejects whitespace, wrong length, and malformed stored hashes safely", () => {
+  const code = generateOtpCode();
+  const otpHash = hashOtp(code);
+  assert.equal(verifyOtp(` ${code} `, otpHash), true);
+  assert.equal(verifyOtp("", otpHash), false);
+  assert.equal(verifyOtp("12345", otpHash), false);
+  assert.equal(verifyOtp("1234567", otpHash), false);
+  assert.equal(verifyOtp(code, ""), false);
+  assert.equal(verifyOtp(code, "not-a-valid-hex-hash"), false);
 });
 
 test("resolvePublicSiteOrigin blocks AI Studio preview & loopback URLs and defaults to production Render domain", () => {

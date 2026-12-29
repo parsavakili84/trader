@@ -57,6 +57,8 @@ import {
   type MirzaTpMode,
 } from "../quant/mirzaBotStrategy";
 import { assessTradingSession } from "../quant/smcPlaybook";
+import { PaperJournalAnalyticsPanel } from "./PaperJournalAnalyticsPanel";
+import { fromMirzaPaperTrades } from "../quant/paperPerformanceAnalytics";
 
 export interface MirzaBotLiveSummary {
   enabled: boolean;
@@ -1914,6 +1916,13 @@ export const MirzaBotView: React.FC<MirzaBotViewProps> = ({
                 {paperTrades.length} {isFa ? "ثبت‌شده" : "logged"} · {tradeStats.openCount} {isFa ? "باز" : "open"}
               </span>
             </div>
+
+            <PaperJournalAnalyticsPanel
+              trades={fromMirzaPaperTrades(paperTrades)}
+              lang={lang}
+              compact
+              testIdPrefix="mirza-paper-analytics"
+            />
 
             {paperTrades.length === 0 ? (
               <div className="rounded border border-dashed border-rm-border py-6 text-center text-xs text-rm-muted">

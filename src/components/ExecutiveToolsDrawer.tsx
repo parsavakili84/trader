@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Calculator, ClipboardList, Trash2, XCircle, ChevronDown, ChevronUp } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { Calculator, ClipboardList, Download, Trash2, XCircle, ChevronDown, ChevronUp } from "lucide-react";
 import type {
   PaperTrade,
   PaperTradeSummary,
@@ -7,6 +7,8 @@ import type {
   RiskCalcSettings,
 } from "../quant/paperAndRisk";
 import { formatTehranClock } from "../quant/tehranTime";
+import { fromPaperTrades, paperTradesToCsv } from "../quant/paperPerformanceAnalytics";
+import { PaperJournalAnalyticsPanel } from "./PaperJournalAnalyticsPanel";
 
 import type { CrossAssetRiskMetrics } from "../quant/types";
 
@@ -47,6 +49,30 @@ export const ExecutiveToolsDrawer: React.FC<ExecutiveToolsDrawerProps> = ({
   const isFa = lang === "fa";
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"calc" | "paper">("calc");
+  const [tradeFilter, setTradeFilter] = useState<"ALL" | "OPEN" | "WINS" | "LOSSES">("ALL");
+
+  const analyticsTrades = useMemo(() => fromPaperTrades(paperTrades), [paperTrades]);
+
+  const filteredPaperTrades = useMemo(() => {
+    if (tradeFilter === "ALL") return paperTrades;
+    if (tradeFilter === "OPEN") return paperTrades.filter((t) => t.status === "OPEN");
+    if (tradeFilter === "WINS") {
+      return paperTrades.filter((t) => t.status !== "OPEN" && (t.realizedR ?? 0) > 0);
+    }
+    return paperTrades.filter((t) => t.status !== "OPEN" && (t.realizedR ?? 0) < 0);
+  }, [paperTrades, tradeFilter]);
+
+  const handleExportCsv = () => {
+    if (paperTrades.length === 0 || typeof window === "undefined") return;
+    const csv = paperTradesToCsv(paperTrades);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `paper-trading-journal-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const effectiveRiskPct =
     riskSettings.riskPctOverride ?? (recommendedRiskPct > 0 ? recommendedRiskPct : 0.5);
@@ -95,8 +121,8 @@ export const ExecutiveToolsDrawer: React.FC<ExecutiveToolsDrawerProps> = ({
             <ClipboardList className="h-3.5 w-3.5 text-rm-jade" />
             <span>
               {isFa
-                ? `پوزیشن‌های کاغذی (${paperSummary.openCount})`
-                : `Paper Positions (${paperSummary.openCount})`}
+                ? `ژورنال معاملات کاغذی (${paperSummary.openCount} باز / ${paperSummary.closedCount} بسته)`
+                : `Paper Journal (${paperSummary.openCount} open / ${paperSummary.closedCount} closed)`}
             </span>
           </button>
         </div>
@@ -280,7 +306,7 @@ export const ExecutiveToolsDrawer: React.FC<ExecutiveToolsDrawerProps> = ({
               )}
             </div>
           ) : (
-            <div className="space-y-2.5" data-testid="paper-trades-panel">
+            <div className="space-y-3" data-testid="paper-trades-panel">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-rm-border">
                 <div
                   dir="ltr"
@@ -302,7 +328,7 @@ export const ExecutiveToolsDrawer: React.FC<ExecutiveToolsDrawerProps> = ({
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <label className="inline-flex items-center gap-1.5 text-[11px] text-rm-muted cursor-pointer">
                     <input
                       type="checkbox"
@@ -318,6 +344,18 @@ export const ExecutiveToolsDrawer: React.FC<ExecutiveToolsDrawerProps> = ({
                     <span>{isFa ? "ثبت خودکار" : "Auto-track"}</span>
                   </label>
 
+                  {paperTrades.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleExportCsv}
+                      data-testid="export-paper-journal-csv"
+                      className="inline-flex items-center gap-1 rounded border border-rm-border px-2 py-0.5 text-[10.5px] text-rm-muted hover:text-rm-ink hover:border-rm-border-strong"
+                    >
+                      <Download className="h-3 w-3" />
+                      <span>CSV</span>
+                    </button>
+                  )}
+
                   {paperSummary.closedCount > 0 && (
                     <button
                       type="button"
@@ -331,6 +369,13 @@ export const ExecutiveToolsDrawer: React.FC<ExecutiveToolsDrawerProps> = ({
                 </div>
               </div>
 
+              {/* Advanced Performance Metrics & Win/Loss Ratio Charts */}
+              <PaperJournalAnalyticsPanel
+                trades={analyticsTrades}
+                lang={lang}
+                testIdPrefix="main-paper-analytics"
+              />
+
               {paperTrades.length === 0 ? (
                 <div className="py-3 text-center text-[11px] text-rm-subtle">
                   {isFa
@@ -338,82 +383,132 @@ export const ExecutiveToolsDrawer: React.FC<ExecutiveToolsDrawerProps> = ({
                     : "No paper positions recorded yet. Decisive BUY/SELL verdicts are auto-tracked here (read-only)."}
                 </div>
               ) : (
-                <div className="overflow-x-auto max-h-56 overflow-y-auto">
-                  <table
-                    dir="ltr"
-                    className="w-full text-left font-mono tabular-nums text-[10.5px] border-collapse"
-                  >
-                    <thead>
-                      <tr className="border-b border-rm-border text-[10px] font-sans text-rm-subtle">
-                        <th className="py-1 px-1.5">Pair / TF</th>
-                        <th className="py-1 px-1.5">Side</th>
-                        <th className="py-1 px-1.5">Entry / SL</th>
-                        <th className="py-1 px-1.5">Size</th>
-                        <th className="py-1 px-1.5">Status / R</th>
-                        <th className="py-1 px-1.5">IRST</th>
-                        <th className="py-1 px-1.5 text-right">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-rm-border/60">
-                      {paperTrades.slice(0, 15).map((t) => {
-                        const rVal = t.status === "OPEN" ? t.unrealizedR : (t.realizedR ?? 0);
-                        const clk = formatTehranClock(t.openedAtUtc);
+                <div className="space-y-2">
+                  {/* Ledger Filter Strip */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div
+                      role="group"
+                      aria-label={isFa ? "فیلتر لیست معاملات" : "Filter trade ledger"}
+                      className="inline-flex items-center rounded-md border border-rm-border bg-rm-canvas p-0.5 text-[10.5px]"
+                    >
+                      {(
+                        [
+                          { id: "ALL", en: `All (${paperTrades.length})`, fa: `همه (${paperTrades.length})` },
+                          { id: "OPEN", en: `Open (${paperSummary.openCount})`, fa: `باز (${paperSummary.openCount})` },
+                          { id: "WINS", en: `Wins (${paperSummary.winsCount})`, fa: `برد (${paperSummary.winsCount})` },
+                          { id: "LOSSES", en: `Losses (${paperSummary.lossesCount})`, fa: `باخت (${paperSummary.lossesCount})` },
+                        ] as const
+                      ).map((f) => {
+                        const active = tradeFilter === f.id;
                         return (
-                          <tr key={t.id} className="hover:bg-rm-elevated/50">
-                            <td className="py-1.5 px-1.5 text-rm-ink whitespace-nowrap">
-                              {t.symbol} <span className="text-rm-subtle">{t.timeframe.toUpperCase()}</span>
-                            </td>
-                            <td
-                              className={`py-1.5 px-1.5 font-semibold whitespace-nowrap ${
-                                t.direction === "BUY" ? "text-rm-jade" : "text-rm-crimson"
-                              }`}
-                            >
-                              {t.direction}
-                            </td>
-                            <td className="py-1.5 px-1.5 text-rm-muted whitespace-nowrap">
-                              {fmtUsd(t.entryPrice)} / {fmtUsd(t.stopLossPrice)}
-                            </td>
-                            <td className="py-1.5 px-1.5 text-rm-muted whitespace-nowrap">
-                              {t.unitLabel === "lot"
-                                ? `${t.lotSize.toFixed(2)} lot`
-                                : `${t.units.toFixed(2)} ${t.unitLabel}`}
-                            </td>
-                            <td className="py-1.5 px-1.5 whitespace-nowrap">
-                              <span
-                                className={
-                                  t.status === "OPEN"
-                                    ? "text-rm-accent-hover"
-                                    : rVal >= 0
-                                      ? "text-rm-jade"
-                                      : "text-rm-crimson"
-                                }
-                              >
-                                {t.status} ({rVal >= 0 ? "+" : ""}
-                                {rVal.toFixed(2)}R)
-                              </span>
-                            </td>
-                            <td className="py-1.5 px-1.5 text-rm-subtle whitespace-nowrap">
-                              {clk.tehranTime.replace(" IRST", "")}
-                            </td>
-                            <td className="py-1.5 px-1.5 text-right whitespace-nowrap">
-                              {t.status === "OPEN" ? (
-                                <button
-                                  type="button"
-                                  onClick={() => onClosePaperTrade(t.id)}
-                                  className="inline-flex items-center gap-1 text-rm-muted hover:text-rm-accent"
-                                >
-                                  <XCircle className="h-3.5 w-3.5" />
-                                  <span>Close</span>
-                                </button>
-                              ) : (
-                                <span className="text-rm-subtle">—</span>
-                              )}
-                            </td>
-                          </tr>
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => setTradeFilter(f.id)}
+                            className={`rounded px-2 py-0.5 font-medium whitespace-nowrap transition-colors ${
+                              active
+                                ? "bg-rm-accent text-rm-accent-contrast"
+                                : "text-rm-muted hover:text-rm-ink"
+                            }`}
+                          >
+                            {isFa ? f.fa : f.en}
+                          </button>
                         );
                       })}
-                    </tbody>
-                  </table>
+                    </div>
+                    <span dir="ltr" className="text-[10px] font-mono tabular-nums text-rm-subtle">
+                      {filteredPaperTrades.length} / {paperTrades.length} {isFa ? "معامله" : "trades"}
+                    </span>
+                  </div>
+
+                  {filteredPaperTrades.length === 0 ? (
+                    <div className="py-3 text-center text-[11px] text-rm-subtle">
+                      {isFa ? "معامله‌ای در این فیلتر یافت نشد." : "No trades match this filter."}
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto max-h-72 overflow-y-auto">
+                      <table
+                        dir="ltr"
+                        className="w-full text-left font-mono tabular-nums text-[10.5px] border-collapse"
+                      >
+                        <thead>
+                          <tr className="border-b border-rm-border text-[10px] font-sans text-rm-subtle">
+                            <th className="py-1 px-1.5">Pair / TF</th>
+                            <th className="py-1 px-1.5">Side</th>
+                            <th className="py-1 px-1.5">Entry / SL</th>
+                            <th className="py-1 px-1.5">Size</th>
+                            <th className="py-1 px-1.5">Status / R / PnL</th>
+                            <th className="py-1 px-1.5">IRST</th>
+                            <th className="py-1 px-1.5 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-rm-border/60">
+                          {filteredPaperTrades.map((t) => {
+                            const rVal = t.status === "OPEN" ? t.unrealizedR : (t.realizedR ?? 0);
+                            const pnlUsd =
+                              t.status === "OPEN"
+                                ? Math.round(t.riskUsd * t.unrealizedR * 100) / 100
+                                : (t.realizedUsd ?? 0);
+                            const clk = formatTehranClock(t.openedAtUtc);
+                            return (
+                              <tr key={t.id} className="hover:bg-rm-elevated/50">
+                                <td className="py-1.5 px-1.5 text-rm-ink whitespace-nowrap">
+                                  {t.symbol} <span className="text-rm-subtle">{t.timeframe.toUpperCase()}</span>
+                                </td>
+                                <td
+                                  className={`py-1.5 px-1.5 font-semibold whitespace-nowrap ${
+                                    t.direction === "BUY" ? "text-rm-jade" : "text-rm-crimson"
+                                  }`}
+                                >
+                                  {t.direction}
+                                </td>
+                                <td className="py-1.5 px-1.5 text-rm-muted whitespace-nowrap">
+                                  {fmtUsd(t.entryPrice)} / {fmtUsd(t.stopLossPrice)}
+                                </td>
+                                <td className="py-1.5 px-1.5 text-rm-muted whitespace-nowrap">
+                                  {t.unitLabel === "lot"
+                                    ? `${t.lotSize.toFixed(2)} lot`
+                                    : `${t.units.toFixed(2)} ${t.unitLabel}`}
+                                </td>
+                                <td className="py-1.5 px-1.5 whitespace-nowrap">
+                                  <span
+                                    className={
+                                      t.status === "OPEN"
+                                        ? "text-rm-accent-hover"
+                                        : rVal >= 0
+                                          ? "text-rm-jade"
+                                          : "text-rm-crimson"
+                                    }
+                                  >
+                                    {t.status} ({rVal >= 0 ? "+" : ""}
+                                    {rVal.toFixed(2)}R · {pnlUsd >= 0 ? "+" : "-"}
+                                    {fmtUsd(Math.abs(pnlUsd))})
+                                  </span>
+                                </td>
+                                <td className="py-1.5 px-1.5 text-rm-subtle whitespace-nowrap">
+                                  {clk.tehranTime.replace(" IRST", "")}
+                                </td>
+                                <td className="py-1.5 px-1.5 text-right whitespace-nowrap">
+                                  {t.status === "OPEN" ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => onClosePaperTrade(t.id)}
+                                      className="inline-flex items-center gap-1 text-rm-muted hover:text-rm-accent"
+                                    >
+                                      <XCircle className="h-3.5 w-3.5" />
+                                      <span>Close</span>
+                                    </button>
+                                  ) : (
+                                    <span className="text-rm-subtle">—</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

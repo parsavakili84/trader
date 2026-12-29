@@ -3,7 +3,6 @@ import {
   Users,
   UserPlus,
   Check,
-  X,
   Trash2,
   Power,
   AlertCircle,
@@ -11,40 +10,31 @@ import {
   Mail,
   Server,
   Send,
-  ShieldCheck,
-  Clock,
+  Pencil,
   KeyRound,
 } from "lucide-react";
 import {
-  approvePendingLogin,
   createAdminUser,
   deleteAdminUser,
   listAdminUsers,
-  listPendingLogins,
-  rejectPendingLogin,
   testSmtpServer,
   updateAdminUser,
+  type AuthRole,
   type ManagedUser,
-  type PendingLoginItem,
   type SmtpStatus,
 } from "../lib/authApi";
 
 interface UserManagementPanelProps {
   lang: "en" | "fa";
-  highlightRequestId?: string | null;
 }
 
 export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
   lang,
-  highlightRequestId = null,
 }) => {
   const isFa = lang === "fa";
 
   const [users, setUsers] = useState<ManagedUser[]>([]);
-  const [pendingLogins, setPendingLogins] = useState<PendingLoginItem[]>([]);
   const [smtpStatus, setSmtpStatus] = useState<SmtpStatus | null>(null);
-  const [storageBackend, setStorageBackend] = useState<"firestore" | "local-fallback">("local-fallback");
-  const [storageNotice, setStorageNotice] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -64,19 +54,18 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
   const [smtpResult, setSmtpResult] = useState<{ ok: boolean; msg: string } | null>(null);
 
   // Action busy states
-  const [processingId, setProcessingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [resetPassUserId, setResetPassUserId] = useState<string | null>(null);
   const [newResetPassword, setNewResetPassword] = useState("");
+  const [editUserId, setEditUserId] = useState<string | null>(null);
+  const [editEmail, setEditEmail] = useState("");
+  const [editDisplayName, setEditDisplayName] = useState("");
 
   const refreshData = useCallback(async () => {
     try {
-      const [uRes, pRes] = await Promise.all([listAdminUsers(), listPendingLogins()]);
+      const uRes = await listAdminUsers();
       setUsers(uRes.users);
-      setStorageBackend(uRes.storageBackend);
-      setStorageNotice(uRes.storageNotice);
       setSmtpStatus(uRes.smtpStatus);
-      setPendingLogins(pRes);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load admin user data.");
     } finally {
@@ -86,16 +75,6 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
 
   useEffect(() => {
     void refreshData();
-    // Poll pending logins every 5 seconds
-    const id = window.setInterval(async () => {
-      try {
-        const p = await listPendingLogins();
-        setPendingLogins(p);
-      } catch {
-        // ignore
-      }
-    }, 5000);
-    return () => window.clearInterval(id);
   }, [refreshData]);
 
   const handleCreateUser = async (e: React.FormEvent) => {
@@ -128,43 +107,6 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
     }
   };
 
-  const handleApproveLogin = async (req: PendingLoginItem) => {
-    setError(null);
-    setActionSuccess(null);
-    setProcessingId(req.requestId);
-    try {
-      const res = await approvePendingLogin(req.requestId);
-      if (res.otpDispatched) {
-        setActionSuccess(
-          isFa
-            ? `ورود ${req.username} تایید شد و کد ۶ رقمی به ${req.email} ارسال گردید.`
-            : `Approved ${req.username}; 6-digit access code sent to ${req.email}.`
-        );
-      } else {
-        setError(res.emailError || (isFa ? "تایید شد اما ارسال ایمیل ناموفق بود." : "Approved, but email delivery failed."));
-      }
-      setPendingLogins((prev) => prev.filter((p) => p.requestId !== req.requestId));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to approve login request.");
-    } finally {
-      setProcessingId(null);
-    }
-  };
-
-  const handleRejectLogin = async (requestId: string) => {
-    setError(null);
-    setProcessingId(requestId);
-    try {
-      await rejectPendingLogin(requestId);
-      setPendingLogins((prev) => prev.filter((p) => p.requestId !== requestId));
-      setActionSuccess(isFa ? "درخواست ورود رد شد." : "Login request rejected.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to reject login request.");
-    } finally {
-      setProcessingId(null);
-    }
-  };
-
   const handleToggleUser = async (user: ManagedUser) => {
     setError(null);
     try {
@@ -172,6 +114,38 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
       setUsers((prev) => prev.map((u) => (u.userId === user.userId ? updated : u)));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update user status.");
+    }
+  };
+
+  const handleChangeRole = async (user: ManagedUser, role: AuthRole) => {
+    if (user.role === role) return;
+    setError(null);
+    try {
+      const updated = await updateAdminUser(user.userId, { role });
+      setUsers((prev) => prev.map((u) => (u.userId === user.userId ? updated : u)));
+      setActionSuccess(isFa ? "نقش کاربر بروزرسانی شد." : "User role updated.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update user role.");
+    }
+  };
+
+  const handleSaveProfile = async (user: ManagedUser) => {
+    const email = editEmail.trim();
+    if (!email || !email.includes("@")) {
+      setError(isFa ? "آدرس ایمیل معتبر وارد کنید." : "Please enter a valid email address.");
+      return;
+    }
+    setError(null);
+    try {
+      const updated = await updateAdminUser(user.userId, {
+        displayName: editDisplayName.trim() || user.username,
+        email,
+      });
+      setUsers((prev) => prev.map((u) => (u.userId === user.userId ? updated : u)));
+      setEditUserId(null);
+      setActionSuccess(isFa ? "اطلاعات کاربر بروزرسانی شد." : "User profile updated.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update user profile.");
     }
   };
 
@@ -289,89 +263,14 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
         </div>
       )}
 
-      {/* Pending Login Requests Queue (STAGE 2 APPROVALS) */}
-      <div className="rounded-md border border-rm-accent/35 bg-rm-accent/8 p-3.5 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 font-semibold text-rm-accent-hover">
-            <Clock className="h-4 w-4" />
-            <span>{isFa ? "درخواست‌های ورود در انتظار تایید مدیر" : "Pending Login Requests (Awaiting Approval)"}</span>
-            <span className="rounded-full bg-rm-accent/20 px-2 py-0.5 text-[10.5px] font-mono text-rm-accent-hover">
-              {pendingLogins.length}
-            </span>
-          </div>
-        </div>
-
-        {!loading &&
-          highlightRequestId &&
-          !pendingLogins.some((p) => p.requestId === highlightRequestId) &&
-          !actionSuccess && (
-            <div className="rounded border border-rm-border bg-rm-header px-3 py-2 text-[11px] text-rm-muted">
-              {isFa
-                ? "درخواست انتخاب‌شده از ایمیل ممکن است قبلاً تایید، رد یا منقضی شده باشد."
-                : "The login request from the email link may have already been approved, rejected, or expired."}
-            </div>
-          )}
-
-        {pendingLogins.length === 0 ? (
-          <p className="text-rm-subtle text-xs py-1">
-            {isFa ? "هیچ درخواست ورودی در حال حاضر در انتظار نیست." : "No pending login requests at this moment."}
-          </p>
-        ) : (
-          <div className="divide-y divide-rm-accent/20">
-            {pendingLogins.map((req) => {
-              const isHighlighted = highlightRequestId === req.requestId;
-              return (
-                <div
-                  key={req.requestId}
-                  className={`py-2.5 flex flex-wrap items-center justify-between gap-3 ${
-                    isHighlighted ? "rounded-md bg-rm-jade/10 px-2.5 ring-1 ring-rm-jade/50" : ""
-                  }`}
-                >
-                  <div className="space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-rm-ink">{req.username}</span>
-                      <span className="text-rm-subtle font-mono text-[11px]">&lt;{req.email}&gt;</span>
-                      {isHighlighted && (
-                        <span className="rounded bg-rm-jade/20 border border-rm-jade/45 px-1.5 py-0.5 text-[10px] font-semibold text-rm-jade-ink">
-                          {isFa ? "انتخاب‌شده از ایمیل" : "From Email Link"}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[10.5px] text-rm-subtle font-mono">
-                      IP: {req.ip} • {new Date(req.createdAtMs).toLocaleTimeString()}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={processingId === req.requestId}
-                      onClick={() => void handleApproveLogin(req)}
-                      className="inline-flex items-center gap-1.5 rounded border border-rm-jade/60 bg-rm-jade/20 hover:bg-rm-jade/30 px-3 py-1.5 text-xs font-semibold text-rm-jade-ink disabled:opacity-50 transition-colors"
-                    >
-                      {processingId === req.requestId ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Check className="h-3.5 w-3.5" />
-                      )}
-                      <span>{isFa ? "تایید ورود" : "Approve"}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={processingId === req.requestId}
-                      onClick={() => void handleRejectLogin(req.requestId)}
-                      className="inline-flex items-center gap-1 rounded border border-rm-crimson/50 bg-rm-crimson/12 hover:bg-rm-crimson/25 px-2.5 py-1.5 text-xs text-rm-crimson-ink disabled:opacity-50 transition-colors"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                      <span>{isFa ? "رد درخواست" : "Reject"}</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+      {/* Direct Email OTP Info */}
+      <div className="rounded-md border border-rm-jade/35 bg-rm-jade/8 px-3.5 py-2.5 flex items-start gap-2 text-xs text-rm-body">
+        <Mail className="h-4 w-4 text-rm-jade shrink-0 mt-0.5" />
+        <span>
+          {isFa
+            ? "ورود کاربران با ارسال مستقیم کد ۶ رقمی به ایمیل آن‌ها انجام می‌شود (بدون نیاز به رمز دوم یا تایید دستی ادمین)."
+            : "Members sign in with a 6-digit code sent directly to their email (no second password or manual admin approval needed)."}
+        </span>
       </div>
 
       {/* Create New User Form */}
@@ -471,96 +370,162 @@ export const UserManagementPanel: React.FC<UserManagementPanelProps> = ({
               </thead>
               <tbody className="divide-y divide-rm-border/70">
                 {users.map((u) => (
-                  <tr key={u.userId} className="hover:bg-rm-elevated/40">
-                    <td className="py-2 px-3 font-sans font-medium text-rm-ink">
-                      <div>{u.username}</div>
-                      {u.displayName && u.displayName !== u.username && (
-                        <div className="text-[10px] text-rm-subtle">{u.displayName}</div>
-                      )}
-                    </td>
-                    <td className="py-2 px-3 text-rm-muted font-mono text-[11px]">{u.email}</td>
-                    <td className="py-2 px-3 font-sans">
-                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${u.role === "admin" ? "bg-rm-accent/20 text-rm-accent-hover" : "bg-rm-elevated text-rm-muted"}`}>
-                        {u.role.toUpperCase()}
-                      </span>
-                    </td>
-                    <td className="py-2 px-3 font-sans">
-                      {u.active ? (
-                        <span className="text-rm-jade">Active</span>
-                      ) : (
-                        <span className="text-rm-amber">Paused</span>
-                      )}
-                    </td>
-                    <td className="py-2 px-3 text-rm-subtle text-[10.5px]">
-                      {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleDateString() : "Never"}
-                    </td>
-                    <td className="py-2 px-3 text-right whitespace-nowrap space-x-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleUser(u)}
-                        aria-label="Toggle user status"
-                        className="inline-flex items-center gap-1 rounded border border-rm-border bg-rm-surface px-2 py-1 text-[10.5px] font-sans text-rm-ink hover:border-rm-accent"
-                      >
-                        <Power className="h-3 w-3" />
-                        <span>{u.active ? "Pause" : "Activate"}</span>
-                      </button>
-
-                      {resetPassUserId === u.userId ? (
-                        <div className="inline-flex items-center gap-1">
-                          <input
-                            type="password"
-                            value={newResetPassword}
-                            onChange={(e) => setNewResetPassword(e.target.value)}
-                            placeholder="New pass"
-                            className="rounded border border-rm-accent bg-rm-canvas px-1.5 py-0.5 text-[10px] text-rm-ink w-20"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => void handleSaveResetPassword(u.userId)}
-                            className="rounded bg-rm-accent px-1.5 py-0.5 text-[10px] font-sans text-rm-accent-contrast font-bold"
-                          >
-                            Save
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setResetPassUserId(null)}
-                            className="text-rm-subtle text-[10px]"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
+                  <React.Fragment key={u.userId}>
+                    <tr className="hover:bg-rm-elevated/40">
+                      <td className="py-2 px-3 font-sans font-medium text-rm-ink">
+                        <div>{u.username}</div>
+                        {u.displayName && u.displayName !== u.username && (
+                          <div className="text-[10px] text-rm-subtle">{u.displayName}</div>
+                        )}
+                      </td>
+                      <td className="py-2 px-3 text-rm-muted font-mono text-[11px]">{u.email}</td>
+                      <td className="py-2 px-3 font-sans">
+                        <select
+                          value={u.role}
+                          onChange={(e) => void handleChangeRole(u, e.target.value as AuthRole)}
+                          className="rounded border border-rm-border bg-rm-canvas px-1.5 py-0.5 text-[10.5px] font-semibold text-rm-ink"
+                        >
+                          <option value="member">MEMBER</option>
+                          <option value="admin">ADMIN</option>
+                        </select>
+                      </td>
+                      <td className="py-2 px-3 font-sans">
+                        {u.active ? (
+                          <span className="text-rm-jade">Active</span>
+                        ) : (
+                          <span className="text-rm-amber">Paused</span>
+                        )}
+                      </td>
+                      <td className="py-2 px-3 text-rm-subtle text-[10.5px]">
+                        {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleDateString() : "Never"}
+                      </td>
+                      <td className="py-2 px-3 text-right whitespace-nowrap space-x-1.5">
                         <button
                           type="button"
-                          onClick={() => setResetPassUserId(u.userId)}
-                          aria-label="Reset password"
+                          onClick={() => {
+                            if (editUserId === u.userId) {
+                              setEditUserId(null);
+                            } else {
+                              setEditUserId(u.userId);
+                              setEditEmail(u.email);
+                              setEditDisplayName(u.displayName);
+                              setResetPassUserId(null);
+                            }
+                          }}
+                          aria-label="Edit user profile"
                           className="inline-flex items-center gap-1 rounded border border-rm-border bg-rm-surface px-2 py-1 text-[10.5px] font-sans text-rm-ink hover:border-rm-accent"
                         >
-                          <KeyRound className="h-3 w-3" />
-                          <span>Reset</span>
+                          <Pencil className="h-3 w-3" />
+                          <span>Edit</span>
                         </button>
-                      )}
 
-                      {confirmDeleteId === u.userId ? (
                         <button
                           type="button"
-                          onClick={() => void handleDeleteUser(u.userId)}
-                          className="inline-flex items-center gap-1 rounded border border-rm-crimson bg-rm-crimson/20 px-2 py-1 text-[10.5px] font-sans text-rm-crimson-ink"
+                          onClick={() => void handleToggleUser(u)}
+                          aria-label="Toggle user status"
+                          className="inline-flex items-center gap-1 rounded border border-rm-border bg-rm-surface px-2 py-1 text-[10.5px] font-sans text-rm-ink hover:border-rm-accent"
                         >
-                          Confirm
+                          <Power className="h-3 w-3" />
+                          <span>{u.active ? "Pause" : "Activate"}</span>
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(u.userId)}
-                          aria-label={`Delete ${u.username}`}
-                          className="inline-flex items-center gap-1 rounded border border-rm-border bg-rm-surface px-2 py-1 text-[10.5px] font-sans text-rm-crimson-ink hover:border-rm-crimson"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      )}
-                    </td>
-                  </tr>
+
+                        {resetPassUserId === u.userId ? (
+                          <div className="inline-flex items-center gap-1">
+                            <input
+                              type="password"
+                              value={newResetPassword}
+                              onChange={(e) => setNewResetPassword(e.target.value)}
+                              placeholder="New pass"
+                              className="rounded border border-rm-accent bg-rm-canvas px-1.5 py-0.5 text-[10px] text-rm-ink w-20"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleSaveResetPassword(u.userId)}
+                              className="rounded bg-rm-accent px-1.5 py-0.5 text-[10px] font-sans text-rm-accent-contrast font-bold"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setResetPassUserId(null)}
+                              className="text-rm-subtle text-[10px]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setResetPassUserId(u.userId);
+                              setEditUserId(null);
+                            }}
+                            aria-label="Reset password"
+                            className="inline-flex items-center gap-1 rounded border border-rm-border bg-rm-surface px-2 py-1 text-[10.5px] font-sans text-rm-ink hover:border-rm-accent"
+                          >
+                            <KeyRound className="h-3 w-3" />
+                            <span>Reset</span>
+                          </button>
+                        )}
+
+                        {confirmDeleteId === u.userId ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteUser(u.userId)}
+                            className="inline-flex items-center gap-1 rounded border border-rm-crimson bg-rm-crimson/20 px-2 py-1 text-[10.5px] font-sans text-rm-crimson-ink"
+                          >
+                            Confirm
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(u.userId)}
+                            aria-label={`Delete ${u.username}`}
+                            className="inline-flex items-center gap-1 rounded border border-rm-border bg-rm-surface px-2 py-1 text-[10.5px] font-sans text-rm-crimson-ink hover:border-rm-crimson"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+
+                    {editUserId === u.userId && (
+                      <tr className="bg-rm-surface/80">
+                        <td colSpan={6} className="px-3 py-2 font-sans">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              value={editDisplayName}
+                              onChange={(e) => setEditDisplayName(e.target.value)}
+                              placeholder="Display Name"
+                              className="rounded border border-rm-border bg-rm-canvas px-2 py-1 text-xs text-rm-ink w-36"
+                            />
+                            <input
+                              type="email"
+                              value={editEmail}
+                              onChange={(e) => setEditEmail(e.target.value)}
+                              placeholder="user@domain.com"
+                              className="rounded border border-rm-border bg-rm-canvas px-2 py-1 text-xs font-mono text-rm-ink w-52"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleSaveProfile(u)}
+                              className="rounded bg-rm-accent px-2.5 py-1 text-xs font-semibold text-rm-accent-contrast"
+                            >
+                              {isFa ? "ذخیره" : "Save"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditUserId(null)}
+                              className="rounded border border-rm-border px-2 py-1 text-xs text-rm-subtle"
+                            >
+                              {isFa ? "انصراف" : "Cancel"}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
                 ))}
               </tbody>
             </table>

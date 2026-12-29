@@ -130,7 +130,7 @@ export function createDefaultSiteAdminConfig(): SiteAdminConfig {
       allowDemoModeSwitch: true,
     },
     security: {
-      requireAdminApprovalForMembers: true,
+      requireAdminApprovalForMembers: false,
       allowNewUserLogins: true,
       sessionTtlDays: 7,
     },
@@ -747,9 +747,8 @@ export class AdminControlService {
 
   public async buildOverview(): Promise<AdminOverviewPayload> {
     await this.ensureHydrated();
-    const [users, pendingLogins, sessions, lockouts, storageStatus, bots] = await Promise.all([
+    const [users, sessions, lockouts, storageStatus, bots] = await Promise.all([
       this.deps.store.listUsers().catch(() => []),
-      this.deps.store.listPendingLoginRequests().catch(() => []),
       this.deps.authGate.listActiveSessions().catch(() => []),
       this.deps.store.listLockouts().catch(() => []),
       this.deps.store.getStatus().catch(() => ({
@@ -828,7 +827,7 @@ export class AdminControlService {
         totalUsers: users.length,
         activeUsers: users.filter((u) => u.active).length,
         adminUsers: users.filter((u) => u.role === "admin").length,
-        pendingLogins: pendingLogins.filter((p) => !p.approved && !p.rejected).length,
+        pendingLogins: 0,
         activeSessions: sessions.length,
         activeLockouts,
         emailsSent24h,

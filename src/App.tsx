@@ -100,7 +100,6 @@ import {
 import { SyncSaveButton } from "./components/SyncSaveButton";
 import {
   fetchAuthSession,
-  listPendingLogins,
   logoutSession,
   onApiUnauthorized,
   type AuthSessionState,
@@ -123,6 +122,12 @@ import {
   PwaSidebarActions,
   PwaUpdateBanner,
 } from "./components/PwaControls";
+import { OverviewDecisionCockpit } from "./components/OverviewDecisionCockpit";
+import { MobileBottomNav } from "./components/MobileBottomNav";
+import {
+  resolveArenaProfileForSymbol,
+  synthesizeUnifiedBotConsensus,
+} from "./quant/unifiedBotConsensus";
 import {
   buildWatchlistRowFromSnapshot,
   scanWatchlistSymbols,
@@ -327,23 +332,8 @@ function mergePaperTradeLists(localList: PaperTrade[], cloudList: PaperTrade[]):
 
 export const App: React.FC = () => {
   const [config, setConfig] = useState<UserConfig>(() => loadInitialConfig());
-  const [pendingAdminDeepLink, setPendingAdminDeepLink] = useState<{
-    requestId: string | null;
-  } | null>(() => {
-    if (typeof window === "undefined") return null;
-    const qs = new URLSearchParams(window.location.search);
-    const panel = qs.get("adminPanel");
-    const rawReqId = qs.get("requestId") || "";
-    const validReqId = /^[a-zA-Z0-9_.-]{1,128}$/.test(rawReqId) ? rawReqId : null;
-    if (panel === "approvals" || panel === "users" || validReqId) {
-      return { requestId: validReqId };
-    }
-    return null;
-  });
   const [settingsInitialTab, setSettingsInitialTab] = useState<"settings" | "users">("settings");
   const [adminInitialSection, setAdminInitialSection] = useState<AdminSectionId>("overview");
-  const [highlightApprovalRequestId, setHighlightApprovalRequestId] = useState<string | null>(null);
-  const [pendingApprovalsCount, setPendingApprovalsCount] = useState<number>(0);
   const [siteRuntime, setSiteRuntime] = useState<PublicSiteRuntimeConfig | null>(null);
   const [dismissedAnnouncementIds, setDismissedAnnouncementIds] = useState<string[]>(() => {
     try {
@@ -362,7 +352,7 @@ export const App: React.FC = () => {
     if (typeof window !== "undefined") {
       const qs = new URLSearchParams(window.location.search);
       if (qs.get("autostart") === "1") return false;
-      if (qs.get("adminPanel") === "approvals" || qs.get("adminPanel") === "users") return false;
+      if (qs.get("adminPanel") === "users") return false;
     }
     return !config.wizardCompleted;
   });
@@ -475,13 +465,11 @@ export const App: React.FC = () => {
   const [watchlistLastUtc, setWatchlistLastUtc] = useState<string | null>(null);
   const watchlistAbortRef = useRef<AbortController | null>(null);
 
-  // Overview collapsible section state (chart-first uncluttered layout in Simple mode)
-  const [showDecisionDetails, setShowDecisionDetails] = useState(false);
-  const [showBotsWatchlist, setShowBotsWatchlist] = useState(false);
-  const [showMtfAndAlerts, setShowMtfAndAlerts] = useState(false);
-  const [showConfluenceDetails, setShowConfluenceDetails] = useState(false);
+  // Overview deep-dive tab state (10-second cockpit + chart above fold; details strictly on demand)
+  const [overviewDeepTab, setOverviewDeepTab] = useState<
+    "closed" | "decision" | "bots" | "mtf" | "quant"
+  >("closed");
   const [showAltScenarios, setShowAltScenarios] = useState(false);
-  const [showQuantPanel, setShowQuantPanel] = useState(false);
 
   // User-friendly UI mode (Simple by default + Advanced full tools + Slide-over Technical Drawer)
   const [uiMode, setUiMode] = useState<UiMode>(() => loadInitialUiMode());
@@ -537,24 +525,6 @@ export const App: React.FC = () => {
   const isAuthenticated = Boolean(authSession?.authenticated && authUser);
   const isAdmin = Boolean(isAuthenticated && authSession?.role === "admin");
 
-  // Open Full Admin Control Center automatically when arriving from an admin email link (?adminPanel=approvals&requestId=...)
-  useEffect(() => {
-    if (!isAdmin || !pendingAdminDeepLink) return;
-    setAdminInitialSection("users");
-    setHighlightApprovalRequestId(pendingAdminDeepLink.requestId);
-    setActiveTab("admin");
-    setShowSettings(false);
-    setPendingAdminDeepLink(null);
-    if (typeof window !== "undefined" && window.location.search) {
-      try {
-        const cleanUrl = `${window.location.pathname}${window.location.hash || ""}`;
-        window.history.replaceState({}, "", cleanUrl);
-      } catch {
-        // ignore history API failures in restricted frames
-      }
-    }
-  }, [isAdmin, pendingAdminDeepLink]);
-
   // Load live site-wide runtime config (branding, maintenance mode, module visibility, announcements)
   const reloadSiteRuntimeConfig = useCallback(async () => {
     if (!isAuthenticated) return;
@@ -584,31 +554,6 @@ export const App: React.FC = () => {
       return next;
     });
   }, []);
-
-  // Poll pending login approvals count for admins to show a live badge on the Admin sidebar button
-  useEffect(() => {
-    if (!isAdmin) {
-      setPendingApprovalsCount(0);
-      return;
-    }
-    let cancelled = false;
-    const poll = async () => {
-      try {
-        const items = await listPendingLogins();
-        if (!cancelled) {
-          setPendingApprovalsCount(items.filter((r) => !r.approved && !r.rejected).length);
-        }
-      } catch {
-        // ignore transient poll errors
-      }
-    };
-    void poll();
-    const id = window.setInterval(() => void poll(), 15000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(id);
-    };
-  }, [isAdmin, showSettings, activeTab]);
   const [cloudLoading, setCloudLoading] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
@@ -941,12 +886,17 @@ export const App: React.FC = () => {
       });
   }, [ingestFvgState]);
 
-  // Gentle 60s background poll for Arena Champion advisory badge + FVG 24/7 trigger alerts
+  // Gentle 60s background poll for matching Arena profile, FVG 24/7 bot & AAT desk so Overview consensus is always live
+  const activeArenaProfile = useMemo(
+    () => resolveArenaProfileForSymbol(selectedSymbol),
+    [selectedSymbol]
+  );
+
   useEffect(() => {
     if (!isAuthenticated) return;
     let active = true;
     const poll = () => {
-      fetchArenaState()
+      fetchArenaState(activeArenaProfile)
         .then((st) => {
           if (active) ingestArenaState(st);
         })
@@ -960,6 +910,13 @@ export const App: React.FC = () => {
         .catch(() => {
           // ignore silent background poll failure
         });
+      fetchAatStatus()
+        .then((st) => {
+          if (active) setCachedAatStatus(st);
+        })
+        .catch(() => {
+          // ignore silent background poll failure
+        });
     };
     poll();
     const timer = window.setInterval(poll, 60_000);
@@ -967,7 +924,7 @@ export const App: React.FC = () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [isAuthenticated, ingestArenaState, ingestFvgState]);
+  }, [isAuthenticated, activeArenaProfile, ingestArenaState, ingestFvgState]);
 
   const handleInspectArenaTradeOnChart = useCallback((trade: ArenaPosition) => {
     setHighlightedAlertId(null);
@@ -2222,7 +2179,6 @@ export const App: React.FC = () => {
           themeId={activeThemeId}
           customPalette={activeCustomPalette}
           onSelectTheme={handleSelectTheme}
-          pendingAdminRedirect={Boolean(pendingAdminDeepLink)}
         />
         <OfflineIndicator lang={lang} />
       </>
@@ -2373,8 +2329,7 @@ export const App: React.FC = () => {
           <button
             type="button"
             onClick={() => {
-              setAdminInitialSection(pendingApprovalsCount > 0 ? "users" : "overview");
-              setHighlightApprovalRequestId(null);
+              setAdminInitialSection("overview");
               setActiveTab("admin");
               setMobileNavOpen(false);
             }}
@@ -2382,8 +2337,6 @@ export const App: React.FC = () => {
             className={`w-full inline-flex items-center justify-between rounded-md border px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
               activeTab === "admin"
                 ? "border-rm-accent bg-rm-accent text-rm-accent-contrast"
-                : pendingApprovalsCount > 0
-                ? "border-rm-jade/60 bg-rm-jade/12 text-rm-jade-ink hover:bg-rm-jade/20"
                 : "border-rm-border bg-rm-elevated text-rm-ink hover:border-rm-accent/60 hover:text-rm-accent-hover"
             }`}
           >
@@ -2395,17 +2348,6 @@ export const App: React.FC = () => {
               />
               <span>{isFa ? "پنل مدیریت کل سایت" : "Full Admin Center"}</span>
             </span>
-            {pendingApprovalsCount > 0 && (
-              <span
-                className={`rounded px-1.5 py-0.5 text-[10px] font-mono tabular-nums font-bold ${
-                  activeTab === "admin"
-                    ? "bg-black/20 text-rm-accent-contrast"
-                    : "bg-rm-jade text-rm-accent-contrast"
-                }`}
-              >
-                {pendingApprovalsCount}
-              </span>
-            )}
           </button>
         )}
 
@@ -2527,22 +2469,22 @@ export const App: React.FC = () => {
       )}
 
       {/* Main Column */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        {/* Slim Single-Row Workspace Header */}
-        <header className="sticky top-0 z-20 border-b border-rm-border bg-rm-header/95 backdrop-blur-xs">
-          <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6 h-14">
-            <div className="flex items-center gap-3 min-w-0">
+      <div className="flex-1 min-w-0 flex flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom,0px))] lg:pb-0">
+        {/* Slim Single-Row Workspace Header (48px mobile / 56px desktop — keeps sticky height <15%) */}
+        <header className="sticky top-0 z-20 border-b border-rm-border bg-rm-header/95 backdrop-blur-md">
+          <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-2 sm:gap-3 px-3 sm:px-6 h-12 sm:h-14">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(true)}
                 data-testid="mobile-menu-btn"
                 aria-label={isFa ? "باز کردن منو" : "Open menu"}
-                className="lg:hidden rounded-md border border-rm-border bg-rm-surface p-1.5 text-rm-ink hover:border-rm-accent/60"
+                className="lg:hidden inline-flex items-center justify-center min-h-[36px] min-w-[36px] rounded-md border border-rm-border bg-rm-surface text-rm-ink hover:border-rm-accent/60 shrink-0"
               >
                 <Menu className="h-4 w-4" />
               </button>
 
-              <span className="lg:hidden font-display text-lg text-rm-accent whitespace-nowrap">
+              <span className="lg:hidden font-display text-base sm:text-lg text-rm-accent whitespace-nowrap truncate">
                 {isFa
                   ? siteRuntime?.branding.siteNameFa || "رادار مارکت"
                   : siteRuntime?.branding.siteNameEn || "Radar Market"}
@@ -2579,7 +2521,7 @@ export const App: React.FC = () => {
               )}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               {(isAdmin || !siteRuntime || siteRuntime.marketDefaults.allowDemoModeSwitch) && (
                 <button
                   type="button"
@@ -2590,7 +2532,7 @@ export const App: React.FC = () => {
                       ? "تغییر بین داده زنده بازار و داده آزمایشی"
                       : "Switch between Live feed and Demo data"
                   }
-                  className={`inline-flex items-center gap-1 rounded-md border border-rm-border bg-rm-surface px-2.5 py-1.5 text-xs whitespace-nowrap shrink-0 transition-colors ${
+                  className={`inline-flex items-center gap-1 rounded-md border border-rm-border bg-rm-surface px-2 sm:px-2.5 min-h-[34px] text-[11px] sm:text-xs whitespace-nowrap shrink-0 transition-colors ${
                     snapshot?.dataSource === "live"
                       ? "text-rm-jade hover:border-rm-jade/50"
                       : "text-rm-amber hover:border-rm-amber/50"
@@ -2614,7 +2556,7 @@ export const App: React.FC = () => {
                   type="button"
                   onClick={() => setPaused((p) => !p)}
                   data-testid="pause-resume-btn"
-                  className="inline-flex items-center gap-1 rounded-md border border-rm-border bg-rm-surface px-2.5 py-1.5 text-xs text-rm-body hover:border-rm-accent/50 whitespace-nowrap shrink-0 transition-colors"
+                  className="hidden sm:inline-flex items-center gap-1 rounded-md border border-rm-border bg-rm-surface px-2.5 min-h-[34px] text-xs text-rm-body hover:border-rm-accent/50 whitespace-nowrap shrink-0 transition-colors"
                 >
                   {paused ? (
                     <Play className="h-3.5 w-3.5 text-rm-jade" />
@@ -2649,10 +2591,11 @@ export const App: React.FC = () => {
                 }}
                 disabled={scanning}
                 data-testid="scan-now-btn"
-                className="inline-flex items-center gap-1.5 rounded-md bg-rm-accent px-3 sm:px-4 py-1.5 text-xs font-semibold text-rm-accent-contrast whitespace-nowrap shrink-0 hover:bg-rm-accent-hover disabled:opacity-60 transition-colors"
+                aria-label={isFa ? "به‌روزرسانی بازار" : "Refresh market"}
+                className="inline-flex items-center justify-center gap-1.5 rounded-md bg-rm-accent px-2.5 sm:px-4 min-h-[36px] text-xs font-semibold text-rm-accent-contrast whitespace-nowrap shrink-0 hover:bg-rm-accent-hover disabled:opacity-60 transition-colors"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} />
-                <span>
+                <span className="hidden sm:inline">
                   {scanning
                     ? isFa
                       ? "در حال بررسی..."
@@ -2667,7 +2610,7 @@ export const App: React.FC = () => {
         </header>
 
         {/* Main Content */}
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 sm:px-6 py-4 space-y-4">
+        <main className="mx-auto w-full max-w-[1440px] flex-1 px-2.5 sm:px-5 lg:px-6 py-2.5 sm:py-4 space-y-2.5 sm:space-y-4">
           {/* New Web App / PWA Version Available Banner */}
           <PwaUpdateBanner update={pwaUpdate} lang={lang} />
 
@@ -2780,129 +2723,69 @@ export const App: React.FC = () => {
                 lang={lang}
                 currentUserId={authUser?.userId ?? null}
                 initialSection={adminInitialSection}
-                highlightRequestId={highlightApprovalRequestId}
                 onRuntimeConfigUpdated={() => void reloadSiteRuntimeConfig()}
-                onPendingApprovalsCountChange={setPendingApprovalsCount}
                 onExitAdmin={() => setActiveTab("overview")}
               />
             </div>
           )}
 
-          {/* Focused Market Bar: Symbol, Timeframe & Active Price Summary */}
+          {/* Slim Single-Row Market Selector & Live Price Bar */}
           {activeTab !== "admin" && (
           <section
             aria-label={isFa ? "انتخاب نماد، تایم‌فریم و وضعیت لحظه‌ای" : "Symbol selector and live price summary"}
             data-testid="persistent-price-header"
-            className="rounded-lg border border-rm-border bg-rm-surface px-4 py-3 space-y-2.5"
+            className="rounded-lg border border-rm-border bg-rm-surface px-2.5 sm:px-4 py-2 sm:py-2.5 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 sm:gap-3"
           >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div dir="ltr" className="flex items-center gap-1 overflow-x-auto" role="group" aria-label="Watchlist symbols">
-                  {config.symbols.map((sym) => {
-                    const isGold = sym === "XAUUSD" || sym.startsWith("PAXG") || sym.startsWith("XAUT");
-                    return (
-                      <button
-                        key={sym}
-                        type="button"
-                        onClick={() => setSelectedSymbol(sym)}
-                        data-testid={`symbol-btn-${sym}`}
-                        className={`rounded-md px-2.5 py-1 text-xs font-mono font-medium whitespace-nowrap shrink-0 transition-colors ${
-                          selectedSymbol === sym
-                            ? isGold
-                              ? "bg-rm-accent/20 text-rm-accent-hover ring-1 ring-rm-accent/60"
-                              : "bg-rm-jade/20 text-rm-jade-ink ring-1 ring-rm-jade/60"
-                            : "bg-rm-canvas text-rm-muted hover:text-rm-ink"
-                        }`}
-                      >
-                        {sym}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <span className="hidden sm:inline text-rm-border-strong" aria-hidden="true">|</span>
-
-                <div dir="ltr" className="flex items-center gap-1" role="group" aria-label="Timeframe selector">
-                  {profileInfo.timeframes.map((tf) => (
+            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 overflow-x-auto no-scrollbar">
+              <div dir="ltr" className="flex items-center gap-1 shrink-0" role="group" aria-label="Watchlist symbols">
+                {config.symbols.map((sym) => {
+                  const isGold = sym === "XAUUSD" || sym.startsWith("PAXG") || sym.startsWith("XAUT");
+                  return (
                     <button
-                      key={tf}
+                      key={sym}
                       type="button"
-                      onClick={() => setSelectedTimeframe(tf)}
-                      data-testid={`tf-btn-${tf}`}
-                      className={`rounded-md px-2 py-1 text-xs font-mono uppercase whitespace-nowrap shrink-0 transition-colors ${
-                        selectedTimeframe === tf
-                          ? "bg-rm-elevated text-rm-accent ring-1 ring-rm-border"
-                          : "text-rm-muted hover:text-rm-ink"
+                      onClick={() => setSelectedSymbol(sym)}
+                      data-testid={`symbol-btn-${sym}`}
+                      className={`rounded-md px-2.5 min-h-[32px] text-xs font-mono font-medium whitespace-nowrap shrink-0 transition-colors ${
+                        selectedSymbol === sym
+                          ? isGold
+                            ? "bg-rm-accent/20 text-rm-accent-hover ring-1 ring-rm-accent/60"
+                            : "bg-rm-jade/20 text-rm-jade-ink ring-1 ring-rm-jade/60"
+                          : "bg-rm-canvas text-rm-muted hover:text-rm-ink"
                       }`}
                     >
-                      {tf}
+                      {sym}
                     </button>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
 
-              {snapshot && latestBar && (
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-rm-muted">
-                  <span
-                    className={
-                      regimeInfo.tone === "bull"
-                        ? "text-rm-jade font-medium"
-                        : regimeInfo.tone === "bear"
-                          ? "text-rm-crimson font-medium"
-                          : regimeInfo.tone === "warn"
-                            ? "text-rm-amber font-medium"
-                            : "text-rm-body font-medium"
-                    }
-                  >
-                    {regimeInfo.text}
-                  </span>
+              <span className="text-rm-border-strong shrink-0" aria-hidden="true">|</span>
 
-                  {isAdvanced && (
-                    <span dir="ltr" className="flex flex-wrap items-center gap-x-2 font-mono tabular-nums text-rm-muted">
-                      <span aria-hidden="true" className="text-rm-border-strong">·</span>
-                      <span>{snapshot.hygiene.cleanCount} bars</span>
-                      <span aria-hidden="true" className="text-rm-border-strong">·</span>
-                      <span>
-                        POC {classifyAssetClass(snapshot.symbol) === "FOREX" ? "" : "$"}
-                        {snapshot.volumeProfile.poc.toLocaleString("en-US", {
-                          minimumFractionDigits:
-                            snapshot.volumeProfile.poc >= 1000
-                              ? 2
-                              : snapshot.volumeProfile.poc >= 10
-                                ? 3
-                                : 5,
-                          maximumFractionDigits:
-                            snapshot.volumeProfile.poc >= 1000
-                              ? 2
-                              : snapshot.volumeProfile.poc >= 10
-                                ? 3
-                                : 5,
-                        })}
-                      </span>
-                      <span aria-hidden="true" className="text-rm-border-strong">·</span>
-                      <span>ADX {snapshot.regime.adx.toFixed(1)}</span>
-                      <span aria-hidden="true" className="text-rm-border-strong">·</span>
-                      <span>RVOL {snapshot.regime.rvol.toFixed(2)}x</span>
-                      {snapshot.regime.lowLiqChop && (
-                        <>
-                          <span aria-hidden="true" className="text-rm-border-strong">·</span>
-                          <span className="text-rm-amber">LOW_LIQ_CHOP</span>
-                        </>
-                      )}
-                    </span>
-                  )}
-                </div>
-              )}
+              <div dir="ltr" className="flex items-center gap-1 shrink-0" role="group" aria-label="Timeframe selector">
+                {profileInfo.timeframes.map((tf) => (
+                  <button
+                    key={tf}
+                    type="button"
+                    onClick={() => setSelectedTimeframe(tf)}
+                    data-testid={`tf-btn-${tf}`}
+                    className={`rounded-md px-2 min-h-[32px] text-xs font-mono uppercase whitespace-nowrap shrink-0 transition-colors ${
+                      selectedTimeframe === tf
+                        ? "bg-rm-elevated text-rm-accent ring-1 ring-rm-border"
+                        : "text-rm-muted hover:text-rm-ink"
+                    }`}
+                  >
+                    {tf}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {snapshot && latestBar && (
-              <div className="flex flex-wrap items-baseline justify-between gap-3 border-t border-rm-border pt-2.5">
-                <div className="flex flex-wrap items-baseline gap-3">
-                  <h1 dir="ltr" className="text-lg font-semibold tracking-tight text-rm-accent font-mono">
-                    {snapshot.symbol}
-                  </h1>
-                  <span className="text-xs text-rm-muted">{symbolLabel}</span>
-                  <span dir="ltr" className="text-xl font-semibold font-mono tabular-nums text-rm-ink">
+              <div className="flex items-baseline justify-between sm:justify-end gap-x-2.5 gap-y-1 border-t border-rm-border/60 pt-1.5 sm:border-t-0 sm:pt-0">
+                <div className="flex items-baseline gap-2">
+                  <span className="text-xs text-rm-muted hidden md:inline">{symbolLabel}</span>
+                  <span dir="ltr" className="text-sm sm:text-lg font-semibold font-mono tabular-nums text-rm-ink">
                     {classifyAssetClass(snapshot.symbol) === "FOREX" ? "" : "$"}
                     {latestBar.close.toLocaleString("en-US", {
                       minimumFractionDigits:
@@ -2921,20 +2804,34 @@ export const App: React.FC = () => {
                     {pctChange.toFixed(2)}%
                   </span>
                 </div>
+
+                <span className="hidden sm:inline text-rm-border-strong" aria-hidden="true">·</span>
+
+                <span
+                  className={`text-[11.5px] sm:text-xs font-medium truncate ${
+                    regimeInfo.tone === "bull"
+                      ? "text-rm-jade"
+                      : regimeInfo.tone === "bear"
+                        ? "text-rm-crimson"
+                        : regimeInfo.tone === "warn"
+                          ? "text-rm-amber"
+                          : "text-rm-body"
+                  }`}
+                >
+                  {regimeInfo.text}
+                </span>
+
+                {isAdvanced && (
+                  <span dir="ltr" className="hidden xl:inline-flex items-center gap-x-2 font-mono tabular-nums text-[11px] text-rm-muted">
+                    <span aria-hidden="true" className="text-rm-border-strong">·</span>
+                    <span>ADX {snapshot.regime.adx.toFixed(1)}</span>
+                    <span aria-hidden="true" className="text-rm-border-strong">·</span>
+                    <span>RVOL {snapshot.regime.rvol.toFixed(2)}x</span>
+                  </span>
+                )}
               </div>
             )}
           </section>
-          )}
-
-          {/* Data Disclosure Notice */}
-          {activeTab !== "admin" && (
-          <div className="rounded border border-rm-border/80 bg-rm-surface/60 px-3 py-2 text-[11px] text-rm-muted flex items-center justify-between gap-2">
-            <span>
-              {isFa
-                ? "توجه: پروفایل حجم (POC/VAH/VAL) تقریب مشتق‌شده از کندل‌های OHLCV است و داده‌های صرافی (Tape) نیست."
-                : "Note: Volume Profile (POC/VAH/VAL) is an OHLCV-derived approximation, not exchange tape."}
-            </span>
-          </div>
           )}
 
           {/* Sub-navigation bar when inside "تحلیل و ابزارها" */}
@@ -3099,12 +2996,23 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* TAB 1: OVERVIEW & CHART (Clean Chart-First Layout: Compact Strip -> Large Chart -> 3-Step Logic -> Collapsible Details) */}
+        {/* TAB 1: OVERVIEW — 10-Second Unified Decision Cockpit -> Large Chart -> On-Demand Deep Dive */}
         {snapshot && activeTab === "overview" && (() => {
+          const unifiedConsensus = synthesizeUnifiedBotConsensus({
+            snapshot,
+            executiveVerdict,
+            confluence,
+            arenaState,
+            fvgState,
+            mirzaSummary,
+            aatStatus: cachedAatStatus,
+            riskSettings,
+          });
+
           const preferredDir =
-            executiveVerdict?.action === "BUY"
+            unifiedConsensus.action === "BUY"
               ? "BULLISH"
-              : executiveVerdict?.action === "SELL"
+              : unifiedConsensus.action === "SELL"
                 ? "BEARISH"
                 : null;
           const primaryAlert =
@@ -3115,113 +3023,74 @@ export const App: React.FC = () => {
             ? snapshot.alerts.filter((a) => a.id !== primaryAlert.id)
             : [];
           const lgOverview = analyzeLiquidityGrabSetup(snapshot.bars);
-          const lv = executiveVerdict?.numericLevels;
-          const quickEntry = lv?.entryAnchor ?? lgOverview.setupBox?.entryPrice ?? null;
-          const quickSl = lv?.invalidationLevel ?? lgOverview.setupBox?.stopPrice ?? null;
-          const quickTp15 = lv?.target1_5R ?? lgOverview.setupBox?.tp1_5Price ?? null;
-          const fmtQuickPx = (v: number | null | undefined) => {
-            if (typeof v !== "number" || !Number.isFinite(v)) return "—";
-            const d = v >= 1000 ? 2 : v >= 10 ? 3 : 5;
-            return v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
-          };
-          const actionIsBuy = executiveVerdict?.action === "BUY";
-          const actionIsSell = executiveVerdict?.action === "SELL";
+
+          const chartTradeLevels = unifiedConsensus.tradePlan
+            ? {
+                action: unifiedConsensus.tradePlan.side,
+                entryAnchor: unifiedConsensus.tradePlan.entry,
+                zoneLow: unifiedConsensus.tradePlan.zoneLow,
+                zoneHigh: unifiedConsensus.tradePlan.zoneHigh,
+                invalidationLevel: unifiedConsensus.tradePlan.stopLoss,
+                target1_5R: unifiedConsensus.tradePlan.tp1,
+                target2R: unifiedConsensus.tradePlan.tp2,
+              }
+            : executiveVerdict?.numericLevels
+              ? {
+                  action: executiveVerdict.action,
+                  ...executiveVerdict.numericLevels,
+                }
+              : null;
+
+          const deepTabs: Array<{
+            id: "decision" | "bots" | "mtf" | "quant";
+            labelFa: string;
+            labelEn: string;
+            meta: string;
+          }> = [
+            {
+              id: "decision",
+              labelFa: "تحلیل تصمیم و معاملات آزمایشی",
+              labelEn: "Decision & Paper Trades",
+              meta: `${paperTrades.length}`,
+            },
+            {
+              id: "bots",
+              labelFa: "وضعیت ربات‌ها و واچ‌لیست",
+              labelEn: "Bots & Watchlist",
+              meta: `${config.symbols.length}`,
+            },
+            {
+              id: "mtf",
+              labelFa: "مولتی‌تایم‌فریم و چک‌لیست ستاپ",
+              labelEn: "MTF & 3-Step Setup",
+              meta: `${lgOverview.confluenceScore}/3`,
+            },
+            {
+              id: "quant",
+              labelFa: "همگرایی ۴ رکن و کوانت",
+              labelEn: "Confluence & Quant",
+              meta: confluence ? `${confluence.score}/100` : "—",
+            },
+          ];
 
           return (
-            <div data-testid="workspace-overview" className="space-y-3">
-              {/* 1. Compact Single-Surface Quick Decision & Key Levels Bar */}
-              <section
-                data-testid="overview-quick-bar"
-                className="rounded-lg border border-rm-border bg-rm-surface px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
-              >
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`text-sm font-bold tracking-tight ${
-                        actionIsBuy
-                          ? "text-rm-jade"
-                          : actionIsSell
-                            ? "text-rm-crimson"
-                            : "text-rm-amber-ink"
-                      }`}
-                    >
-                      {executiveVerdict
-                        ? isFa
-                          ? executiveVerdict.badgeLabelFa
-                          : executiveVerdict.badgeLabelEn
-                        : isFa
-                          ? "در حال تحلیل"
-                          : "Analyzing"}
-                    </span>
-                    <span className="text-rm-subtle text-xs">·</span>
-                    <span dir="ltr" className="text-xs font-mono tabular-nums text-rm-muted">
-                      {snapshot.symbol} {snapshot.timeframe.toUpperCase()} · {executiveVerdict?.confidenceScore ?? 0}%
-                    </span>
-                  </div>
+            <div data-testid="workspace-overview" className="space-y-2.5 sm:space-y-4">
+              {/* ZONE 1: 10-Second Unified All-Bot Decision Cockpit (Single Focal Anchor) */}
+              <OverviewDecisionCockpit
+                consensus={unifiedConsensus}
+                lang={lang}
+                riskSettings={riskSettings}
+                onUpdateRiskSettings={setRiskSettings}
+                onNavigateBot={(tab) => setActiveTab(tab)}
+                onOpenDeepDive={(section) => setOverviewDeepTab(section)}
+              />
 
-                  <div
-                    dir="ltr"
-                    className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono tabular-nums"
-                  >
-                    <span className="text-rm-muted">
-                      ENTRY <strong className="text-rm-ink">{fmtQuickPx(quickEntry)}</strong>
-                    </span>
-                    <span className="text-rm-subtle">·</span>
-                    <span className="text-rm-muted">
-                      SL <strong className="text-rm-crimson">{fmtQuickPx(quickSl)}</strong>
-                    </span>
-                    <span className="text-rm-subtle">·</span>
-                    <span className="text-rm-muted">
-                      tp1.5 <strong className="text-sky-400">{fmtQuickPx(quickTp15)}</strong>
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("fvg")}
-                    className="rounded-md border border-rm-border bg-rm-canvas px-2.5 py-1 text-[11px] font-medium text-rm-ink hover:border-rm-accent/60 hover:text-rm-accent-hover whitespace-nowrap transition-colors"
-                  >
-                    {isFa ? "ربات FVG" : "FVG Bot"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("mirza")}
-                    className="rounded-md border border-rm-border bg-rm-canvas px-2.5 py-1 text-[11px] font-medium text-rm-ink hover:border-rm-accent/60 hover:text-rm-accent-hover whitespace-nowrap transition-colors"
-                  >
-                    {isFa ? "ربات میرزا" : "Mirza Bot"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("aat")}
-                    className="rounded-md border border-rm-border bg-rm-canvas px-2.5 py-1 text-[11px] font-medium text-rm-ink hover:border-rm-accent/60 hover:text-rm-accent-hover whitespace-nowrap transition-colors"
-                  >
-                    {isFa ? "ربات AAT" : "AAT Bot"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("arena")}
-                    className="rounded-md border border-rm-border bg-rm-canvas px-2.5 py-1 text-[11px] font-medium text-rm-ink hover:border-rm-accent/60 hover:text-rm-accent-hover whitespace-nowrap transition-colors"
-                  >
-                    {isFa ? "آرنا AI" : "AI Arena"}
-                  </button>
-                </div>
-              </section>
-
-              {/* 2. Dominant Large Candlestick Chart (Focal Anchor Above the Fold) */}
+              {/* ZONE 2: Dominant Large Candlestick Chart */}
               <div dir="ltr">
                 <CandlestickChart
                   snapshot={snapshot}
                   unifiedVerdict={confluence}
-                  tradeLevels={
-                    executiveVerdict?.numericLevels
-                      ? {
-                          action: executiveVerdict.action,
-                          ...executiveVerdict.numericLevels,
-                        }
-                      : null
-                  }
+                  tradeLevels={chartTradeLevels}
                   highlightedAlert={highlightedAlert}
                   onClearAlertHighlight={() => setHighlightedAlertId(null)}
                   highlightedAuditSignal={highlightedAuditRow}
@@ -3235,77 +3104,63 @@ export const App: React.FC = () => {
                 />
               </div>
 
-              {/* 3. Transparent 3-Step Setup Checklist Strip (Liquidity Grab -> BOS -> FVG & tp1.5) */}
+              {/* ZONE 3: Single On-Demand Deep Inspection Bar (Horizontal swipe on mobile, zero accordion clutter) */}
               <section
-                data-testid="overview-setup-checklist"
-                className="rounded-lg border border-rm-border bg-rm-surface px-4 py-3 space-y-2"
+                data-testid="overview-deep-dive"
+                className="rounded-xl border border-rm-border bg-rm-surface overflow-hidden"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-rm-ink">
-                    {isFa
-                      ? "منطق شفاف ستاپ معاملاتی (بدون وتوی مسدودکننده)"
-                      : "Transparent 3-Step Trade Logic (No Blocking Veto)"}
-                  </span>
-                  <span className="text-[11px] font-mono tabular-nums text-rm-muted">
-                    {isFa
-                      ? `${lgOverview.confluenceScore} از ۳ شرط فعال`
-                      : `${lgOverview.confluenceScore}/3 steps aligned`}
-                  </span>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                  {lgOverview.checklist.map((step) => (
-                    <div
-                      key={step.id}
-                      className="flex items-start gap-2.5 rounded-md border border-rm-border/70 bg-rm-canvas px-3 py-2"
-                    >
-                      <span
-                        className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
-                          step.done
-                            ? "bg-rm-jade/20 text-rm-jade"
-                            : "bg-rm-elevated text-rm-subtle"
-                        }`}
-                      >
-                        {step.done ? "✓" : "•"}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-rm-ink">
-                          {isFa ? step.titleFa : step.titleEn}
-                        </div>
-                        <div className="text-[11px] font-mono tabular-nums text-rm-muted truncate">
-                          {isFa ? step.detailFa : step.detailEn}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </section>
-
-              {/* 4. Collapsible Accordion: Full Decision, Risk Calculator & Paper Trades */}
-              <div className="rounded-lg border border-rm-border bg-rm-surface">
-                <button
-                  type="button"
-                  data-testid="toggle-decision-details-btn"
-                  onClick={() => setShowDecisionDetails((v) => !v)}
-                  className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-rm-ink hover:bg-rm-elevated transition-colors"
+                <div
+                  role="tablist"
+                  aria-label={isFa ? "جزئیات عمیق نمای کلی" : "Overview deep inspection"}
+                  className="flex items-center justify-between gap-2 px-2.5 sm:px-3 py-2 bg-rm-header/50"
                 >
-                  <span className="flex flex-wrap items-center gap-2">
-                    <span>
-                      {isFa
-                        ? "جزئیات تصمیم، ماشین‌حساب ریسک و معاملات آزمایشی"
-                        : "Executive Decision Breakdown, Risk Calculator & Paper Trades"}
-                    </span>
-                    <span dir="ltr" className="font-mono text-[11px] text-rm-muted font-normal">
-                      {executiveVerdict?.recommendedRiskPct ?? 0}% risk · {paperTrades.length} trades
-                    </span>
-                  </span>
-                  {showDecisionDetails || isAdvanced ? (
-                    <ChevronUp className="h-4 w-4 text-rm-muted shrink-0" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4 text-rm-muted shrink-0" />
+                  <div className="flex flex-nowrap sm:flex-wrap items-center gap-1 overflow-x-auto no-scrollbar min-w-0 flex-1">
+                    {deepTabs.map((tab) => {
+                      const active = overviewDeepTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          data-testid={`overview-deep-tab-${tab.id}`}
+                          onClick={() =>
+                            setOverviewDeepTab((prev) => (prev === tab.id ? "closed" : tab.id))
+                          }
+                          className={`inline-flex items-center gap-1.5 rounded-md px-2.5 sm:px-3 min-h-[34px] text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                            active
+                              ? "bg-rm-accent text-rm-accent-contrast font-semibold"
+                              : "text-rm-body hover:bg-rm-elevated hover:text-rm-ink"
+                          }`}
+                        >
+                          <span>{isFa ? tab.labelFa : tab.labelEn}</span>
+                          <span
+                            dir="ltr"
+                            className={`font-mono text-[10.5px] tabular-nums ${
+                              active ? "opacity-90" : "text-rm-subtle"
+                            }`}
+                          >
+                            {tab.meta}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {overviewDeepTab !== "closed" && (
+                    <button
+                      type="button"
+                      onClick={() => setOverviewDeepTab("closed")}
+                      className="inline-flex items-center gap-1 rounded-md px-2 min-h-[34px] text-[11px] font-medium text-rm-muted hover:bg-rm-elevated hover:text-rm-ink whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      <span className="hidden sm:inline">{isFa ? "بستن جزئیات" : "Collapse"}</span>
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    </button>
                   )}
-                </button>
-                {(showDecisionDetails || isAdvanced) && (
-                  <div className="p-3 pt-0">
+                </div>
+
+                {overviewDeepTab === "decision" && (
+                  <div className="border-t border-rm-border p-4">
                     <ExecutiveDecisionBanner
                       snapshot={snapshot}
                       confluence={confluence}
@@ -3324,34 +3179,9 @@ export const App: React.FC = () => {
                     />
                   </div>
                 )}
-              </div>
 
-              {/* 5. Collapsible Accordion: Bots Status & Multi-Symbol Watchlist */}
-              <div className="rounded-lg border border-rm-border bg-rm-surface">
-                <button
-                  type="button"
-                  data-testid="toggle-bots-watchlist-btn"
-                  onClick={() => setShowBotsWatchlist((v) => !v)}
-                  className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-rm-ink hover:bg-rm-elevated transition-colors"
-                >
-                  <span className="flex flex-wrap items-center gap-2">
-                    <span>
-                      {isFa
-                        ? "وضعیت یکپارچه ربات‌ها و رادار واچ‌لیست نمادها"
-                        : "Unified Bots Status & Multi-Symbol Watchlist Radar"}
-                    </span>
-                    <span dir="ltr" className="font-mono text-[11px] text-rm-muted font-normal">
-                      {config.symbols.length} symbols
-                    </span>
-                  </span>
-                  {showBotsWatchlist || isAdvanced ? (
-                    <ChevronUp className="h-4 w-4 text-rm-muted shrink-0" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4 text-rm-muted shrink-0" />
-                  )}
-                </button>
-                {(showBotsWatchlist || isAdvanced) && (
-                  <div className="p-3 pt-0 space-y-3">
+                {overviewDeepTab === "bots" && (
+                  <div className="border-t border-rm-border p-4 space-y-4">
                     <UnifiedBotStatusStrip
                       aatStatus={cachedAatStatus}
                       arenaState={arenaState}
@@ -3380,41 +3210,52 @@ export const App: React.FC = () => {
                     />
                   </div>
                 )}
-              </div>
 
-              {/* 6. Collapsible Accordion: Multi-Timeframe Alignment & Primary Alert Scenario */}
-              <div className="rounded-lg border border-rm-border bg-rm-surface">
-                <button
-                  type="button"
-                  data-testid="toggle-mtf-alerts-btn"
-                  onClick={() => setShowMtfAndAlerts((v) => !v)}
-                  className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-rm-ink hover:bg-rm-elevated transition-colors"
-                >
-                  <span className="flex flex-wrap items-center gap-2">
-                    <span>
-                      {isFa
-                        ? "هم‌راستایی مولتی‌تایم‌فریم (4H / 1H / 15M) و سناریوی معاملاتی"
-                        : "Multi-Timeframe Alignment (4H / 1H / 15M) & Entry Scenario"}
-                    </span>
-                    {primaryAlert && (
-                      <span dir="ltr" className="font-mono text-[11px] text-rm-muted font-normal">
-                        {primaryAlert.direction} · {primaryAlert.confidencePct}%
-                      </span>
-                    )}
-                  </span>
-                  {showMtfAndAlerts || isAdvanced ? (
-                    <ChevronUp className="h-4 w-4 text-rm-muted shrink-0" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4 text-rm-muted shrink-0" />
-                  )}
-                </button>
-                {(showMtfAndAlerts || isAdvanced) && (
-                  <div className="p-3 pt-0 space-y-3">
+                {overviewDeepTab === "mtf" && (
+                  <div className="border-t border-rm-border p-4 space-y-4">
+                    {/* Transparent 3-Step Setup Checklist */}
+                    <div data-testid="overview-setup-checklist" className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-rm-ink">
+                          {isFa
+                            ? "چک‌لیست ۳ مرحله‌ای ستاپ (گرب نقدینگی · BOS · FVG)"
+                            : "3-Step Trade Logic (Liquidity Grab · BOS · FVG)"}
+                        </span>
+                        <span className="font-mono tabular-nums text-[11px] text-rm-muted">
+                          {isFa
+                            ? `${lgOverview.confluenceScore} از ۳ شرط فعال`
+                            : `${lgOverview.confluenceScore}/3 steps aligned`}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-rm-border rounded-lg border border-rm-border bg-rm-canvas">
+                        {lgOverview.checklist.map((step) => (
+                          <div key={step.id} className="px-3.5 py-2.5 space-y-0.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-rm-ink">
+                                {isFa ? step.titleFa : step.titleEn}
+                              </span>
+                              <span
+                                className={`text-xs font-mono font-bold ${
+                                  step.done ? "text-rm-jade" : "text-rm-subtle"
+                                }`}
+                              >
+                                {step.done ? (isFa ? "تایید" : "OK") : "—"}
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-mono tabular-nums text-rm-muted truncate">
+                              {isFa ? step.detailFa : step.detailEn}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
                     <MtfAlignmentStrip
                       alignment={mtfAlignment}
                       loading={mtfLoading}
                       lang={lang}
                     />
+
                     {primaryAlert && (
                       <div dir="ltr">
                         <AlertCardList
@@ -3427,97 +3268,68 @@ export const App: React.FC = () => {
                         />
                       </div>
                     )}
+
+                    {alternateAlerts.length > 0 && (
+                      <div className="border-t border-rm-border pt-3 space-y-2">
+                        <button
+                          type="button"
+                          data-testid="toggle-alt-scenarios-btn"
+                          onClick={() => setShowAltScenarios((v) => !v)}
+                          className="inline-flex items-center gap-1.5 text-xs font-medium text-rm-muted hover:text-rm-ink transition-colors"
+                        >
+                          <span>
+                            {isFa
+                              ? `سناریوهای جایگزین و خلاف‌روند (${alternateAlerts.length})`
+                              : `Alternate / Counter-Verdict Scenarios (${alternateAlerts.length})`}
+                          </span>
+                          {showAltScenarios ? (
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        {showAltScenarios && (
+                          <div dir="ltr" data-testid="alt-scenarios-content">
+                            <AlertCardList
+                              alerts={alternateAlerts}
+                              highlightedAlertId={highlightedAlert?.id ?? null}
+                              onSelectAlert={(a) => {
+                                setHighlightedAuditRow(null);
+                                setHighlightedAlertId((prev) => (prev === a.id ? null : a.id));
+                              }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
-              </div>
 
-              {/* 7. Collapsible Accordion: Quantitative Models & Confluence Breakdown */}
-              {(resolvedMultiAssetQuant || confluence) && (
-                <div className="rounded-lg border border-rm-border bg-rm-surface">
-                  <button
-                    type="button"
-                    data-testid="toggle-confluence-details-btn"
-                    onClick={() => {
-                      const next = !(showConfluenceDetails || showQuantPanel);
-                      setShowConfluenceDetails(next);
-                      setShowQuantPanel(next);
-                    }}
-                    className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-rm-ink hover:bg-rm-elevated transition-colors"
-                  >
-                    <span className="flex flex-wrap items-center gap-2">
-                      <span>
-                        {isFa
-                          ? "جزئیات فنی، ارکان همگرایی و مدل‌های آماری پیشرفته"
-                          : "Technical Breakdown, 4-Pillar Confluence & Quantitative Models"}
-                      </span>
-                      {confluence && (
-                        <span dir="ltr" className="font-mono text-[11px] text-rm-accent font-normal">
-                          {confluence.score}/100 · {confluence.tier.replace(/_/g, " ")}
-                        </span>
-                      )}
-                    </span>
-                    {showConfluenceDetails || showQuantPanel ? (
-                      <ChevronUp className="h-4 w-4 text-rm-muted shrink-0" />
-                    ) : (
-                      <ChevronDown className="h-4 w-4 text-rm-muted shrink-0" />
-                    )}
-                  </button>
-                  {(showConfluenceDetails || showQuantPanel) && (
-                    <div className="p-3 pt-0 space-y-3" data-testid="confluence-details-content">
-                      {confluence && (
-                        <ConfluenceVerdictPanel
-                          symbol={snapshot.symbol}
-                          timeframe={snapshot.timeframe}
-                          verdict={confluence}
-                          lang={lang}
-                        />
-                      )}
-                      {resolvedMultiAssetQuant && (
-                        <MultiAssetQuantPanel
-                          symbol={snapshot.symbol}
-                          quant={resolvedMultiAssetQuant}
-                          lang={lang}
-                        />
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Collapsible Alternate / Counter-Verdict Scenarios */}
-              {alternateAlerts.length > 0 && (
-                <div className="rounded-lg border border-rm-border bg-rm-surface">
-                  <button
-                    type="button"
-                    data-testid="toggle-alt-scenarios-btn"
-                    onClick={() => setShowAltScenarios((v) => !v)}
-                    className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold text-rm-body hover:bg-rm-elevated transition-colors"
-                  >
-                    <span>
-                      {isFa
-                        ? `سناریوهای جایگزین و خلاف‌روند (${alternateAlerts.length})`
-                        : `Alternate / Counter-Verdict Scenarios (${alternateAlerts.length})`}
-                    </span>
-                    {showAltScenarios ? (
-                      <ChevronUp className="h-4 w-4 text-rm-muted shrink-0" />
-                    ) : (
-                      <ChevronDown className="h-4 w-4 text-rm-muted shrink-0" />
-                    )}
-                  </button>
-                  {showAltScenarios && (
-                    <div dir="ltr" className="p-3 pt-0" data-testid="alt-scenarios-content">
-                      <AlertCardList
-                        alerts={alternateAlerts}
-                        highlightedAlertId={highlightedAlert?.id ?? null}
-                        onSelectAlert={(a) => {
-                          setHighlightedAuditRow(null);
-                          setHighlightedAlertId((prev) => (prev === a.id ? null : a.id));
-                        }}
+                {overviewDeepTab === "quant" && (
+                  <div className="border-t border-rm-border p-4 space-y-4" data-testid="confluence-details-content">
+                    {confluence && (
+                      <ConfluenceVerdictPanel
+                        symbol={snapshot.symbol}
+                        timeframe={snapshot.timeframe}
+                        verdict={confluence}
+                        lang={lang}
                       />
-                    </div>
-                  )}
-                </div>
-              )}
+                    )}
+                    {resolvedMultiAssetQuant && (
+                      <MultiAssetQuantPanel
+                        symbol={snapshot.symbol}
+                        quant={resolvedMultiAssetQuant}
+                        lang={lang}
+                      />
+                    )}
+                    <p className="text-[11px] text-rm-muted pt-1 border-t border-rm-border">
+                      {isFa
+                        ? "توجه: پروفایل حجم (POC/VAH/VAL) تقریب مشتق‌شده از کندل‌های OHLCV است و داده مستقیم نوار صرافی (Tape) نیست."
+                        : "Note: Volume Profile (POC/VAH/VAL) is an OHLCV-derived approximation, not exchange tape."}
+                    </p>
+                  </div>
+                )}
+              </section>
             </div>
           );
         })()}
@@ -3737,11 +3549,9 @@ export const App: React.FC = () => {
           onClose={() => {
             handleRevertTheme();
             setShowSettings(false);
-            setHighlightApprovalRequestId(null);
           }}
           isAdmin={isAdmin}
           initialTab={settingsInitialTab}
-          highlightRequestId={highlightApprovalRequestId}
           lang={lang}
           themeId={activeThemeId}
           customPalette={activeCustomPalette}
@@ -3766,6 +3576,27 @@ export const App: React.FC = () => {
           setAatDeskRequestNonce((n) => n + 1);
         }}
         onJumpToTools={(section) => setActiveTab(section)}
+      />
+
+      <MobileBottomNav
+        activeTab={activeTab}
+        isToolsTabActive={isToolsTabActive}
+        visibility={{
+          overview: isModuleVisible("overview"),
+          arena: isModuleVisible("arena"),
+          fvg: isModuleVisible("fvg"),
+          mirza: isModuleVisible("mirza"),
+          aat: isModuleVisible("aat"),
+          tools: firstVisibleToolsTab !== null,
+        }}
+        firstVisibleToolsTab={firstVisibleToolsTab}
+        hasAppUpdate={pwaUpdate.updateAvailable}
+        lang={lang}
+        onSelectTab={(tab) => {
+          setActiveTab(tab);
+          setMobileNavOpen(false);
+        }}
+        onOpenMoreMenu={() => setMobileNavOpen(true)}
       />
 
       <OfflineIndicator lang={lang} />

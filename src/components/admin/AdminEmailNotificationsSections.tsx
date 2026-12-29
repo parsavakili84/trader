@@ -59,12 +59,6 @@ const TEMPLATE_KEYS: Array<{
   varsHint: string;
 }> = [
   {
-    key: "admin_login_notice",
-    labelFa: "اعلان درخواست ورود عضو به ادمین",
-    labelEn: "Admin Login Approval Notice",
-    varsHint: "{{username}}, {{email}}",
-  },
-  {
     key: "user_otp",
     labelFa: "کد ۶ رقمی تایید ورود (OTP)",
     labelEn: "User 6-Digit OTP Email",
@@ -313,10 +307,9 @@ export const AdminEmailSection: React.FC<AdminEmailSectionProps> = ({
         </div>
 
         {/* Category Toggles */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           {(
             [
-              ["admin_login_notice", "اعلان ورود اعضا", "Member Login Notice"],
               ["user_otp", "کد ۶ رقمی OTP", "6-Digit OTP Codes"],
               ["arena_alert", "هشدارهای آرنا", "Arena Alerts"],
               ["fvg_signal", "سیگنال‌های FVG", "FVG Signals"],

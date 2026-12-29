@@ -28,6 +28,8 @@ import {
 import type { DataMode, OhlcBar, Timeframe, Venue } from "../quant/types";
 import { calculatePositionRisk } from "../quant/paperAndRisk";
 import { FvgBacktestPanel } from "./FvgBacktestPanel";
+import { PaperJournalAnalyticsPanel } from "./PaperJournalAnalyticsPanel";
+import { fromFvgPaperTrades } from "../quant/paperPerformanceAnalytics";
 import { runFvgBacktestReport, type FvgBacktestTargetLevel } from "../quant/fvgBacktester";
 import {
   analyzeLiquidityGrabSetup,
@@ -2838,6 +2840,13 @@ export const FvgBotView: React.FC<FvgBotViewProps> = ({
               </button>
             )}
           </div>
+
+          <PaperJournalAnalyticsPanel
+            trades={fromFvgPaperTrades(paperTrades)}
+            lang={lang}
+            compact
+            testIdPrefix="fvg-paper-analytics"
+          />
 
           <div className="overflow-x-auto max-h-56 overflow-y-auto">
             <table className="w-full text-[11px] font-mono tabular-nums border-collapse">

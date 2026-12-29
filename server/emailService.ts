@@ -489,15 +489,18 @@ export async function sendUserOtpEmail(params: {
 <body style="margin:0;padding:24px;background:#0B0F17;font-family:sans-serif;color:#E2E8F0;">
   <div style="max-width:500px;margin:0 auto;background:#131A26;border:1px solid #1E293B;border-radius:12px;padding:28px;text-align:center;">
     <h2 style="margin:0 0 12px;color:#F59E0B;font-size:20px;">${escapeHtml(heading)}</h2>
-    <p style="font-size:14px;color:#94A3B8;margin:0 0 24px;line-height:1.5;">
-      Hello <strong>${escapeHtml(params.username)}</strong>,<br>
-      Your login has been approved by the Administrator. Enter this code to unlock the workspace:
+    <p style="font-size:14px;color:#94A3B8;margin:0 0 8px;line-height:1.6;">
+      سلام <strong>${escapeHtml(params.username)}</strong>، کد یکبارمصرف ورود شما به سامانه:
+    </p>
+    <p style="font-size:13px;color:#94A3B8;margin:0 0 22px;line-height:1.5;">
+      Hello <strong>${escapeHtml(params.username)}</strong>, enter this 6-digit verification code to complete your sign-in:
     </p>
     <div style="background:#0B0F17;border:1px solid #10B981;border-radius:8px;padding:16px 24px;display:inline-block;margin:0 0 20px;">
       <span style="font-family:monospace;font-size:32px;letter-spacing:6px;font-weight:bold;color:#10B981;">${escapeHtml(params.otpCode)}</span>
     </div>
     <p style="font-size:12px;color:#64748B;margin:0 0 8px;">
-      This code is valid for <strong>${params.expiresMinutes} minutes</strong> and can only be used once.
+      این کد به مدت <strong>${params.expiresMinutes} دقیقه</strong> معتبر است و فقط یک‌بار قابل استفاده می‌باشد.<br>
+      Valid for <strong>${params.expiresMinutes} minutes</strong> (single use).
     </p>
     <p style="font-size:11px;color:#475569;margin:16px 0 0;">
       ${escapeHtml(footerNote)}
@@ -509,9 +512,9 @@ export async function sendUserOtpEmail(params: {
   const text =
     `${heading}\n\n` +
     `Hello ${params.username},\n` +
-    `Your login has been approved by the Administrator. Enter this code to unlock:\n\n` +
+    `Enter this 6-digit verification code to complete your sign-in:\n\n` +
     `Code: ${params.otpCode}\n\n` +
-    `Valid for ${params.expiresMinutes} minutes. ${footerNote}`;
+    `Valid for ${params.expiresMinutes} minutes (single use). ${footerNote}`;
 
   return dispatchEmail({
     to: params.toEmail,
