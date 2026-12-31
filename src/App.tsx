@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import React, { Suspense, lazy, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   RefreshCw,
   Pause,
@@ -154,45 +154,83 @@ import type {
   UserConfig,
   WorkspaceTab,
 } from "./quant/types";
-import { SetupWizard } from "./components/SetupWizard";
 import { CandlestickChart } from "./components/CandlestickChart";
 import { AlertCardList } from "./components/AlertCardList";
-import { BriefingPanel } from "./components/BriefingPanel";
-import { AdvancedResearchView } from "./components/AdvancedResearchView";
-import { MlForecastPanel } from "./components/MlForecastPanel";
-import { GoldFundamentalPanel } from "./components/GoldFundamentalPanel";
-import { SmcPlaybookPanel } from "./components/SmcPlaybookPanel";
 import { ConfluenceVerdictPanel } from "./components/ConfluenceVerdictPanel";
-import { LiquidityAndFeedPanel } from "./components/LiquidityAndFeedPanel";
-import { SignalAuditorPanel } from "./components/SignalAuditorPanel";
 import {
   NotificationCenter,
   playAlertTone,
   type RadarNotificationItem,
 } from "./components/NotificationCenter";
 import { WeekendFooterBar } from "./components/WeekendFooterBar";
-import { AlertSettingsModal } from "./components/AlertSettingsModal";
-import { AudioAlertModal } from "./components/AudioAlertModal";
 import {
   loadAudioAlertConfig,
   saveAudioAlertConfig,
   type AudioAlertConfig,
 } from "./lib/audioAlerts";
 import { ExecutiveDecisionBanner } from "./components/ExecutiveDecisionBanner";
-import { HistoricalTrainingPanel } from "./components/HistoricalTrainingPanel";
 import { MtfAlignmentStrip } from "./components/MtfAlignmentStrip";
 import { WatchlistRadarStrip } from "./components/WatchlistRadarStrip";
 import { MultiAssetQuantPanel } from "./components/MultiAssetQuantPanel";
-import { TradingArenaView } from "./components/TradingArenaView";
-import { AatDashboardView } from "./components/AatDashboardView";
-import { FvgBotView } from "./components/FvgBotView";
-import { MirzaBotView, type MirzaBotLiveSummary } from "./components/MirzaBotView";
+import type { MirzaBotLiveSummary } from "./components/MirzaBotView";
 import { UnifiedBotStatusStrip } from "./components/UnifiedBotStatusStrip";
-import { CrossBotAnalyticsPanel } from "./components/CrossBotAnalyticsPanel";
 import { AdvancedTechDrawer } from "./components/AdvancedTechDrawer";
-import { AdminControlCenter, type AdminSectionId } from "./components/AdminControlCenter";
+import type { AdminSectionId } from "./components/AdminControlCenter";
 import { fetchPublicSiteRuntimeConfig } from "./lib/adminApi";
 import type { ManagedSiteModuleKey, PublicSiteRuntimeConfig } from "./lib/adminTypes";
+
+// Lazy-loaded heavy workspace tabs & modals so Overview loads fast on mobile PWA
+const SetupWizard = lazy(() =>
+  import("./components/SetupWizard").then((m) => ({ default: m.SetupWizard }))
+);
+const BriefingPanel = lazy(() =>
+  import("./components/BriefingPanel").then((m) => ({ default: m.BriefingPanel }))
+);
+const AdvancedResearchView = lazy(() =>
+  import("./components/AdvancedResearchView").then((m) => ({ default: m.AdvancedResearchView }))
+);
+const MlForecastPanel = lazy(() =>
+  import("./components/MlForecastPanel").then((m) => ({ default: m.MlForecastPanel }))
+);
+const GoldFundamentalPanel = lazy(() =>
+  import("./components/GoldFundamentalPanel").then((m) => ({ default: m.GoldFundamentalPanel }))
+);
+const SmcPlaybookPanel = lazy(() =>
+  import("./components/SmcPlaybookPanel").then((m) => ({ default: m.SmcPlaybookPanel }))
+);
+const LiquidityAndFeedPanel = lazy(() =>
+  import("./components/LiquidityAndFeedPanel").then((m) => ({ default: m.LiquidityAndFeedPanel }))
+);
+const SignalAuditorPanel = lazy(() =>
+  import("./components/SignalAuditorPanel").then((m) => ({ default: m.SignalAuditorPanel }))
+);
+const AlertSettingsModal = lazy(() =>
+  import("./components/AlertSettingsModal").then((m) => ({ default: m.AlertSettingsModal }))
+);
+const AudioAlertModal = lazy(() =>
+  import("./components/AudioAlertModal").then((m) => ({ default: m.AudioAlertModal }))
+);
+const HistoricalTrainingPanel = lazy(() =>
+  import("./components/HistoricalTrainingPanel").then((m) => ({ default: m.HistoricalTrainingPanel }))
+);
+const TradingArenaView = lazy(() =>
+  import("./components/TradingArenaView").then((m) => ({ default: m.TradingArenaView }))
+);
+const AatDashboardView = lazy(() =>
+  import("./components/AatDashboardView").then((m) => ({ default: m.AatDashboardView }))
+);
+const FvgBotView = lazy(() =>
+  import("./components/FvgBotView").then((m) => ({ default: m.FvgBotView }))
+);
+const MirzaBotView = lazy(() =>
+  import("./components/MirzaBotView").then((m) => ({ default: m.MirzaBotView }))
+);
+const CrossBotAnalyticsPanel = lazy(() =>
+  import("./components/CrossBotAnalyticsPanel").then((m) => ({ default: m.CrossBotAnalyticsPanel }))
+);
+const AdminControlCenter = lazy(() =>
+  import("./components/AdminControlCenter").then((m) => ({ default: m.AdminControlCenter }))
+);
 import { fetchAatStatus } from "./lib/aatApi";
 import type { AatStatusPayload } from "./aat/types";
 import {
@@ -2719,13 +2757,21 @@ export const App: React.FC = () => {
           {/* FULL-WORKSPACE ADMIN CONTROL CENTER (Admins Only) */}
           {activeTab === "admin" && isAdmin && (
             <div data-testid="workspace-admin">
-              <AdminControlCenter
-                lang={lang}
-                currentUserId={authUser?.userId ?? null}
-                initialSection={adminInitialSection}
-                onRuntimeConfigUpdated={() => void reloadSiteRuntimeConfig()}
-                onExitAdmin={() => setActiveTab("overview")}
-              />
+              <Suspense
+                fallback={
+                  <div className="rounded-lg border border-rm-border bg-rm-surface p-8 text-center text-xs text-rm-muted">
+                    {isFa ? "در حال بارگذاری پنل مدیریت..." : "Loading Admin Control Center..."}
+                  </div>
+                }
+              >
+                <AdminControlCenter
+                  lang={lang}
+                  currentUserId={authUser?.userId ?? null}
+                  initialSection={adminInitialSection}
+                  onRuntimeConfigUpdated={() => void reloadSiteRuntimeConfig()}
+                  onExitAdmin={() => setActiveTab("overview")}
+                />
+              </Suspense>
             </div>
           )}
 
@@ -2919,80 +2965,112 @@ export const App: React.FC = () => {
           {/* TAB: AUTONOMOUS AI TRADER (AAT) — Paper-Only Simulation */}
           {activeTab === "aat" && (
             <div data-testid="workspace-aat">
-              <AatDashboardView
-                lang={lang}
-                uiMode={uiMode}
-                onOpenTechDrawer={() => setIsTechDrawerOpen(true)}
-                onStatusLoaded={setCachedAatStatus}
-                openDeskRequestNonce={aatDeskRequestNonce}
-                openCalibrationRequestNonce={aatCalibrationRequestNonce}
-                onOpenArena={() => setActiveTab("arena")}
-              />
+              <Suspense
+                fallback={
+                  <div className="rounded-lg border border-rm-border bg-rm-surface p-8 text-center text-xs text-rm-muted">
+                    {isFa ? "در حال بارگذاری ربات اسپات AAT..." : "Loading AAT Spot Desk..."}
+                  </div>
+                }
+              >
+                <AatDashboardView
+                  lang={lang}
+                  uiMode={uiMode}
+                  onOpenTechDrawer={() => setIsTechDrawerOpen(true)}
+                  onStatusLoaded={setCachedAatStatus}
+                  openDeskRequestNonce={aatDeskRequestNonce}
+                  openCalibrationRequestNonce={aatCalibrationRequestNonce}
+                  onOpenArena={() => setActiveTab("arena")}
+                />
+              </Suspense>
             </div>
           )}
 
           {/* TAB: STANDALONE FVG LIQUIDITY-VOID BOT */}
           {activeTab === "fvg" && (
             <div data-testid="workspace-fvg">
-              <FvgBotView
-                symbol={selectedSymbol}
-                timeframe={selectedTimeframe}
-                bars={snapshot?.bars ?? []}
-                availableSymbols={config.symbols}
-                onChangeSymbol={(sym) => {
-                  setSelectedSymbol(sym);
-                  setHighlightedAlertId(null);
-                  setHighlightedAuditRow(null);
-                  setHighlightedArenaTrade(null);
-                }}
-                onChangeTimeframe={(tf) => setSelectedTimeframe(tf)}
-                onRefreshData={() => void runScan()}
-                isRefreshing={scanning}
-                primaryVenue={config.primaryVenue}
-                dataMode={dataMode}
-                onFvgStateSync={ingestFvgState}
-                lang={lang}
-              />
+              <Suspense
+                fallback={
+                  <div className="rounded-lg border border-rm-border bg-rm-surface p-8 text-center text-xs text-rm-muted">
+                    {isFa ? "در حال بارگذاری ربات FVG..." : "Loading FVG Bot Desk..."}
+                  </div>
+                }
+              >
+                <FvgBotView
+                  symbol={selectedSymbol}
+                  timeframe={selectedTimeframe}
+                  bars={snapshot?.bars ?? []}
+                  availableSymbols={config.symbols}
+                  onChangeSymbol={(sym) => {
+                    setSelectedSymbol(sym);
+                    setHighlightedAlertId(null);
+                    setHighlightedAuditRow(null);
+                    setHighlightedArenaTrade(null);
+                  }}
+                  onChangeTimeframe={(tf) => setSelectedTimeframe(tf)}
+                  onRefreshData={() => void runScan()}
+                  isRefreshing={scanning}
+                  primaryVenue={config.primaryVenue}
+                  dataMode={dataMode}
+                  onFvgStateSync={ingestFvgState}
+                  lang={lang}
+                />
+              </Suspense>
             </div>
           )}
 
           {/* TAB: STANDALONE MIRZA 1H ORDER BLOCK BOT */}
           {activeTab === "mirza" && (
             <div data-testid="workspace-mirza">
-              <MirzaBotView
-                symbol={selectedSymbol}
-                timeframe={selectedTimeframe}
-                bars={snapshot?.bars ?? []}
-                availableSymbols={config.symbols}
-                onChangeSymbol={(sym) => {
-                  setSelectedSymbol(sym);
-                  setHighlightedAlertId(null);
-                  setHighlightedAuditRow(null);
-                  setHighlightedArenaTrade(null);
-                }}
-                onChangeTimeframe={(tf) => setSelectedTimeframe(tf)}
-                onRefreshData={() => void runScan()}
-                isRefreshing={scanning}
-                onMirzaStateSync={setMirzaSummary}
-                lang={lang}
-              />
+              <Suspense
+                fallback={
+                  <div className="rounded-lg border border-rm-border bg-rm-surface p-8 text-center text-xs text-rm-muted">
+                    {isFa ? "در حال بارگذاری ربات میرزا..." : "Loading Mirza 1H OB Bot..."}
+                  </div>
+                }
+              >
+                <MirzaBotView
+                  symbol={selectedSymbol}
+                  timeframe={selectedTimeframe}
+                  bars={snapshot?.bars ?? []}
+                  availableSymbols={config.symbols}
+                  onChangeSymbol={(sym) => {
+                    setSelectedSymbol(sym);
+                    setHighlightedAlertId(null);
+                    setHighlightedAuditRow(null);
+                    setHighlightedArenaTrade(null);
+                  }}
+                  onChangeTimeframe={(tf) => setSelectedTimeframe(tf)}
+                  onRefreshData={() => void runScan()}
+                  isRefreshing={scanning}
+                  onMirzaStateSync={setMirzaSummary}
+                  lang={lang}
+                />
+              </Suspense>
             </div>
           )}
 
         {/* TAB: AUTONOMOUS AI TRADING ARENA (24/7 Self-Learning Multi-Agent Simulation) */}
         {activeTab === "arena" && (
           <div data-testid="workspace-arena">
-            <TradingArenaView
-              lang={lang}
-              uiMode={uiMode}
-              watchlistSymbols={config.symbols}
-              onInspectTradeOnChart={handleInspectArenaTradeOnChart}
-              onArenaStateSync={ingestArenaState}
-              onOpenAatCalibration={() => {
-                setActiveTab("aat");
-                setAatCalibrationRequestNonce((n) => n + 1);
-              }}
-            />
+            <Suspense
+              fallback={
+                <div className="rounded-lg border border-rm-border bg-rm-surface p-8 text-center text-xs text-rm-muted">
+                  {isFa ? "در حال بارگذاری آرنای ۸ ربات هوش مصنوعی..." : "Loading AI Trading Arena..."}
+                </div>
+              }
+            >
+              <TradingArenaView
+                lang={lang}
+                uiMode={uiMode}
+                watchlistSymbols={config.symbols}
+                onInspectTradeOnChart={handleInspectArenaTradeOnChart}
+                onArenaStateSync={ingestArenaState}
+                onOpenAatCalibration={() => {
+                  setActiveTab("aat");
+                  setAatCalibrationRequestNonce((n) => n + 1);
+                }}
+              />
+            </Suspense>
           </div>
         )}
 
@@ -3007,6 +3085,7 @@ export const App: React.FC = () => {
             mirzaSummary,
             aatStatus: cachedAatStatus,
             riskSettings,
+            watchlistRows,
           });
 
           const preferredDir =
@@ -3024,15 +3103,16 @@ export const App: React.FC = () => {
             : [];
           const lgOverview = analyzeLiquidityGrabSetup(snapshot.bars);
 
-          const chartTradeLevels = unifiedConsensus.tradePlan
+          const activePlan = unifiedConsensus.tradePlan;
+          const chartTradeLevels = activePlan
             ? {
-                action: unifiedConsensus.tradePlan.side,
-                entryAnchor: unifiedConsensus.tradePlan.entry,
-                zoneLow: unifiedConsensus.tradePlan.zoneLow,
-                zoneHigh: unifiedConsensus.tradePlan.zoneHigh,
-                invalidationLevel: unifiedConsensus.tradePlan.stopLoss,
-                target1_5R: unifiedConsensus.tradePlan.tp1,
-                target2R: unifiedConsensus.tradePlan.tp2,
+                action: activePlan.side,
+                entryAnchor: activePlan.entry,
+                zoneLow: activePlan.zoneLow,
+                zoneHigh: activePlan.zoneHigh,
+                invalidationLevel: activePlan.stopLoss,
+                target1_5R: activePlan.tp1,
+                target2R: activePlan.tp2,
               }
             : executiveVerdict?.numericLevels
               ? {
@@ -3040,6 +3120,71 @@ export const App: React.FC = () => {
                   ...executiveVerdict.numericLevels,
                 }
               : null;
+
+          const chartTradePlanMeta = activePlan
+            ? {
+                lotLabel: activePlan.positionRisk
+                  ? `${activePlan.positionRisk.lotSize.toFixed(2)} ${activePlan.positionRisk.unitLabel}`
+                  : undefined,
+                riskUsd: activePlan.positionRisk?.riskUsd,
+                riskPct: activePlan.positionRisk?.riskPct ?? activePlan.recommendedRiskPct,
+                rr1: activePlan.rr1,
+                rr2: activePlan.rr2,
+                trimmed: unifiedConsensus.quantGuard.trimmed,
+                trimPct: unifiedConsensus.quantGuard.trimPct,
+              }
+            : null;
+
+          const hasActivePaperTrade = Boolean(
+            chartTradeLevels &&
+              chartTradeLevels.action !== "HOLD" &&
+              paperTrades.some(
+                (t) =>
+                  t.status === "OPEN" &&
+                  t.symbol === snapshot.symbol &&
+                  t.timeframe === snapshot.timeframe &&
+                  t.direction === chartTradeLevels.action
+              )
+          );
+
+          const handleQuickPaperEntry = () => {
+            if (!chartTradeLevels || chartTradeLevels.action === "HOLD" || snapshot.bars.length === 0) {
+              return;
+            }
+            const lastBar = snapshot.bars[snapshot.bars.length - 1];
+            const effRiskPct =
+              activePlan?.positionRisk?.riskPct ??
+              activePlan?.recommendedRiskPct ??
+              unifiedConsensus.quantGuard.effectiveRiskPct ??
+              0.5;
+            const riskOutput =
+              activePlan?.positionRisk ??
+              calculatePositionRisk({
+                symbol: snapshot.symbol,
+                accountBalanceUsd: riskSettings.accountBalanceUsd,
+                riskPct: effRiskPct > 0 ? effRiskPct : 0.5,
+                entryPrice: chartTradeLevels.entryAnchor,
+                stopLossPrice: chartTradeLevels.invalidationLevel,
+                target1_5R: chartTradeLevels.target1_5R,
+                target2R: chartTradeLevels.target2R,
+              });
+            setPaperTrades((prev) => {
+              const res = autoTrackPaperTrade({
+                trades: prev,
+                symbol: snapshot.symbol,
+                timeframe: snapshot.timeframe,
+                barTime: lastBar.time,
+                direction: chartTradeLevels.action as "BUY" | "SELL",
+                strength: unifiedConsensus.strength,
+                entryPrice: chartTradeLevels.entryAnchor,
+                stopLossPrice: chartTradeLevels.invalidationLevel,
+                target1_5R: chartTradeLevels.target1_5R,
+                target2R: chartTradeLevels.target2R,
+                riskOutput,
+              });
+              return res.trades;
+            });
+          };
 
           const deepTabs: Array<{
             id: "decision" | "bots" | "mtf" | "quant";
@@ -3075,7 +3220,7 @@ export const App: React.FC = () => {
 
           return (
             <div data-testid="workspace-overview" className="space-y-2.5 sm:space-y-4">
-              {/* ZONE 1: 10-Second Unified All-Bot Decision Cockpit (Single Focal Anchor) */}
+              {/* ZONE 1: 10-Second Unified All-Bot + Alpha Zoo Decision Cockpit */}
               <OverviewDecisionCockpit
                 consensus={unifiedConsensus}
                 lang={lang}
@@ -3083,14 +3228,19 @@ export const App: React.FC = () => {
                 onUpdateRiskSettings={setRiskSettings}
                 onNavigateBot={(tab) => setActiveTab(tab)}
                 onOpenDeepDive={(section) => setOverviewDeepTab(section)}
+                onQuickPaperEntry={handleQuickPaperEntry}
+                hasActivePaperTrade={hasActivePaperTrade}
               />
 
-              {/* ZONE 2: Dominant Large Candlestick Chart */}
+              {/* ZONE 2: Dominant Large Candlestick Chart with Entry / SL / TP1 / TP2 + One-Click Paper Entry */}
               <div dir="ltr">
                 <CandlestickChart
                   snapshot={snapshot}
                   unifiedVerdict={confluence}
                   tradeLevels={chartTradeLevels}
+                  tradePlanMeta={chartTradePlanMeta}
+                  onQuickPaperEntry={handleQuickPaperEntry}
+                  hasActivePaperTrade={hasActivePaperTrade}
                   highlightedAlert={highlightedAlert}
                   onClearAlertHighlight={() => setHighlightedAlertId(null)}
                   highlightedAuditSignal={highlightedAuditRow}
@@ -3336,173 +3486,197 @@ export const App: React.FC = () => {
 
         {/* TAB 2: AI & HISTORY */}
         {snapshot && activeTab === "ai_history" && (
-          <div
-            data-testid="workspace-ai-history"
-            className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start"
+          <Suspense
+            fallback={
+              <div className="rounded-lg border border-rm-border bg-rm-surface p-8 text-center text-xs text-rm-muted">
+                {isFa ? "در حال بارگذاری بخش یادگیری ماشین و تاریخچه..." : "Loading AI & Historical Training..."}
+              </div>
+            }
           >
-            <div className="xl:col-span-6 space-y-4">
-              <HistoricalTrainingPanel
-                symbol={snapshot.symbol}
-                lang={lang}
-                memory={rlMemory}
-                progress={trainingProgress}
-                runs={trainingRuns}
-                cloudLoading={cloudLoading}
-                cloudError={cloudError}
-                authReady={authReady}
-                userDisplayName={authUser?.displayName ?? authUser?.username ?? null}
-                isSignedIn={Boolean(authUser)}
-                authBusy={authBusy}
-                onSignOut={() => void handleSignOut()}
-                onStartTraining={() => void handleStartHistoricalTraining()}
-                onCancelTraining={handleCancelHistoricalTraining}
-                onResetMemory={() => void handleResetSavedMemory()}
-                onRetryCloudSync={() => {
-                  if (authUser) {
-                    void syncCloudMemoryForSymbol(selectedSymbol);
-                  }
-                }}
-              />
-            </div>
+            <div
+              data-testid="workspace-ai-history"
+              className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start"
+            >
+              <div className="xl:col-span-6 space-y-4">
+                <HistoricalTrainingPanel
+                  symbol={snapshot.symbol}
+                  lang={lang}
+                  memory={rlMemory}
+                  progress={trainingProgress}
+                  runs={trainingRuns}
+                  cloudLoading={cloudLoading}
+                  cloudError={cloudError}
+                  authReady={authReady}
+                  userDisplayName={authUser?.displayName ?? authUser?.username ?? null}
+                  isSignedIn={Boolean(authUser)}
+                  authBusy={authBusy}
+                  onSignOut={() => void handleSignOut()}
+                  onStartTraining={() => void handleStartHistoricalTraining()}
+                  onCancelTraining={handleCancelHistoricalTraining}
+                  onResetMemory={() => void handleResetSavedMemory()}
+                  onRetryCloudSync={() => {
+                    if (authUser) {
+                      void syncCloudMemoryForSymbol(selectedSymbol);
+                    }
+                  }}
+                />
+              </div>
 
-            <div className="xl:col-span-6 space-y-4">
-              <MlForecastPanel
-                symbol={snapshot.symbol}
-                forecast={snapshot.mlForecast}
-                lang={lang}
-                onResetRlMemory={() => {
-                  void handleResetSavedMemory();
-                }}
-                mlPipeline={isAuthenticated ? mlPipeline : null}
-                onMlRetrain={
-                  isAuthenticated
-                    ? () => {
-                        void handleMlRetrain();
-                      }
-                    : undefined
-                }
-                onMlRollback={
-                  isAuthenticated
-                    ? () => {
-                        void handleMlRollback();
-                      }
-                    : undefined
-                }
-                onMlExport={
-                  isAuthenticated
-                    ? () => {
-                        void handleMlExport();
-                      }
-                    : undefined
-                }
-              />
+              <div className="xl:col-span-6 space-y-4">
+                <MlForecastPanel
+                  symbol={snapshot.symbol}
+                  forecast={snapshot.mlForecast}
+                  lang={lang}
+                  onResetRlMemory={() => {
+                    void handleResetSavedMemory();
+                  }}
+                  mlPipeline={isAuthenticated ? mlPipeline : null}
+                  onMlRetrain={
+                    isAuthenticated
+                      ? () => {
+                          void handleMlRetrain();
+                        }
+                      : undefined
+                  }
+                  onMlRollback={
+                    isAuthenticated
+                      ? () => {
+                          void handleMlRollback();
+                        }
+                      : undefined
+                  }
+                  onMlExport={
+                    isAuthenticated
+                      ? () => {
+                          void handleMlExport();
+                        }
+                      : undefined
+                  }
+                />
+              </div>
             </div>
-          </div>
+          </Suspense>
         )}
 
         {/* TAB 3: SMC & MACRO */}
         {snapshot && activeTab === "smc_macro" && (
-          <div
-            data-testid="workspace-smc-macro"
-            className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start"
+          <Suspense
+            fallback={
+              <div className="rounded-lg border border-rm-border bg-rm-surface p-8 text-center text-xs text-rm-muted">
+                {isFa ? "در حال بارگذاری اسمارت‌مانی و ماکرو..." : "Loading SMC & Macro Intelligence..."}
+              </div>
+            }
           >
-            <div className="xl:col-span-6 space-y-4">
-              <SmcPlaybookPanel
-                symbol={snapshot.symbol}
-                playbook={snapshot.smcPlaybook}
-                lang={lang}
-              />
-              {isModuleVisible("gemini_briefing") && (
-                <div dir="ltr">
-                  <BriefingPanel
-                    snapshot={snapshot}
-                    sharedContradictions={confluence?.conflictsEn}
-                  />
-                </div>
-              )}
-            </div>
-
-            <div className="xl:col-span-6 space-y-4">
-              {confluence && (
-                <LiquidityAndFeedPanel
-                  liquidity={snapshot.liquidity}
-                  macroDivergence={confluence.macroDivergence}
-                  blackout={confluence.blackout}
-                  feedHealth={snapshot.feedHealth}
-                  blackoutWindowMin={blackoutWindowMin}
-                  onChangeBlackoutWindowMin={setBlackoutWindowMin}
-                  manualTestEventActive={manualTestEventActive}
-                  onToggleManualTestEvent={() => setManualTestEventActive((v) => !v)}
+            <div
+              data-testid="workspace-smc-macro"
+              className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start"
+            >
+              <div className="xl:col-span-6 space-y-4">
+                <SmcPlaybookPanel
+                  symbol={snapshot.symbol}
+                  playbook={snapshot.smcPlaybook}
                   lang={lang}
                 />
-              )}
-              <GoldFundamentalPanel
-                macro={macro}
-                loading={macroLoading}
-                onRefresh={() => void loadMacro()}
-                lang={lang}
-              />
+                {isModuleVisible("gemini_briefing") && (
+                  <div dir="ltr">
+                    <BriefingPanel
+                      snapshot={snapshot}
+                      sharedContradictions={confluence?.conflictsEn}
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="xl:col-span-6 space-y-4">
+                {confluence && (
+                  <LiquidityAndFeedPanel
+                    liquidity={snapshot.liquidity}
+                    macroDivergence={confluence.macroDivergence}
+                    blackout={confluence.blackout}
+                    feedHealth={snapshot.feedHealth}
+                    blackoutWindowMin={blackoutWindowMin}
+                    onChangeBlackoutWindowMin={setBlackoutWindowMin}
+                    manualTestEventActive={manualTestEventActive}
+                    onToggleManualTestEvent={() => setManualTestEventActive((v) => !v)}
+                    lang={lang}
+                  />
+                )}
+                <GoldFundamentalPanel
+                  macro={macro}
+                  loading={macroLoading}
+                  onRefresh={() => void loadMacro()}
+                  lang={lang}
+                />
+              </div>
             </div>
-          </div>
+          </Suspense>
         )}
 
         {/* TAB 4: RESEARCH & AUDIT */}
         {snapshot && activeTab === "research" && (
-          <div data-testid="workspace-research" className="space-y-4">
-            <CrossBotAnalyticsPanel
-              aatStatus={cachedAatStatus}
-              arenaState={arenaState}
-              fvgState={fvgState}
-              lang={lang}
-            />
+          <Suspense
+            fallback={
+              <div className="rounded-lg border border-rm-border bg-rm-surface p-8 text-center text-xs text-rm-muted">
+                {isFa ? "در حال بارگذاری آزمایشگاه تحقیق و اعتبارسنجی کوانت..." : "Loading Research & Quant Validation Lab..."}
+              </div>
+            }
+          >
+            <div data-testid="workspace-research" className="space-y-4">
+              <CrossBotAnalyticsPanel
+                aatStatus={cachedAatStatus}
+                arenaState={arenaState}
+                fvgState={fvgState}
+                lang={lang}
+              />
 
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-              <div className="xl:col-span-7 space-y-4">
-                {signalAudit && (
-                  <SignalAuditorPanel
-                    audit={signalAudit}
-                    spreadUsd={auditorSpreadUsd}
-                    onChangeSpreadUsd={setAuditorSpreadUsd}
-                    highlightedAuditId={highlightedAuditRow?.id ?? null}
-                    onHighlightAuditRow={(row) => {
-                      setHighlightedAuditRow(row);
-                      if (row) setActiveTab("overview");
-                    }}
-                    journal={journal}
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+                <div className="xl:col-span-7 space-y-4">
+                  {signalAudit && (
+                    <SignalAuditorPanel
+                      audit={signalAudit}
+                      spreadUsd={auditorSpreadUsd}
+                      onChangeSpreadUsd={setAuditorSpreadUsd}
+                      highlightedAuditId={highlightedAuditRow?.id ?? null}
+                      onHighlightAuditRow={(row) => {
+                        setHighlightedAuditRow(row);
+                        if (row) setActiveTab("overview");
+                      }}
+                      journal={journal}
+                      lang={lang}
+                    />
+                  )}
+                </div>
+
+                <div className="xl:col-span-5 space-y-4">
+                  <NotificationCenter
+                    notificationsEnabled={notificationsEnabled}
+                    soundEnabled={soundEnabled}
+                    permissionState={permissionState}
+                    items={notifications}
+                    settings={notifSettings}
+                    onUpdateSettings={setNotifSettings}
+                    onToggleNotifications={() => void handleToggleNotifications()}
+                    onToggleSound={() => setSoundEnabled((s) => !s)}
+                    onOpenAudioCustomizer={() => setShowAudioCustomizer(true)}
+                    onTestAlert={handleTestNotification}
                     lang={lang}
                   />
-                )}
+                </div>
               </div>
 
-              <div className="xl:col-span-5 space-y-4">
-                <NotificationCenter
-                  notificationsEnabled={notificationsEnabled}
-                  soundEnabled={soundEnabled}
-                  permissionState={permissionState}
-                  items={notifications}
-                  settings={notifSettings}
-                  onUpdateSettings={setNotifSettings}
-                  onToggleNotifications={() => void handleToggleNotifications()}
-                  onToggleSound={() => setSoundEnabled((s) => !s)}
-                  onOpenAudioCustomizer={() => setShowAudioCustomizer(true)}
-                  onTestAlert={handleTestNotification}
+              <div dir="ltr">
+                <AdvancedResearchView
+                  snapshot={snapshot}
                   lang={lang}
+                  paperTrades={paperTrades}
+                  initialBalance={riskSettings.accountBalanceUsd}
+                  watchlistRows={watchlistRows}
+                  watchlistScanning={watchlistScanning}
+                  onTriggerWatchlistScan={() => void runWatchlistScan()}
                 />
               </div>
             </div>
-
-            <div dir="ltr">
-              <AdvancedResearchView
-                snapshot={snapshot}
-                lang={lang}
-                paperTrades={paperTrades}
-                initialBalance={riskSettings.accountBalanceUsd}
-                watchlistRows={watchlistRows}
-                watchlistScanning={watchlistScanning}
-                onTriggerWatchlistScan={() => void runWatchlistScan()}
-              />
-            </div>
-          </div>
+          </Suspense>
         )}
       </main>
 
@@ -3518,55 +3692,65 @@ export const App: React.FC = () => {
         />
       </div>
 
-      {/* Read-Only Alert & Telegram Settings Modal */}
-      <AlertSettingsModal
-        open={showAlertSettings}
-        onClose={() => setShowAlertSettings(false)}
-        lang={lang}
-        symbol={selectedSymbol}
-        timeframe={selectedTimeframe}
-        verdict={confluence}
-        notificationsEnabled={notificationsEnabled}
-        soundEnabled={soundEnabled}
-        settings={notifSettings}
-        onToggleNotifications={() => void handleToggleNotifications()}
-        onToggleSound={() => setSoundEnabled((s) => !s)}
-        onOpenAudioCustomizer={() => setShowAudioCustomizer(true)}
-        onUpdateSettings={setNotifSettings}
-        onSendTestAlert={handleTestNotification}
-      />
+      {/* Read-Only Alert & Telegram Settings Modal (lazy-loaded on open) */}
+      {showAlertSettings && (
+        <Suspense fallback={null}>
+          <AlertSettingsModal
+            open={showAlertSettings}
+            onClose={() => setShowAlertSettings(false)}
+            lang={lang}
+            symbol={selectedSymbol}
+            timeframe={selectedTimeframe}
+            verdict={confluence}
+            notificationsEnabled={notificationsEnabled}
+            soundEnabled={soundEnabled}
+            settings={notifSettings}
+            onToggleNotifications={() => void handleToggleNotifications()}
+            onToggleSound={() => setSoundEnabled((s) => !s)}
+            onOpenAudioCustomizer={() => setShowAudioCustomizer(true)}
+            onUpdateSettings={setNotifSettings}
+            onSendTestAlert={handleTestNotification}
+          />
+        </Suspense>
+      )}
 
-      {/* Audio Alert Chime & Frequency Customizer Modal */}
-      <AudioAlertModal
-        open={showAudioCustomizer}
-        onClose={() => setShowAudioCustomizer(false)}
-        lang={lang}
-        soundEnabled={soundEnabled}
-        onToggleSound={() => setSoundEnabled((s) => !s)}
-        config={audioConfig}
-        onChangeConfig={setAudioConfig}
-      />
+      {/* Audio Alert Chime & Frequency Customizer Modal (lazy-loaded on open) */}
+      {showAudioCustomizer && (
+        <Suspense fallback={null}>
+          <AudioAlertModal
+            open={showAudioCustomizer}
+            onClose={() => setShowAudioCustomizer(false)}
+            lang={lang}
+            soundEnabled={soundEnabled}
+            onToggleSound={() => setSoundEnabled((s) => !s)}
+            config={audioConfig}
+            onChangeConfig={setAudioConfig}
+          />
+        </Suspense>
+      )}
 
-      {/* First-Run Setup Wizard / Settings Modal */}
+      {/* First-Run Setup Wizard / Settings Modal (lazy-loaded on open) */}
       {showSettings && (
-        <SetupWizard
-          initialConfig={config}
-          isFirstRun={!config.wizardCompleted}
-          onComplete={handleCompleteWizard}
-          onSkip={handleSkipWizard}
-          onClose={() => {
-            handleRevertTheme();
-            setShowSettings(false);
-          }}
-          isAdmin={isAdmin}
-          initialTab={settingsInitialTab}
-          lang={lang}
-          themeId={activeThemeId}
-          customPalette={activeCustomPalette}
-          onPreviewTheme={handlePreviewTheme}
-          onCommitTheme={handleCommitTheme}
-          onRevertTheme={handleRevertTheme}
-        />
+        <Suspense fallback={null}>
+          <SetupWizard
+            initialConfig={config}
+            isFirstRun={!config.wizardCompleted}
+            onComplete={handleCompleteWizard}
+            onSkip={handleSkipWizard}
+            onClose={() => {
+              handleRevertTheme();
+              setShowSettings(false);
+            }}
+            isAdmin={isAdmin}
+            initialTab={settingsInitialTab}
+            lang={lang}
+            themeId={activeThemeId}
+            customPalette={activeCustomPalette}
+            onPreviewTheme={handlePreviewTheme}
+            onCommitTheme={handleCommitTheme}
+            onRevertTheme={handleRevertTheme}
+          />
+        </Suspense>
       )}
 
       {/* Slide-over Advanced Technical Details Drawer */}

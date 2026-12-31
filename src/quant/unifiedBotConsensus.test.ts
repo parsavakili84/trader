@@ -187,3 +187,98 @@ test("synthesizeUnifiedBotConsensus enforces WAIT_HAZARD during high-impact USD 
   assert.equal(consensus.isHardHazard, true);
   assert.equal(consensus.tradePlan, null);
 });
+
+test("synthesizeUnifiedBotConsensus includes Alpha Zoo vote and auto-trims position size in FUSED correlation regime", () => {
+  const snapshot = makeMinimalSnapshot("XAUUSD");
+  const spot = snapshot.bars[snapshot.bars.length - 1].close;
+  const execVerdict = {
+    ...synthesizeExecutiveVerdict({ snapshot, confluence: null, macro: null }),
+    action: "BUY" as const,
+    strength: "STRONG_BUY" as const,
+    confidenceScore: 86,
+    badgeLabelEn: "STRONG BUY",
+    badgeLabelFa: "خرید قوی",
+    numericLevels: {
+      entryAnchor: spot,
+      zoneLow: spot - 3,
+      zoneHigh: spot + 3,
+      invalidationLevel: spot - 15,
+      target1_5R: spot + 22.5,
+      target2R: spot + 30,
+    },
+  };
+
+  // Derive active returns and clone them into two sibling watchlist symbols to guarantee FUSED correlation (rho = 1.0)
+  const activeReturns: number[] = [];
+  for (let i = Math.max(1, snapshot.bars.length - 60); i < snapshot.bars.length; i++) {
+    activeReturns.push((snapshot.bars[i].close - snapshot.bars[i - 1].close) / snapshot.bars[i - 1].close);
+  }
+  const makeRow = (symbol: string, returns: number[]) => ({
+    symbol,
+    timeframe: "1h" as const,
+    price: spot,
+    changePct: 1.2,
+    action: "BUY" as const,
+    strength: "MODERATE_BUY" as const,
+    confidenceScore: 70,
+    regime: "TRENDING_BULL" as const,
+    lowLiqChop: false,
+    rsi14: 58,
+    rvol: 1.2,
+    dataSource: "demo" as const,
+    venueUsed: "Sim",
+    updatedAtUtc: new Date().toISOString(),
+    recentReturns: returns,
+  });
+
+  const fusedWatchlist = {
+    PAXGUSDT: makeRow("PAXGUSDT", activeReturns.map((r) => r * 1.01)),
+    BTCUSDT: makeRow("BTCUSDT", activeReturns.map((r) => r * 0.99)),
+  };
+
+  const consensus = synthesizeUnifiedBotConsensus({
+    snapshot,
+    executiveVerdict: execVerdict,
+    confluence: null,
+    arenaState: null,
+    fvgState: {
+      paperTrades: [],
+      symbolSummaries: {
+        XAUUSD: {
+          symbol: "XAUUSD",
+          timeframe: "1h",
+          spotPrice: spot,
+          activeBullZones: 2,
+          activeBearZones: 0,
+          combinedHtfBias: "BULLISH",
+          triggeredPlan: {
+            side: "LONG",
+            entryPrice: spot,
+            stopPrice: spot - 12,
+            tp1Price: spot + 18,
+            tp2Price: spot + 30,
+          },
+          topActivePlan: null,
+        },
+      },
+    } as unknown as FvgStateDto,
+    mirzaSummary: null,
+    aatStatus: null,
+    riskSettings: { accountBalanceUsd: 10000, riskPctOverride: 1.0, autoTrackEnabled: true },
+    watchlistRows: fusedWatchlist,
+  });
+
+  const alphaVote = consensus.votes.find((v) => v.id === "ALPHA_ZOO");
+  assert.ok(alphaVote && alphaVote.available, "Alpha Zoo vote should be present and active");
+  assert.equal(consensus.quantGuard.correlationState, "FUSED");
+  assert.equal(consensus.quantGuard.trimmed, true);
+  assert.ok(
+    consensus.quantGuard.effectiveRiskPct < 1.0,
+    `Expected trimmed risk < 1.0%, got ${consensus.quantGuard.effectiveRiskPct}`
+  );
+  assert.ok(
+    (consensus.tradePlan?.positionRisk?.riskUsd ?? 999) < 100,
+    `Expected auto-trimmed USD risk < $100, got ${consensus.tradePlan?.positionRisk?.riskUsd}`
+  );
+  assert.ok(consensus.quantGuard.alertsEn.length > 0 && consensus.quantGuard.alertsFa.length > 0);
+});

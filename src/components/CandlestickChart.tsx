@@ -20,6 +20,8 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronsRight,
+  Check,
+  PlayCircle,
 } from "lucide-react";
 import { selectMajorSwingCallouts } from "../quant/structure";
 import {
@@ -70,10 +72,23 @@ export interface ChartTradeLevels {
   target2R: number;
 }
 
+export interface ChartTradePlanMeta {
+  lotLabel?: string;
+  riskUsd?: number;
+  riskPct?: number;
+  rr1?: number;
+  rr2?: number;
+  trimmed?: boolean;
+  trimPct?: number;
+}
+
 interface CandlestickChartProps {
   snapshot: AnalysisSnapshot;
   unifiedVerdict?: ConfluenceVerdict | null;
   tradeLevels?: ChartTradeLevels | null;
+  tradePlanMeta?: ChartTradePlanMeta | null;
+  onQuickPaperEntry?: () => void;
+  hasActivePaperTrade?: boolean;
   highlightedAlert: AlertCard | null;
   onClearAlertHighlight?: () => void;
   highlightedAuditSignal?: AuditedSignalRow | null;
@@ -105,6 +120,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   snapshot,
   unifiedVerdict = null,
   tradeLevels = null,
+  tradePlanMeta = null,
+  onQuickPaperEntry,
+  hasActivePaperTrade = false,
   highlightedAlert,
   onClearAlertHighlight,
   highlightedAuditSignal = null,
@@ -620,6 +638,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       expandBound(activePositionBox.stopPrice);
       expandBound(activePositionBox.tp1Price);
       expandBound(activePositionBox.tp1_5Price);
+      expandBound(activePositionBox.tp2Price);
     }
     if (showLevels && !highlightedAuditSignal) {
       if (highlightedAlert) {
@@ -1511,98 +1530,147 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       });
     }
 
-    // 12.8. TradingView-style Long/Short Risk-Reward Position Box + Bright-Blue `tp1.5` Line
+    // 12.8. TradingView-style Long/Short Risk-Reward Position Box (Entry, SL, TP1, TP2)
     if (showTradeBox && activePositionBox && !highlightedAuditSignal) {
       const box = activePositionBox;
       const clampedEntryY = Math.max(padTop, Math.min(padTop + priceHeight, priceToY(box.entryPrice)));
       const clampedSlY = Math.max(padTop, Math.min(padTop + priceHeight, priceToY(box.stopPrice)));
-      const clampedTp1Y = Math.max(padTop, Math.min(padTop + priceHeight, priceToY(box.tp1Price)));
       const clampedTp15Y = Math.max(padTop + 4, Math.min(padTop + priceHeight - 4, priceToY(box.tp1_5Price)));
+      const hasDistinctTp2 =
+        Number.isFinite(box.tp2Price) &&
+        box.tp2Price > 0 &&
+        Math.abs(box.tp2Price - box.tp1_5Price) > box.riskDist * 0.12;
+      const clampedTp2Y = hasDistinctTp2
+        ? Math.max(padTop + 4, Math.min(padTop + priceHeight - 4, priceToY(box.tp2Price)))
+        : clampedTp15Y;
 
       const anchorVisibleIdx = Math.max(startIdx + 2, Math.min(endIdx - 4, box.anchorIndex));
       const rawLeftX = idxToX(anchorVisibleIdx);
-      const desiredW = Math.max(95, Math.min(230, stepX * 18));
-      const boxRightX = Math.min(padLeft + plotW - 4, Math.max(rawLeftX + desiredW, padLeft + plotW * 0.78));
-      const boxLeftX = Math.max(padLeft + 10, Math.min(rawLeftX, boxRightX - 88));
-      const boxW = Math.max(64, boxRightX - boxLeftX);
+      const desiredW = Math.max(110, Math.min(250, stepX * 19));
+      const boxRightX = Math.min(padLeft + plotW - 4, Math.max(rawLeftX + desiredW, padLeft + plotW * 0.8));
+      const boxLeftX = Math.max(padLeft + 10, Math.min(rawLeftX, boxRightX - 96));
+      const boxW = Math.max(72, boxRightX - boxLeftX);
 
       ctx.save();
 
       // Crimson Risk Zone (Entry -> Stop-Loss)
       const riskTop = Math.min(clampedEntryY, clampedSlY);
       const riskH = Math.max(3, Math.abs(clampedSlY - clampedEntryY));
-      ctx.fillStyle = "rgba(239, 68, 68, 0.27)";
+      ctx.fillStyle = "rgba(239, 68, 68, 0.24)";
       ctx.fillRect(boxLeftX, riskTop, boxW, riskH);
-      ctx.strokeStyle = "rgba(244, 63, 94, 0.48)";
+      ctx.strokeStyle = "rgba(244, 63, 94, 0.52)";
       ctx.lineWidth = 0.9;
       ctx.strokeRect(boxLeftX, riskTop, boxW, riskH);
 
-      // Emerald/Teal Reward Zone (Entry -> 1.0R)
-      const rewardTop = Math.min(clampedEntryY, clampedTp1Y);
-      const rewardH = Math.max(3, Math.abs(clampedTp1Y - clampedEntryY));
-      ctx.fillStyle = "rgba(20, 184, 166, 0.28)";
-      ctx.fillRect(boxLeftX, rewardTop, boxW, rewardH);
-      ctx.strokeStyle = "rgba(45, 212, 191, 0.55)";
+      // Primary Emerald Reward Zone (Entry -> TP1 / 1.5R)
+      const tp1Top = Math.min(clampedEntryY, clampedTp15Y);
+      const tp1H = Math.max(3, Math.abs(clampedTp15Y - clampedEntryY));
+      ctx.fillStyle = "rgba(16, 185, 129, 0.22)";
+      ctx.fillRect(boxLeftX, tp1Top, boxW, tp1H);
+      ctx.strokeStyle = "rgba(45, 212, 191, 0.52)";
       ctx.lineWidth = 0.9;
-      ctx.strokeRect(boxLeftX, rewardTop, boxW, rewardH);
+      ctx.strokeRect(boxLeftX, tp1Top, boxW, tp1H);
 
-      // Crisp white horizontal Entry divider line
+      // Extended Reward Zone (TP1 -> TP2 / 2.0R)
+      if (hasDistinctTp2 && Math.abs(clampedTp2Y - clampedTp15Y) >= 4) {
+        const tp2Top = Math.min(clampedTp15Y, clampedTp2Y);
+        const tp2H = Math.abs(clampedTp2Y - clampedTp15Y);
+        ctx.fillStyle = "rgba(56, 189, 248, 0.14)";
+        ctx.fillRect(boxLeftX, tp2Top, boxW, tp2H);
+        ctx.strokeStyle = "rgba(96, 165, 250, 0.48)";
+        ctx.lineWidth = 0.85;
+        ctx.setLineDash([3, 3]);
+        ctx.strokeRect(boxLeftX, tp2Top, boxW, tp2H);
+        ctx.setLineDash([]);
+      }
+
+      // Crisp Entry divider line
       const entryLineY = Math.round(clampedEntryY) + 0.5;
       ctx.strokeStyle = "#F8FAFC";
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(boxLeftX, entryLineY);
       ctx.lineTo(boxRightX, entryLineY);
       ctx.stroke();
 
-      // White diagonal dashed projection line from (boxLeftX, entryY) -> (boxRightX, tp1Y)
-      ctx.strokeStyle = "rgba(248, 250, 252, 0.78)";
-      ctx.lineWidth = 1.1;
-      ctx.setLineDash([4, 3]);
+      // Stop Loss horizontal line
+      const slLineY = Math.round(clampedSlY) + 0.5;
+      ctx.strokeStyle = "#FB7185";
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.moveTo(boxLeftX, entryLineY);
-      ctx.lineTo(boxRightX, clampedTp1Y);
+      ctx.moveTo(boxLeftX, slLineY);
+      ctx.lineTo(boxRightX, slLineY);
       ctx.stroke();
-      ctx.setLineDash([]);
 
-      // Bright-blue horizontal `tp1.5` line (1.5R extended target)
+      // TP1 horizontal line (emerald)
       const tp15LineY = Math.round(clampedTp15Y) + 0.5;
-      ctx.strokeStyle = "#60A5FA";
-      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = "#34D399";
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(boxLeftX, tp15LineY);
       ctx.lineTo(boxRightX, tp15LineY);
       ctx.stroke();
 
-      // Bold sky-blue `tp1.5` title right next to the target line (matching reference screenshots)
-      const tp15TitleY = box.side === "LONG" ? Math.max(padTop + 12, tp15LineY - 6) : Math.min(padTop + priceHeight - 4, tp15LineY + 13);
-      ctx.font = "bold 12px ui-sans-serif, system-ui, sans-serif";
-      ctx.fillStyle = "#60A5FA";
-      ctx.textAlign = "left";
-      ctx.fillText("tp1.5", boxLeftX + 2, tp15TitleY);
+      // TP2 horizontal line (sky blue)
+      const tp2LineY = Math.round(clampedTp2Y) + 0.5;
+      if (hasDistinctTp2) {
+        ctx.strokeStyle = "#60A5FA";
+        ctx.lineWidth = 1.9;
+        ctx.beginPath();
+        ctx.moveTo(boxLeftX, tp2LineY);
+        ctx.lineTo(boxRightX, tp2LineY);
+        ctx.stroke();
+      }
 
-      ctx.font = "600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
-      ctx.fillStyle = "#93C5FD";
-      ctx.textAlign = "right";
-      ctx.fillText(fmtPrice(box.tp1_5Price), boxRightX - 2, tp15TitleY);
-
-      // Compact non-overlapping price badges on the right inside edge of the box
-      const drawCornerTag = (label: string, price: number, yPos: number, ink: string) => {
+      // Non-overlapping corner tags for Entry, SL, TP1, and TP2
+      const usedTagYs: number[] = [];
+      const drawLevelTag = (label: string, price: number, desiredY: number, ink: string) => {
         const tag = `${label} ${fmtPrice(price)}`;
-        ctx.font = "600 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.font = "600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
         const tw = ctx.measureText(tag).width + 8;
         const tx = Math.max(boxLeftX + 2, boxRightX - tw - 2);
-        const ty = Math.max(padTop + 2, Math.min(padTop + priceHeight - 14, yPos));
+        let ty = Math.max(padTop + 2, Math.min(padTop + priceHeight - 15, desiredY));
+        for (let attempt = 0; attempt < 4; attempt++) {
+          if (!usedTagYs.some((uy) => Math.abs(uy - ty) < 14)) break;
+          ty = Math.max(padTop + 2, Math.min(padTop + priceHeight - 15, ty + (box.side === "LONG" ? -14 : 14)));
+        }
+        usedTagYs.push(ty);
         ctx.fillStyle = labelBoxBg;
-        ctx.fillRect(tx, ty, tw, 13);
+        ctx.fillRect(tx, ty, tw, 13.5);
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 0.7;
+        ctx.strokeRect(tx, ty, tw, 13.5);
         ctx.fillStyle = ink;
         ctx.textAlign = "left";
         ctx.fillText(tag, tx + 4, ty + 9.5);
       };
 
-      drawCornerTag("1R", box.tp1Price, box.side === "LONG" ? rewardTop + 2 : rewardTop + rewardH - 15, "#2DD4BF");
-      drawCornerTag(box.side === "LONG" ? "LONG" : "SHORT", box.entryPrice, entryLineY - 6.5, "#F8FAFC");
-      drawCornerTag("SL", box.stopPrice, box.side === "LONG" ? riskTop + riskH - 15 : riskTop + 2, "#FB7185");
+      if (hasDistinctTp2) {
+        drawLevelTag(
+          "TP2",
+          box.tp2Price,
+          box.side === "LONG" ? tp2LineY - 15 : tp2LineY + 2,
+          "#60A5FA"
+        );
+      }
+      drawLevelTag(
+        "TP1",
+        box.tp1_5Price,
+        box.side === "LONG" ? tp15LineY + 2 : tp15LineY - 15,
+        "#34D399"
+      );
+      drawLevelTag(
+        box.side === "LONG" ? "ENTRY" : "ENTRY",
+        box.entryPrice,
+        entryLineY - 6.5,
+        "#F8FAFC"
+      );
+      drawLevelTag(
+        "SL",
+        box.stopPrice,
+        box.side === "LONG" ? slLineY - 15 : slLineY + 2,
+        "#FB7185"
+      );
 
       ctx.restore();
     }
@@ -2750,7 +2818,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             {[
               {
                 id: "trade-box",
-                label: isFa ? "باکس معامله و tp1.5" : "Position Box & tp1.5",
+                label: isFa ? "ستاپ Entry / SL / TP1 / TP2" : "Entry / SL / TP1 / TP2",
                 active: showTradeBox,
                 toggle: () => setShowTradeBox((v) => !v),
               },
@@ -2917,6 +2985,82 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             <span>·</span>
             <span>Vol {activeBar ? (activeBar.volume >= 1000 ? `${(activeBar.volume / 1000).toFixed(1)}K` : activeBar.volume.toFixed(0)) : "—"}</span>
           </div>
+        </div>
+      )}
+
+      {/* Active Trade Setup Strip + One-Click Paper Entry (only when BUY/SELL setup is live) */}
+      {tradeLevels && tradeLevels.action !== "HOLD" && (
+        <div
+          data-testid="chart-trade-setup-bar"
+          dir={isFa ? "rtl" : "ltr"}
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-rm-border bg-rm-surface/90 px-4 py-1.5 text-xs"
+        >
+          <div
+            dir="ltr"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums text-[11px]"
+          >
+            <span
+              className={`font-bold ${
+                tradeLevels.action === "BUY" ? "text-rm-jade" : "text-rm-crimson"
+              }`}
+            >
+              {tradeLevels.action}
+            </span>
+            <span className="text-rm-ink">
+              E <strong>{fmtPrice(tradeLevels.entryAnchor)}</strong>
+            </span>
+            <span className="text-rm-crimson">
+              SL <strong>{fmtPrice(tradeLevels.invalidationLevel)}</strong>
+            </span>
+            <span className="text-rm-jade">
+              TP1 <strong>{fmtPrice(tradeLevels.target1_5R)}</strong>
+            </span>
+            <span className="text-rm-accent-hover">
+              TP2 <strong>{fmtPrice(tradeLevels.target2R)}</strong>
+            </span>
+            {tradePlanMeta?.lotLabel && (
+              <span className="text-rm-muted hidden md:inline">
+                · {tradePlanMeta.lotLabel}
+                {typeof tradePlanMeta.riskUsd === "number"
+                  ? ` ($${tradePlanMeta.riskUsd.toFixed(0)})`
+                  : ""}
+                {tradePlanMeta.trimmed && tradePlanMeta.trimPct
+                  ? ` · -${tradePlanMeta.trimPct}%`
+                  : ""}
+              </span>
+            )}
+          </div>
+
+          {onQuickPaperEntry && (
+            <button
+              type="button"
+              onClick={onQuickPaperEntry}
+              disabled={hasActivePaperTrade}
+              data-testid="chart-quick-paper-entry-btn"
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                hasActivePaperTrade
+                  ? "border border-rm-jade/40 bg-rm-jade/12 text-rm-jade cursor-default"
+                  : tradeLevels.action === "BUY"
+                    ? "bg-rm-jade text-rm-accent-contrast hover:opacity-90"
+                    : "bg-rm-crimson text-white hover:opacity-90"
+              }`}
+            >
+              {hasActivePaperTrade ? (
+                <Check className="h-3.5 w-3.5" />
+              ) : (
+                <PlayCircle className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {hasActivePaperTrade
+                  ? isFa
+                    ? "در ژورنال باز است"
+                    : "Open in Journal"
+                  : isFa
+                    ? "ورود آزمایشی سریع"
+                    : "One-Click Paper Entry"}
+              </span>
+            </button>
+          )}
         </div>
       )}
 

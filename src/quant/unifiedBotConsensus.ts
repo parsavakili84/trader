@@ -25,8 +25,15 @@ import {
   type RiskCalcSettings,
 } from "./paperAndRisk";
 import type { AnalysisSnapshot, ConfluenceVerdict } from "./types";
+import type { WatchlistRadarRow } from "./watchlistRadar";
+import { computeAlphaFactorZoo, type AlphaFactorBias } from "./alphaFactorZoo";
+import {
+  computeCorrelationRegime,
+  computeDeflatedSharpeRatio,
+  computeRiskParityAllocation,
+} from "./quantValidation";
 
-export type BotVoteId = "CORE" | "ARENA" | "FVG" | "MIRZA" | "AAT";
+export type BotVoteId = "CORE" | "ARENA" | "FVG" | "MIRZA" | "AAT" | "ALPHA_ZOO";
 export type VoteDirection = "BUY" | "SELL" | "WAIT";
 
 export type UnifiedConsensusStrength =
@@ -39,7 +46,7 @@ export type UnifiedConsensusStrength =
 
 export interface BotConsensusVote {
   id: BotVoteId;
-  tabTarget: "overview" | "arena" | "fvg" | "mirza" | "aat";
+  tabTarget: "overview" | "arena" | "fvg" | "mirza" | "aat" | "research";
   labelEn: string;
   labelFa: string;
   direction: VoteDirection;
@@ -73,6 +80,27 @@ export interface UnifiedTradePlan {
   positionRisk: PositionRiskOutput | null;
 }
 
+export interface QuantRiskGuard {
+  alphaAvailable: boolean;
+  alphaScore: number; // -100..+100
+  alphaBias: AlphaFactorBias;
+  correlationState: "FUSED" | "DISPERSED" | "UNKNOWN";
+  edgeDensityPct: number;
+  ercWeightPct: number | null;
+  equalWeightPct: number | null;
+  diversificationRatio: number | null;
+  watchlistSymbolCount: number;
+  dsrPct: number | null;
+  dsrSamples: number;
+  baseRiskPct: number;
+  effectiveRiskPct: number;
+  riskMultiplier: number; // 0.35..1.0
+  trimmed: boolean;
+  trimPct: number; // 0..65
+  alertsEn: string[];
+  alertsFa: string[];
+}
+
 export interface UnifiedBotConsensus {
   symbol: string;
   timeframe: string;
@@ -98,6 +126,7 @@ export interface UnifiedBotConsensus {
   invalidationFa: string;
   votes: BotConsensusVote[];
   tradePlan: UnifiedTradePlan | null;
+  quantGuard: QuantRiskGuard;
   checklistDoneCount: number;
   checklistTotalCount: number;
 }
@@ -721,6 +750,244 @@ function evaluateAatVote(
   };
 }
 
+function evaluateAlphaZooVote(snapshot: AnalysisSnapshot): {
+  vote: BotConsensusVote;
+  alphaAvailable: boolean;
+  alphaScore: number;
+  alphaBias: AlphaFactorBias;
+} {
+  const zoo = computeAlphaFactorZoo(snapshot.bars);
+  if (!zoo.available) {
+    return {
+      vote: {
+        id: "ALPHA_ZOO",
+        tabTarget: "research",
+        labelEn: "Alpha Zoo (6)",
+        labelFa: "آلفا زو (۶ فاکتور)",
+        direction: "WAIT",
+        signedScore: 0,
+        baseWeight: 0.14,
+        available: false,
+        hasOpenPosition: false,
+        proofEn: "Need 30+ closed bars",
+        proofFa: "نیازمند حداقل ۳۰ کندل",
+      },
+      alphaAvailable: false,
+      alphaScore: 0,
+      alphaBias: "NEUTRAL",
+    };
+  }
+
+  const direction: VoteDirection =
+    zoo.compositeBias === "BULLISH"
+      ? "BUY"
+      : zoo.compositeBias === "BEARISH"
+        ? "SELL"
+        : "WAIT";
+  const signedScore =
+    direction === "WAIT" ? 0 : clamp(zoo.compositeScore / 70, -1, 1);
+  const signPrefix = zoo.compositeScore > 0 ? "+" : "";
+
+  return {
+    vote: {
+      id: "ALPHA_ZOO",
+      tabTarget: "research",
+      labelEn: "Alpha Zoo (6)",
+      labelFa: "آلفا زو (۶ فاکتور)",
+      direction,
+      signedScore,
+      baseWeight: 0.14,
+      available: true,
+      hasOpenPosition: false,
+      proofEn: `${signPrefix}${zoo.compositeScore} · ${zoo.bullishCount}B/${zoo.bearishCount}S/${zoo.neutralCount}N`,
+      proofFa: `${signPrefix}${zoo.compositeScore} · ${zoo.bullishCount}ص/${zoo.bearishCount}ن/${zoo.neutralCount}خ`,
+    },
+    alphaAvailable: true,
+    alphaScore: zoo.compositeScore,
+    alphaBias: zoo.compositeBias,
+  };
+}
+
+function buildQuantRiskGuard(params: {
+  snapshot: AnalysisSnapshot;
+  action: VoteDirection;
+  baseRiskPct: number;
+  alphaAvailable: boolean;
+  alphaScore: number;
+  alphaBias: AlphaFactorBias;
+  watchlistRows?: Record<string, WatchlistRadarRow>;
+}): QuantRiskGuard {
+  const {
+    snapshot,
+    action,
+    baseRiskPct,
+    alphaAvailable,
+    alphaScore,
+    alphaBias,
+    watchlistRows,
+  } = params;
+
+  // 1. Cross-asset return matrix from scanned watchlist rows + active symbol
+  const returnsBySymbol: Record<string, number[]> = {};
+  if (watchlistRows) {
+    for (const row of Object.values(watchlistRows)) {
+      if (row && !row.error && Array.isArray(row.recentReturns) && row.recentReturns.length >= 6) {
+        returnsBySymbol[row.symbol] = row.recentReturns;
+      }
+    }
+  }
+  const activeReturns: number[] = [];
+  const startRetIdx = Math.max(1, snapshot.bars.length - 60);
+  for (let i = startRetIdx; i < snapshot.bars.length; i++) {
+    const prev = snapshot.bars[i - 1]?.close;
+    const curr = snapshot.bars[i]?.close;
+    if (Number.isFinite(prev) && prev > 0 && Number.isFinite(curr)) {
+      activeReturns.push(Math.round(((curr - prev) / prev) * 1e6) / 1e6);
+    }
+  }
+  if (activeReturns.length >= 6) {
+    returnsBySymbol[snapshot.symbol] = activeReturns;
+  }
+
+  const watchlistSymbolCount = Object.keys(returnsBySymbol).length;
+  const corrRegime =
+    watchlistSymbolCount >= 2
+      ? computeCorrelationRegime({
+          returnsBySymbol,
+          corrWindow: 20,
+          edgeThreshold: 0.5,
+          smoothWindow: 5,
+          enterThreshold: 0.65,
+          exitThreshold: 0.45,
+        })
+      : null;
+
+  const riskParity =
+    watchlistSymbolCount >= 2
+      ? computeRiskParityAllocation({ returnsBySymbol })
+      : null;
+
+  const correlationState: QuantRiskGuard["correlationState"] =
+    corrRegime && corrRegime.available ? corrRegime.state : "UNKNOWN";
+  const edgeDensityPct =
+    corrRegime && corrRegime.available ? Math.round(corrRegime.edgeDensity * 100) : 0;
+
+  const activeErc = riskParity?.available
+    ? riskParity.assets.find((a) => a.symbol === snapshot.symbol) ?? null
+    : null;
+  const ercWeightPct = activeErc ? Math.round(activeErc.weight * 1000) / 10 : null;
+  const equalWeightPct =
+    riskParity?.available && riskParity.assets.length >= 2
+      ? Math.round((100 / riskParity.assets.length) * 10) / 10
+      : null;
+  const diversificationRatio =
+    riskParity?.available ? riskParity.diversificationRatio : null;
+
+  // 2. Deflated Sharpe Ratio on resolved 12-bar historical signal outcomes
+  const resolved12 = (snapshot.research?.outcomes ?? []).filter(
+    (row) =>
+      row.horizonBars === 12 &&
+      row.status !== "PENDING" &&
+      row.status !== "INCOMPLETE_GAP"
+  );
+  const signalReturnsR = resolved12.map((row) =>
+    row.status === "WIN_2R"
+      ? 2.0
+      : row.status === "WIN_1R"
+        ? 1.0
+        : row.status === "LOSS_INVALIDATED"
+          ? -1.0
+          : 0
+  );
+  const dsrSamples = signalReturnsR.length;
+  const dsrRes =
+    dsrSamples >= 5
+      ? computeDeflatedSharpeRatio({ returns: signalReturnsR, nTrials: 10 })
+      : null;
+  const dsrPct = dsrRes ? Math.round(dsrRes.dsr * 100) : null;
+
+  // 3. Deterministic auto-trimming guardrails
+  let multiplier = 1.0;
+  const alertsEn: string[] = [];
+  const alertsFa: string[] = [];
+
+  if (correlationState === "FUSED") {
+    multiplier *= 0.65;
+    alertsEn.push(
+      `FUSED correlation (${edgeDensityPct}% edge density): size auto-trimmed 35% to curb overlapping market risk.`
+    );
+    alertsFa.push(
+      `رژیم همبستگی قفل‌شده FUSED (چگالی ${edgeDensityPct}٪): حجم پیشنهادی ۳۵٪ کاهش یافت تا ریسک هم‌جهت کنترل شود.`
+    );
+  }
+
+  if (dsrPct !== null && dsrSamples >= 8 && dsrPct < 50) {
+    multiplier *= 0.7;
+    alertsEn.push(
+      `Weak statistical edge (DSR ${dsrPct}% across ${dsrSamples} signals): size auto-trimmed 30%.`
+    );
+    alertsFa.push(
+      `لبه آماری ضعیف (DSR معادل ${dsrPct}٪ روی ${dsrSamples} سیگنال): حجم پیشنهادی ۳۰٪ کاهش یافت.`
+    );
+  }
+
+  if (
+    alphaAvailable &&
+    ((action === "BUY" && alphaScore <= -25) || (action === "SELL" && alphaScore >= 25))
+  ) {
+    multiplier *= 0.8;
+    alertsEn.push(
+      `Alpha Zoo diverges (${alphaScore > 0 ? "+" : ""}${alphaScore}) against consensus: size auto-trimmed 20%.`
+    );
+    alertsFa.push(
+      `واگرایی آلفا زو (${alphaScore > 0 ? "+" : ""}${alphaScore}) با اجماع بات‌ها: حجم پیشنهادی ۲۰٪ کاهش یافت.`
+    );
+  }
+
+  if (
+    ercWeightPct !== null &&
+    equalWeightPct !== null &&
+    equalWeightPct > 0 &&
+    ercWeightPct < equalWeightPct * 0.7
+  ) {
+    multiplier *= 0.8;
+    alertsEn.push(
+      `Risk-Parity volatility cap (ERC ${ercWeightPct.toFixed(0)}% vs ${equalWeightPct.toFixed(0)}% eq): size trimmed 20%.`
+    );
+    alertsFa.push(
+      `سقف نوسان ریسک‌پاریتی (وزن ERC ${ercWeightPct.toFixed(0)}٪ در برابر ${equalWeightPct.toFixed(0)}٪): حجم ۲۰٪ کاهش یافت.`
+    );
+  }
+
+  const clampedMult = Math.round(clamp(multiplier, 0.35, 1.0) * 100) / 100;
+  const trimmed = clampedMult < 0.99 && baseRiskPct > 0;
+  const effectiveRiskPct =
+    baseRiskPct > 0
+      ? Math.round(Math.max(0.15, baseRiskPct * clampedMult) * 100) / 100
+      : 0;
+
+  return {
+    alphaAvailable,
+    alphaScore,
+    alphaBias,
+    correlationState,
+    edgeDensityPct,
+    ercWeightPct,
+    equalWeightPct,
+    diversificationRatio,
+    watchlistSymbolCount,
+    dsrPct,
+    dsrSamples,
+    baseRiskPct: Math.round(baseRiskPct * 100) / 100,
+    effectiveRiskPct,
+    riskMultiplier: clampedMult,
+    trimmed,
+    trimPct: trimmed ? Math.round((1 - clampedMult) * 100) : 0,
+    alertsEn,
+    alertsFa,
+  };
+}
+
 function buildValidTradePlan(params: {
   symbol: string;
   side: "BUY" | "SELL";
@@ -850,7 +1117,7 @@ function buildValidTradePlan(params: {
     ? calculatePositionRisk({
         symbol,
         accountBalanceUsd: riskSettings.accountBalanceUsd,
-        riskPct: riskSettings.riskPctOverride ?? recommendedRiskPct,
+        riskPct: recommendedRiskPct,
         entryPrice: entry,
         stopLossPrice: stopLoss,
         target1_5R: tp1,
@@ -885,6 +1152,7 @@ export function synthesizeUnifiedBotConsensus(params: {
   mirzaSummary: MirzaBotLiveSummary | null;
   aatStatus: AatStatusPayload | null;
   riskSettings?: RiskCalcSettings;
+  watchlistRows?: Record<string, WatchlistRadarRow>;
 }): UnifiedBotConsensus {
   const {
     snapshot,
@@ -895,6 +1163,7 @@ export function synthesizeUnifiedBotConsensus(params: {
     mirzaSummary,
     aatStatus,
     riskSettings,
+    watchlistRows,
   } = params;
 
   const symbol = snapshot.symbol;
@@ -913,6 +1182,7 @@ export function synthesizeUnifiedBotConsensus(params: {
   const fvgEval = evaluateFvgVote(symbol, fvgState);
   const mirzaVote = evaluateMirzaVote(symbol, snapshot, mirzaSummary);
   const aatVote = evaluateAatVote(symbol, aatStatus);
+  const alphaEval = evaluateAlphaZooVote(snapshot);
 
   const votes: BotConsensusVote[] = [
     coreEval.vote,
@@ -920,6 +1190,7 @@ export function synthesizeUnifiedBotConsensus(params: {
     fvgEval.vote,
     mirzaVote,
     aatVote,
+    alphaEval.vote,
   ];
 
   const activeVotes = votes.filter((v) => v.available);
@@ -971,12 +1242,29 @@ export function synthesizeUnifiedBotConsensus(params: {
       ? Math.max(15, 100 - Math.abs(netScore))
       : clamp(Math.abs(netScore), 25, 99);
 
-  const recommendedRiskPct =
+  const rawRecommendedRiskPct =
     strength === "STRONG_BUY" || strength === "STRONG_SELL"
       ? 1.0
       : strength === "BUY" || strength === "SELL"
         ? 0.5
         : 0;
+
+  const baseRiskPct =
+    action === "BUY" || action === "SELL"
+      ? (riskSettings?.riskPctOverride ?? rawRecommendedRiskPct)
+      : 0;
+
+  const quantGuard = buildQuantRiskGuard({
+    snapshot,
+    action,
+    baseRiskPct,
+    alphaAvailable: alphaEval.alphaAvailable,
+    alphaScore: alphaEval.alphaScore,
+    alphaBias: alphaEval.alphaBias,
+    watchlistRows,
+  });
+
+  const effectiveRiskPct = quantGuard.effectiveRiskPct;
 
   const tradePlan =
     action === "BUY" || action === "SELL"
@@ -985,7 +1273,7 @@ export function synthesizeUnifiedBotConsensus(params: {
           side: action,
           spotPrice,
           atr,
-          recommendedRiskPct,
+          recommendedRiskPct: effectiveRiskPct,
           riskSettings,
           fvgLevels: fvgEval.planLevels,
           championLevels: arenaEval.championLevels,
@@ -1065,6 +1353,7 @@ export function synthesizeUnifiedBotConsensus(params: {
     invalidationFa,
     votes,
     tradePlan,
+    quantGuard,
     checklistDoneCount,
     checklistTotalCount,
   };
@@ -1081,6 +1370,7 @@ export function formatTradePlanClipboardText(
       : `Radar Market | ${consensus.symbol} (${tf})\nUnified Consensus: WAIT\nReason: ${consensus.reasonEn}`;
   }
   const p = consensus.tradePlan;
+  const g = consensus.quantGuard;
   const sideLabel =
     lang === "fa"
       ? p.side === "BUY"
@@ -1088,11 +1378,11 @@ export function formatTradePlanClipboardText(
         : "فروش (SELL)"
       : p.side;
   const sizeStr = p.positionRisk
-    ? `${p.positionRisk.lotSize.toFixed(2)} ${p.positionRisk.unitLabel} ($${p.positionRisk.riskUsd.toFixed(0)} / ${p.positionRisk.riskPct.toFixed(1)}%)`
+    ? `${p.positionRisk.lotSize.toFixed(2)} ${p.positionRisk.unitLabel} ($${p.positionRisk.riskUsd.toFixed(0)} / ${p.positionRisk.riskPct.toFixed(2)}%)`
     : `${p.recommendedRiskPct}% risk`;
 
   if (lang === "fa") {
-    return [
+    const lines = [
       `رادار مارکت | پلن اجماع بات‌ها — ${consensus.symbol} (${tf})`,
       `تصمیم: ${sideLabel} (${consensus.alignedVotesCount}/${consensus.activeEnginesCount} موتور هم‌رأی · امتیاز ${consensus.netScore > 0 ? "+" : ""}${consensus.netScore})`,
       `ورود (Entry): ${fmtPrice(p.entry)}`,
@@ -1100,11 +1390,15 @@ export function formatTradePlanClipboardText(
       `هدف ۱ (TP1): ${fmtPrice(p.tp1)} (${p.rr1.toFixed(1)}R)`,
       `هدف ۲ (TP2): ${fmtPrice(p.tp2)} (${p.rr2.toFixed(1)}R)`,
       `حجم پیشنهادی: ${sizeStr}`,
-      `شرط ابطال: ${consensus.invalidationFa}`,
-    ].join("\n");
+    ];
+    if (g.trimmed && g.alertsFa[0]) {
+      lines.push(`گارد ریسک کوانت (-${g.trimPct}٪): ${g.alertsFa[0]}`);
+    }
+    lines.push(`شرط ابطال: ${consensus.invalidationFa}`);
+    return lines.join("\n");
   }
 
-  return [
+  const lines = [
     `Radar Market | Unified Bot Plan — ${consensus.symbol} (${tf})`,
     `Call: ${sideLabel} (${consensus.alignedVotesCount}/${consensus.activeEnginesCount} engines aligned · Score ${consensus.netScore > 0 ? "+" : ""}${consensus.netScore})`,
     `Entry: ${fmtPrice(p.entry)}`,
@@ -1112,6 +1406,10 @@ export function formatTradePlanClipboardText(
     `TP1: ${fmtPrice(p.tp1)} (${p.rr1.toFixed(1)}R)`,
     `TP2: ${fmtPrice(p.tp2)} (${p.rr2.toFixed(1)}R)`,
     `Size: ${sizeStr}`,
-    `Invalidation: ${consensus.invalidationEn}`,
-  ].join("\n");
+  ];
+  if (g.trimmed && g.alertsEn[0]) {
+    lines.push(`Quant Risk Guard (-${g.trimPct}%): ${g.alertsEn[0]}`);
+  }
+  lines.push(`Invalidation: ${consensus.invalidationEn}`);
+  return lines.join("\n");
 }

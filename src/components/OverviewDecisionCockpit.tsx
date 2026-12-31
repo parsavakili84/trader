@@ -1,11 +1,13 @@
 import React, { useState } from "react";
 import {
+  AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
   Check,
   Copy,
   Minus,
   PauseCircle,
+  PlayCircle,
   ShieldAlert,
   SlidersHorizontal,
   TrendingDown,
@@ -24,8 +26,10 @@ interface OverviewDecisionCockpitProps {
   lang: "fa" | "en";
   riskSettings: RiskCalcSettings;
   onUpdateRiskSettings: (next: RiskCalcSettings) => void;
-  onNavigateBot: (tab: "overview" | "arena" | "fvg" | "mirza" | "aat") => void;
+  onNavigateBot: (tab: "overview" | "arena" | "fvg" | "mirza" | "aat" | "research") => void;
   onOpenDeepDive?: (section: "decision" | "bots" | "mtf" | "quant") => void;
+  onQuickPaperEntry?: () => void;
+  hasActivePaperTrade?: boolean;
 }
 
 function fmtPrice(v: number, symbol: string): string {
@@ -45,10 +49,13 @@ export const OverviewDecisionCockpit: React.FC<OverviewDecisionCockpitProps> = (
   onUpdateRiskSettings,
   onNavigateBot,
   onOpenDeepDive,
+  onQuickPaperEntry,
+  hasActivePaperTrade = false,
 }) => {
   const isFa = lang === "fa";
   const [copied, setCopied] = useState(false);
   const [showRiskEditor, setShowRiskEditor] = useState(false);
+  const guard = consensus.quantGuard;
 
   const isBuy = consensus.action === "BUY";
   const isSell = consensus.action === "SELL";
@@ -316,9 +323,9 @@ export const OverviewDecisionCockpit: React.FC<OverviewDecisionCockpitProps> = (
               type="button"
               onClick={() => void handleCopyPlan()}
               data-testid="cockpit-copy-plan-btn"
-              className="inline-flex items-center justify-center gap-1.5 rounded-md bg-rm-accent px-3 sm:px-3.5 min-h-[38px] text-xs font-semibold text-rm-accent-contrast hover:bg-rm-accent-hover whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 rounded-md border border-rm-border bg-rm-canvas px-2.5 sm:px-3 min-h-[38px] text-xs font-medium text-rm-ink hover:border-rm-accent/60 whitespace-nowrap shrink-0 transition-colors"
             >
-              {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              {copied ? <Check className="h-3.5 w-3.5 text-rm-jade" /> : <Copy className="h-3.5 w-3.5" />}
               <span>
                 {copied
                   ? isFa
@@ -326,9 +333,40 @@ export const OverviewDecisionCockpit: React.FC<OverviewDecisionCockpitProps> = (
                     : "Copied"
                   : isFa
                     ? "کپی پلن"
-                    : "Copy Plan"}
+                    : "Copy"}
               </span>
             </button>
+
+            {plan && onQuickPaperEntry && (
+              <button
+                type="button"
+                onClick={onQuickPaperEntry}
+                disabled={hasActivePaperTrade}
+                data-testid="cockpit-quick-entry-btn"
+                className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 sm:px-3.5 min-h-[38px] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  hasActivePaperTrade
+                    ? "border border-rm-jade/40 bg-rm-jade/12 text-rm-jade cursor-default"
+                    : isBuy
+                      ? "bg-rm-jade text-rm-accent-contrast hover:opacity-90"
+                      : "bg-rm-crimson text-white hover:opacity-90"
+                }`}
+              >
+                {hasActivePaperTrade ? (
+                  <Check className="h-3.5 w-3.5" />
+                ) : (
+                  <PlayCircle className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {hasActivePaperTrade
+                    ? isFa
+                      ? "ثبت‌شده"
+                      : "Tracked"
+                    : isFa
+                      ? "ورود آزمایشی"
+                      : "Paper Entry"}
+                </span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -381,6 +419,33 @@ export const OverviewDecisionCockpit: React.FC<OverviewDecisionCockpitProps> = (
               );
             })}
           </div>
+        </div>
+      )}
+
+      {/* Auto-Trimmed Quant Risk Guard Banner (shown only when elevated risk actually trims size) */}
+      {guard.trimmed && (
+        <div
+          data-testid="cockpit-quant-risk-alert"
+          className="border-t border-rm-amber/35 bg-rm-amber/10 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div className="flex items-start sm:items-center gap-2 min-w-0">
+            <AlertTriangle className="h-3.5 w-3.5 text-rm-amber-ink shrink-0 mt-0.5 sm:mt-0" />
+            <span className="text-rm-ink leading-snug">
+              <strong className="font-mono tabular-nums text-rm-amber-ink">
+                {isFa
+                  ? `کاهش خودکار حجم -${guard.trimPct}٪ (${guard.baseRiskPct.toFixed(1)}٪ → ${guard.effectiveRiskPct.toFixed(2)}٪): `
+                  : `Size auto-trimmed -${guard.trimPct}% (${guard.baseRiskPct.toFixed(1)}% → ${guard.effectiveRiskPct.toFixed(2)}%): `}
+              </strong>
+              {isFa ? guard.alertsFa[0] : guard.alertsEn[0]}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigateBot("research")}
+            className="text-[11px] font-medium text-rm-amber-ink hover:underline whitespace-nowrap shrink-0"
+          >
+            {isFa ? "آزمایشگاه کوانت ←" : "Quant Lab →"}
+          </button>
         </div>
       )}
 
@@ -449,14 +514,19 @@ export const OverviewDecisionCockpit: React.FC<OverviewDecisionCockpitProps> = (
             <div className="px-3 sm:px-5 py-2.5 sm:py-3 space-y-0.5 min-w-0">
               <div className="text-[10.5px] sm:text-[11px] font-sans text-rm-muted flex items-center justify-between gap-1.5">
                 <span className="truncate">{isFa ? "حجم پیشنهادی" : "Size"}</span>
-                <span className="text-[10px] font-mono text-rm-accent shrink-0">
-                  {(plan.positionRisk?.riskPct ?? plan.recommendedRiskPct).toFixed(1)}%
+                <span
+                  className={`text-[10px] font-mono shrink-0 ${
+                    guard.trimmed ? "text-rm-amber-ink font-semibold" : "text-rm-accent"
+                  }`}
+                >
+                  {(plan.positionRisk?.riskPct ?? plan.recommendedRiskPct).toFixed(2)}%
+                  {guard.trimmed ? ` (-${guard.trimPct}%)` : ""}
                 </span>
               </div>
               <div className="text-sm sm:text-lg font-bold text-rm-accent truncate">
                 {plan.positionRisk
                   ? `${plan.positionRisk.lotSize.toFixed(2)} ${plan.positionRisk.unitLabel}`
-                  : `${plan.recommendedRiskPct.toFixed(1)}% risk`}
+                  : `${plan.recommendedRiskPct.toFixed(2)}% risk`}
               </div>
               <div className="text-[10px] sm:text-[11px] text-rm-subtle truncate">
                 {plan.positionRisk
@@ -466,29 +536,80 @@ export const OverviewDecisionCockpit: React.FC<OverviewDecisionCockpitProps> = (
             </div>
           </div>
 
-          <div className="border-t border-rm-border/70 bg-rm-canvas/40 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-1.5 text-[11px] sm:text-[11.5px] text-rm-muted">
+          <div className="border-t border-rm-border/70 bg-rm-canvas/40 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-[11.5px] text-rm-muted">
             <span className="leading-snug">{isFa ? consensus.invalidationFa : consensus.invalidationEn}</span>
-            <span className="font-mono tabular-nums text-[10.5px] text-rm-subtle shrink-0">
-              {isFa
-                ? `چک‌لیست: ${consensus.checklistDoneCount}/${consensus.checklistTotalCount}`
-                : `Checklist: ${consensus.checklistDoneCount}/${consensus.checklistTotalCount}`}
-            </span>
+            <div
+              dir="ltr"
+              className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-mono tabular-nums text-[10.5px] text-rm-subtle shrink-0"
+            >
+              {guard.alphaAvailable && (
+                <span>
+                  Alpha{" "}
+                  <strong
+                    className={
+                      guard.alphaBias === "BULLISH"
+                        ? "text-rm-jade"
+                        : guard.alphaBias === "BEARISH"
+                          ? "text-rm-crimson"
+                          : "text-rm-body"
+                    }
+                  >
+                    {guard.alphaScore > 0 ? "+" : ""}
+                    {guard.alphaScore}
+                  </strong>
+                </span>
+              )}
+              {guard.correlationState !== "UNKNOWN" && (
+                <span>
+                  · Corr{" "}
+                  <strong
+                    className={
+                      guard.correlationState === "FUSED" ? "text-rm-crimson" : "text-rm-jade"
+                    }
+                  >
+                    {guard.correlationState}
+                  </strong>
+                </span>
+              )}
+              {guard.ercWeightPct !== null && (
+                <span>· ERC {guard.ercWeightPct.toFixed(0)}%</span>
+              )}
+              {guard.dsrPct !== null && (
+                <span>· DSR {guard.dsrPct}%</span>
+              )}
+              <span>
+                · {consensus.checklistDoneCount}/{consensus.checklistTotalCount}
+              </span>
+            </div>
           </div>
         </div>
       ) : (
         <div className="border-t border-rm-border bg-rm-canvas/40 px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-rm-body">
           <span className="leading-snug">{isFa ? consensus.invalidationFa : consensus.invalidationEn}</span>
-          <span className="font-mono tabular-nums text-[11px] text-rm-muted shrink-0">
-            {isFa
-              ? `ریسک پیشنهادی: ۰٪`
-              : "Suggested risk: 0%"}
-          </span>
+          <div
+            dir="ltr"
+            className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-mono tabular-nums text-[10.5px] text-rm-muted shrink-0"
+          >
+            {guard.alphaAvailable && (
+              <span>
+                Alpha {guard.alphaScore > 0 ? "+" : ""}
+                {guard.alphaScore}
+              </span>
+            )}
+            {guard.correlationState !== "UNKNOWN" && (
+              <span className={guard.correlationState === "FUSED" ? "text-rm-crimson" : "text-rm-jade"}>
+                · {guard.correlationState}
+              </span>
+            )}
+            {guard.ercWeightPct !== null && <span>· ERC {guard.ercWeightPct.toFixed(0)}%</span>}
+            <span>· {isFa ? "ریسک: ۰٪" : "Risk: 0%"}</span>
+          </div>
         </div>
       )}
 
-      {/* ZONE 3: 5-Bot Live Vote Strip (Click any bot to jump directly to its desk) */}
+      {/* ZONE 3: 6-Engine Live Vote Strip (5 Bots + Alpha Zoo — click any tile to inspect) */}
       <div className="border-t border-rm-border">
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y lg:divide-y-0 divide-x divide-rm-border">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y lg:divide-y-0 divide-x divide-rm-border">
           {consensus.votes.map(renderVoteCell)}
         </div>
       </div>
