@@ -9,7 +9,6 @@ import {
   Info,
   Languages,
   ChevronDown,
-  ChevronUp,
   LogOut,
   SlidersHorizontal,
   X,
@@ -119,11 +118,25 @@ import { usePwaUpdate } from "./lib/usePwaUpdate";
 import {
   OfflineIndicator,
   PwaHeaderUpdateButton,
+  PwaMobileInstallBanner,
   PwaSidebarActions,
   PwaUpdateBanner,
 } from "./components/PwaControls";
 import { OverviewDecisionCockpit } from "./components/OverviewDecisionCockpit";
 import { MobileBottomNav } from "./components/MobileBottomNav";
+import { OverviewDeepDiveSection, type OverviewDeepTab } from "./components/OverviewDeepDiveSection";
+import {
+  cycleWatchlistSymbol,
+  formatCachedAgeLabel,
+  loadOfflineSnapshotCache,
+  saveOfflineSnapshotCache,
+  startSmoothViewTransition,
+  syncAppBadge,
+  triggerHaptic,
+  useMobileNetworkProfile,
+  usePullToRefresh,
+  useScreenWakeLock,
+} from "./lib/mobileExperience";
 import {
   resolveArenaProfileForSymbol,
   synthesizeUnifiedBotConsensus,
@@ -155,8 +168,6 @@ import type {
   WorkspaceTab,
 } from "./quant/types";
 import { CandlestickChart } from "./components/CandlestickChart";
-import { AlertCardList } from "./components/AlertCardList";
-import { ConfluenceVerdictPanel } from "./components/ConfluenceVerdictPanel";
 import {
   NotificationCenter,
   playAlertTone,
@@ -168,13 +179,7 @@ import {
   saveAudioAlertConfig,
   type AudioAlertConfig,
 } from "./lib/audioAlerts";
-import { ExecutiveDecisionBanner } from "./components/ExecutiveDecisionBanner";
-import { MtfAlignmentStrip } from "./components/MtfAlignmentStrip";
-import { WatchlistRadarStrip } from "./components/WatchlistRadarStrip";
-import { MultiAssetQuantPanel } from "./components/MultiAssetQuantPanel";
 import type { MirzaBotLiveSummary } from "./components/MirzaBotView";
-import { UnifiedBotStatusStrip } from "./components/UnifiedBotStatusStrip";
-import { AdvancedTechDrawer } from "./components/AdvancedTechDrawer";
 import type { AdminSectionId } from "./components/AdminControlCenter";
 import { fetchPublicSiteRuntimeConfig } from "./lib/adminApi";
 import type { ManagedSiteModuleKey, PublicSiteRuntimeConfig } from "./lib/adminTypes";
@@ -230,6 +235,18 @@ const CrossBotAnalyticsPanel = lazy(() =>
 );
 const AdminControlCenter = lazy(() =>
   import("./components/AdminControlCenter").then((m) => ({ default: m.AdminControlCenter }))
+);
+const AdvancedTechDrawer = lazy(() =>
+  import("./components/AdvancedTechDrawer").then((m) => ({ default: m.AdvancedTechDrawer }))
+);
+const MobileQuickMarketSheet = lazy(() =>
+  import("./components/MobileQuickMarketSheet").then((m) => ({ default: m.MobileQuickMarketSheet }))
+);
+const MobileQuickTradeSheet = lazy(() =>
+  import("./components/MobileQuickTradeSheet").then((m) => ({ default: m.MobileQuickTradeSheet }))
+);
+const MobileWorkspaceSheet = lazy(() =>
+  import("./components/MobileWorkspaceSheet").then((m) => ({ default: m.MobileWorkspaceSheet }))
 );
 import { fetchAatStatus } from "./lib/aatApi";
 import type { AatStatusPayload } from "./aat/types";
@@ -504,15 +521,25 @@ export const App: React.FC = () => {
   const watchlistAbortRef = useRef<AbortController | null>(null);
 
   // Overview deep-dive tab state (10-second cockpit + chart above fold; details strictly on demand)
-  const [overviewDeepTab, setOverviewDeepTab] = useState<
-    "closed" | "decision" | "bots" | "mtf" | "quant"
-  >("closed");
+  const [overviewDeepTab, setOverviewDeepTab] = useState<OverviewDeepTab>("closed");
   const [showAltScenarios, setShowAltScenarios] = useState(false);
 
   // User-friendly UI mode (Simple by default + Advanced full tools + Slide-over Technical Drawer)
   const [uiMode, setUiMode] = useState<UiMode>(() => loadInitialUiMode());
   const [isTechDrawerOpen, setIsTechDrawerOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [mobileMarketSheetOpen, setMobileMarketSheetOpen] = useState(false);
+  const [mobileTradeSheetOpen, setMobileTradeSheetOpen] = useState(false);
+  const [offlineCachedAtUtc, setOfflineCachedAtUtc] = useState<string | null>(null);
+  const tickerSwipeRef = useRef<{ x: number; y: number } | null>(null);
+  const wakeLock = useScreenWakeLock();
+  const networkProfile = useMobileNetworkProfile();
+
+  const selectTabSmoothly = useCallback((nextTab: WorkspaceTab) => {
+    startSmoothViewTransition(() => {
+      setActiveTab(nextTab);
+    });
+  }, []);
   const [welcomeDismissed, setWelcomeDismissed] = useState<boolean>(() => loadWelcomeDismissed());
   const [cachedAatStatus, setCachedAatStatus] = useState<AatStatusPayload | null>(null);
   const [aatDeskRequestNonce, setAatDeskRequestNonce] = useState(0);
@@ -767,7 +794,6 @@ export const App: React.FC = () => {
   const prefsHydratedRef = useRef<boolean>(false);
   const syncedJournalSigsRef = useRef<Map<string, string>>(new Map());
   const syncedPaperSigsRef = useRef<Map<string, string>>(new Map());
-  const drawingsSaveTimerRef = useRef<number | null>(null);
 
   // Notification & Smart Filter state
   const [notificationsEnabled, setNotificationsEnabled] = useState(true);
@@ -1113,15 +1139,47 @@ export const App: React.FC = () => {
         return;
       }
       setSnapshot(next);
+      setOfflineCachedAtUtc(null);
+      saveOfflineSnapshotCache(next);
       setRlMemory(loadRlMemory(targetSymbol));
       setHighlightedAlertId(null);
       setHighlightedAuditRow(null);
+    } catch {
+      // Offline or transient network error: surface last locally cached real snapshot if available
+      if (reqId === scanReqIdRef.current && selectedSymbolRef.current === targetSymbol) {
+        const cached = loadOfflineSnapshotCache(targetSymbol, selectedTimeframe);
+        if (cached) {
+          setSnapshot(cached.snapshot);
+          setOfflineCachedAtUtc(cached.savedAtUtc);
+        }
+      }
     } finally {
       if (reqId === scanReqIdRef.current) {
         setScanning(false);
       }
     }
   }, [selectedSymbol, selectedTimeframe, config.primaryVenue, dataMode]);
+
+  // Instant offline/weak-signal hydration on symbol or timeframe switch before live scan finishes
+  useEffect(() => {
+    const cached = loadOfflineSnapshotCache(selectedSymbol, selectedTimeframe);
+    if (cached) {
+      setSnapshot((prev) => {
+        if (prev && prev.symbol === selectedSymbol && prev.timeframe === selectedTimeframe) {
+          return prev;
+        }
+        setOfflineCachedAtUtc(cached.savedAtUtc);
+        return cached.snapshot;
+      });
+    }
+  }, [selectedSymbol, selectedTimeframe]);
+
+  // Sync PWA App Badge with unread app updates and active open paper trades
+  useEffect(() => {
+    const openPaperCount = paperTrades.filter((t) => t.status === "OPEN").length;
+    const badgeTotal = (pwaUpdate.updateAvailable ? 1 : 0) + openPaperCount;
+    void syncAppBadge(badgeTotal);
+  }, [pwaUpdate.updateAvailable, paperTrades]);
 
   // Refresh Dual-Stage Auth Session from HttpOnly cookie
   const refreshAuthSession = useCallback(async () => {
@@ -1255,7 +1313,13 @@ export const App: React.FC = () => {
   // Exit Confirmation Warning + Save on Exit
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (authUser && hasPendingSyncChanges(authUser.userId)) {
+      const userAct = (
+        typeof navigator !== "undefined"
+          ? (navigator as Navigator & { userActivation?: { hasBeenActive?: boolean } }).userActivation
+          : undefined
+      );
+      const hasGesture = !userAct || Boolean(userAct.hasBeenActive);
+      if (authUser && hasGesture && hasPendingSyncChanges(authUser.userId)) {
         e.preventDefault();
         e.returnValue = "";
         return "";
@@ -1715,6 +1779,25 @@ export const App: React.FC = () => {
     };
   }, [isAuthenticated, runWatchlistScan]);
 
+  const handleFullMobileRefresh = useCallback(async () => {
+    await Promise.allSettled([
+      runScan(),
+      loadMacro(),
+      loadSiblingMtfBars(),
+      runWatchlistScan(),
+    ]);
+  }, [runScan, loadMacro, loadSiblingMtfBars, runWatchlistScan]);
+
+  const pullToRefresh = usePullToRefresh(
+    handleFullMobileRefresh,
+    !isAuthenticated ||
+      mobileNavOpen ||
+      mobileMarketSheetOpen ||
+      mobileTradeSheetOpen ||
+      showSettings ||
+      isTechDrawerOpen
+  );
+
   // Keep the active symbol's radar card instantly aligned with the main snapshot
   useEffect(() => {
     if (!snapshot) return;
@@ -1730,15 +1813,30 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     if (!isAuthenticated || paused) return;
-    const ms = Math.max(60_000, config.scanIntervalSec * 1000);
+    const baseMs = Math.max(60_000, config.scanIntervalSec * 1000);
+    // Automatically back off polling when mobile Data Saver / 2G connection is active
+    const ms = networkProfile.isConstrained ? baseMs * 2 : baseMs;
     const id = window.setInterval(() => {
+      // Skip background network polling when tab/PWA is hidden to save mobile battery & data
+      if (typeof document !== "undefined" && document.hidden) return;
       void runScan();
       void loadMacro();
       void loadSiblingMtfBars();
-      void runWatchlistScan();
+      if (!networkProfile.isConstrained) {
+        void runWatchlistScan();
+      }
     }, ms);
     return () => window.clearInterval(id);
-  }, [paused, config.scanIntervalSec, runScan, loadMacro, loadSiblingMtfBars, runWatchlistScan]);
+  }, [
+    isAuthenticated,
+    paused,
+    config.scanIntervalSec,
+    networkProfile.isConstrained,
+    runScan,
+    loadMacro,
+    loadSiblingMtfBars,
+    runWatchlistScan,
+  ]);
 
   // Compute 4H / 1H / 15M Multi-Timeframe Alignment dynamically
   const mtfAlignment = useMemo(() => {
@@ -2476,7 +2574,7 @@ export const App: React.FC = () => {
   return (
     <div
       dir={isFa ? "rtl" : "ltr"}
-      className="min-h-screen bg-rm-canvas text-rm-ink flex"
+      className="min-h-dvh bg-rm-canvas text-rm-ink flex"
     >
       {/* Fixed Compact Desktop Sidebar (Right in RTL Persian, Left in LTR English) */}
       <aside
@@ -2486,38 +2584,21 @@ export const App: React.FC = () => {
         {renderSidebarContent()}
       </aside>
 
-      {/* Mobile Slide-Over Sidebar Drawer */}
-      {mobileNavOpen && (
-        <div
-          className="fixed inset-0 z-50 flex lg:hidden"
-          role="dialog"
-          aria-modal="true"
-          aria-label={isFa ? "منوی اصلی رادار مارکت" : "Radar Market navigation"}
-        >
-          <aside className="relative flex h-full w-[260px] flex-col justify-between border-e border-rm-border bg-rm-sidebar shadow-2xl z-10">
-            {renderSidebarContent()}
-          </aside>
-          <button
-            type="button"
-            onClick={() => setMobileNavOpen(false)}
-            aria-label={isFa ? "بستن منو" : "Close menu"}
-            className="flex-1 bg-black/65 backdrop-blur-[1px]"
-          />
-        </div>
-      )}
-
       {/* Main Column */}
-      <div className="flex-1 min-w-0 flex flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom,0px))] lg:pb-0">
+      <div className="flex-1 min-w-0 flex flex-col pb-[calc(3.85rem+env(safe-area-inset-bottom,0px))] lg:pb-0">
         {/* Slim Single-Row Workspace Header (48px mobile / 56px desktop — keeps sticky height <15%) */}
-        <header className="sticky top-0 z-20 border-b border-rm-border bg-rm-header/95 backdrop-blur-md">
+        <header className="sticky top-0 z-20 border-b border-rm-border bg-rm-header/95 backdrop-blur-md pt-safe">
           <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-2 sm:gap-3 px-3 sm:px-6 h-12 sm:h-14">
             <div className="flex items-center gap-2 sm:gap-3 min-w-0">
               <button
                 type="button"
-                onClick={() => setMobileNavOpen(true)}
+                onClick={() => {
+                  triggerHaptic("tap");
+                  setMobileNavOpen(true);
+                }}
                 data-testid="mobile-menu-btn"
                 aria-label={isFa ? "باز کردن منو" : "Open menu"}
-                className="lg:hidden inline-flex items-center justify-center min-h-[36px] min-w-[36px] rounded-md border border-rm-border bg-rm-surface text-rm-ink hover:border-rm-accent/60 shrink-0"
+                className="lg:hidden inline-flex items-center justify-center min-h-[40px] min-w-[40px] rounded-lg border border-rm-border bg-rm-surface text-rm-ink hover:border-rm-accent/60 active:scale-95 transition-transform shrink-0"
               >
                 <Menu className="h-4 w-4" />
               </button>
@@ -2570,7 +2651,7 @@ export const App: React.FC = () => {
                       ? "تغییر بین داده زنده بازار و داده آزمایشی"
                       : "Switch between Live feed and Demo data"
                   }
-                  className={`inline-flex items-center gap-1 rounded-md border border-rm-border bg-rm-surface px-2 sm:px-2.5 min-h-[34px] text-[11px] sm:text-xs whitespace-nowrap shrink-0 transition-colors ${
+                  className={`inline-flex items-center gap-1 rounded-md border border-rm-border bg-rm-surface px-2 sm:px-2.5 min-h-[38px] sm:min-h-[34px] text-[11px] sm:text-xs whitespace-nowrap shrink-0 transition-colors ${
                     snapshot?.dataSource === "live"
                       ? "text-rm-jade hover:border-rm-jade/50"
                       : "text-rm-amber hover:border-rm-amber/50"
@@ -2630,7 +2711,7 @@ export const App: React.FC = () => {
                 disabled={scanning}
                 data-testid="scan-now-btn"
                 aria-label={isFa ? "به‌روزرسانی بازار" : "Refresh market"}
-                className="inline-flex items-center justify-center gap-1.5 rounded-md bg-rm-accent px-2.5 sm:px-4 min-h-[36px] text-xs font-semibold text-rm-accent-contrast whitespace-nowrap shrink-0 hover:bg-rm-accent-hover disabled:opacity-60 transition-colors"
+                className="inline-flex items-center justify-center gap-1.5 rounded-md bg-rm-accent px-2.5 sm:px-4 min-h-[38px] min-w-[38px] sm:min-h-[36px] text-xs font-semibold text-rm-accent-contrast whitespace-nowrap shrink-0 hover:bg-rm-accent-hover disabled:opacity-60 transition-colors"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} />
                 <span className="hidden sm:inline">
@@ -2649,6 +2730,60 @@ export const App: React.FC = () => {
 
         {/* Main Content */}
         <main className="mx-auto w-full max-w-[1440px] flex-1 px-2.5 sm:px-5 lg:px-6 py-2.5 sm:py-4 space-y-2.5 sm:space-y-4">
+          {/* Mobile Pull-to-Refresh Smooth Visual Indicator */}
+          {(pullToRefresh.pullDistance > 8 || pullToRefresh.refreshing) && (
+            <div
+              className="lg:hidden flex items-center justify-center overflow-hidden transition-all"
+              style={{ height: `${Math.max(36, pullToRefresh.pullDistance)}px` }}
+              aria-live="polite"
+            >
+              <div className="inline-flex items-center gap-2 rounded-full border border-rm-border bg-rm-surface px-3.5 py-1.5 text-xs text-rm-body shadow-sm">
+                <RefreshCw
+                  className={`h-3.5 w-3.5 text-rm-accent ${
+                    pullToRefresh.refreshing ? "animate-spin" : ""
+                  }`}
+                />
+                <span>
+                  {pullToRefresh.refreshing
+                    ? isFa
+                      ? "در حال به‌روزرسانی بازار..."
+                      : "Refreshing live market..."
+                    : pullToRefresh.ready
+                      ? isFa
+                        ? "رها کنید برای به‌روزرسانی"
+                        : "Release to refresh"
+                      : isFa
+                        ? "بکشید پایین برای به‌روزرسانی"
+                        : "Pull down to refresh"}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Offline Cached Snapshot Timestamp Strip */}
+          {offlineCachedAtUtc && (
+            <div
+              data-testid="offline-cached-snapshot-strip"
+              className="flex items-center justify-between gap-2 rounded-lg border border-rm-amber/40 bg-rm-amber/10 px-3 py-1.5 text-[11.5px] text-rm-amber"
+            >
+              <span>
+                {isFa
+                  ? `نمایش آخرین تحلیل ذخیره‌شده (${formatCachedAgeLabel(offlineCachedAtUtc, "fa")})`
+                  : `Showing saved offline snapshot (${formatCachedAgeLabel(offlineCachedAtUtc, "en")})`}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleFullMobileRefresh()}
+                className="font-semibold underline whitespace-nowrap"
+              >
+                {isFa ? "تلاش مجدد" : "Retry"}
+              </button>
+            </div>
+          )}
+
+          {/* Dismissible Mobile PWA Install Strip */}
+          <PwaMobileInstallBanner lang={lang} />
+
           {/* New Web App / PWA Version Available Banner */}
           <PwaUpdateBanner update={pwaUpdate} lang={lang} />
 
@@ -2780,9 +2915,98 @@ export const App: React.FC = () => {
           <section
             aria-label={isFa ? "انتخاب نماد، تایم‌فریم و وضعیت لحظه‌ای" : "Symbol selector and live price summary"}
             data-testid="persistent-price-header"
-            className="rounded-lg border border-rm-border bg-rm-surface px-2.5 sm:px-4 py-2 sm:py-2.5 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 sm:gap-3"
+            className="rounded-xl sm:rounded-lg border border-rm-border bg-rm-surface px-2.5 sm:px-4 py-1.5 sm:py-2.5 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 sm:gap-3"
           >
-            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 overflow-x-auto no-scrollbar">
+            {/* Compact Mobile 1-Tap Market & Timeframe Trigger (Tap for Sheet · Horizontal Swipe Cycles Symbols) */}
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic("tap");
+                setMobileMarketSheetOpen(true);
+              }}
+              onTouchStart={(e) => {
+                if (e.touches.length === 1) {
+                  tickerSwipeRef.current = {
+                    x: e.touches[0].clientX,
+                    y: e.touches[0].clientY,
+                  };
+                }
+              }}
+              onTouchEnd={(e) => {
+                const start = tickerSwipeRef.current;
+                tickerSwipeRef.current = null;
+                if (!start || e.changedTouches.length !== 1) return;
+                const dx = e.changedTouches[0].clientX - start.x;
+                const dy = Math.abs(e.changedTouches[0].clientY - start.y);
+                if (Math.abs(dx) >= 48 && Math.abs(dx) > dy * 1.4) {
+                  e.preventDefault();
+                  const dir: 1 | -1 = dx < 0 ? 1 : -1;
+                  const nextSym = cycleWatchlistSymbol(
+                    config.symbols,
+                    selectedSymbol,
+                    dir
+                  );
+                  if (nextSym !== selectedSymbol) {
+                    triggerHaptic("tap");
+                    setSelectedSymbol(nextSym);
+                  }
+                }
+              }}
+              data-testid="mobile-market-sheet-trigger"
+              className="sm:hidden w-full min-h-[46px] flex items-center justify-between gap-2 text-start active:opacity-80 transition-opacity"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  dir="ltr"
+                  className="inline-flex items-center gap-1 rounded-lg border border-rm-accent/45 bg-rm-accent/12 px-2.5 py-1 font-mono text-xs font-bold text-rm-accent shrink-0"
+                >
+                  <span>{selectedSymbol}</span>
+                  <span className="opacity-60">·</span>
+                  <span className="uppercase">{selectedTimeframe}</span>
+                  <ChevronDown className="h-3.5 w-3.5 ms-0.5" />
+                </span>
+                {snapshot && (
+                  <span
+                    className={`text-[11px] font-medium truncate ${
+                      regimeInfo.tone === "bull"
+                        ? "text-rm-jade"
+                        : regimeInfo.tone === "bear"
+                          ? "text-rm-crimson"
+                          : regimeInfo.tone === "warn"
+                            ? "text-rm-amber"
+                            : "text-rm-muted"
+                    }`}
+                  >
+                    {regimeInfo.text}
+                  </span>
+                )}
+              </div>
+
+              {snapshot && latestBar && (
+                <div dir="ltr" className="flex items-baseline gap-1.5 shrink-0">
+                  <span className="text-sm font-semibold font-mono tabular-nums text-rm-ink">
+                    {classifyAssetClass(snapshot.symbol) === "FOREX" ? "" : "$"}
+                    {latestBar.close.toLocaleString("en-US", {
+                      minimumFractionDigits:
+                        latestBar.close >= 1000 ? 2 : latestBar.close >= 10 ? 3 : 5,
+                      maximumFractionDigits:
+                        latestBar.close >= 1000 ? 2 : latestBar.close >= 10 ? 3 : 5,
+                    })}
+                  </span>
+                  <span
+                    className={`text-[11px] font-mono tabular-nums font-semibold ${
+                      pctChange >= 0 ? "text-rm-jade" : "text-rm-crimson"
+                    }`}
+                  >
+                    {pctChange >= 0 ? "+" : ""}
+                    {pctChange.toFixed(2)}%
+                  </span>
+                </div>
+              )}
+            </button>
+
+            {/* Desktop & Tablet Inline Watchlist + Timeframe Strip */}
+            <div className="hidden sm:flex items-center gap-2.5 min-w-0 overflow-x-auto no-scrollbar">
               <div dir="ltr" className="flex items-center gap-1 shrink-0" role="group" aria-label="Watchlist symbols">
                 {config.symbols.map((sym) => {
                   const isGold = sym === "XAUUSD" || sym.startsWith("PAXG") || sym.startsWith("XAUT");
@@ -2828,10 +3052,10 @@ export const App: React.FC = () => {
             </div>
 
             {snapshot && latestBar && (
-              <div className="flex items-baseline justify-between sm:justify-end gap-x-2.5 gap-y-1 border-t border-rm-border/60 pt-1.5 sm:border-t-0 sm:pt-0">
+              <div className="hidden sm:flex items-baseline justify-end gap-x-2.5 gap-y-1">
                 <div className="flex items-baseline gap-2">
                   <span className="text-xs text-rm-muted hidden md:inline">{symbolLabel}</span>
-                  <span dir="ltr" className="text-sm sm:text-lg font-semibold font-mono tabular-nums text-rm-ink">
+                  <span dir="ltr" className="text-lg font-semibold font-mono tabular-nums text-rm-ink">
                     {classifyAssetClass(snapshot.symbol) === "FOREX" ? "" : "$"}
                     {latestBar.close.toLocaleString("en-US", {
                       minimumFractionDigits:
@@ -2851,10 +3075,10 @@ export const App: React.FC = () => {
                   </span>
                 </div>
 
-                <span className="hidden sm:inline text-rm-border-strong" aria-hidden="true">·</span>
+                <span className="text-rm-border-strong" aria-hidden="true">·</span>
 
                 <span
-                  className={`text-[11.5px] sm:text-xs font-medium truncate ${
+                  className={`text-xs font-medium truncate ${
                     regimeInfo.tone === "bull"
                       ? "text-rm-jade"
                       : regimeInfo.tone === "bear"
@@ -3186,37 +3410,14 @@ export const App: React.FC = () => {
             });
           };
 
-          const deepTabs: Array<{
-            id: "decision" | "bots" | "mtf" | "quant";
-            labelFa: string;
-            labelEn: string;
-            meta: string;
-          }> = [
-            {
-              id: "decision",
-              labelFa: "تحلیل تصمیم و معاملات آزمایشی",
-              labelEn: "Decision & Paper Trades",
-              meta: `${paperTrades.length}`,
-            },
-            {
-              id: "bots",
-              labelFa: "وضعیت ربات‌ها و واچ‌لیست",
-              labelEn: "Bots & Watchlist",
-              meta: `${config.symbols.length}`,
-            },
-            {
-              id: "mtf",
-              labelFa: "مولتی‌تایم‌فریم و چک‌لیست ستاپ",
-              labelEn: "MTF & 3-Step Setup",
-              meta: `${lgOverview.confluenceScore}/3`,
-            },
-            {
-              id: "quant",
-              labelFa: "همگرایی ۴ رکن و کوانت",
-              labelEn: "Confluence & Quant",
-              meta: confluence ? `${confluence.score}/100` : "—",
-            },
-          ];
+          const handlePaperEntryTrigger = () => {
+            if (typeof window !== "undefined" && window.innerWidth < 1024) {
+              triggerHaptic("tap");
+              setMobileTradeSheetOpen(true);
+              return;
+            }
+            handleQuickPaperEntry();
+          };
 
           return (
             <div data-testid="workspace-overview" className="space-y-2.5 sm:space-y-4">
@@ -3226,11 +3427,27 @@ export const App: React.FC = () => {
                 lang={lang}
                 riskSettings={riskSettings}
                 onUpdateRiskSettings={setRiskSettings}
-                onNavigateBot={(tab) => setActiveTab(tab)}
+                onNavigateBot={(tab) => selectTabSmoothly(tab)}
                 onOpenDeepDive={(section) => setOverviewDeepTab(section)}
-                onQuickPaperEntry={handleQuickPaperEntry}
+                onQuickPaperEntry={handlePaperEntryTrigger}
                 hasActivePaperTrade={hasActivePaperTrade}
               />
+
+              {/* Mobile Slide-to-Confirm Quick Trade Ticket Bottom Sheet (lazy-loaded on open) */}
+              {mobileTradeSheetOpen && (
+                <Suspense fallback={null}>
+                  <MobileQuickTradeSheet
+                    open={mobileTradeSheetOpen}
+                    onClose={() => setMobileTradeSheetOpen(false)}
+                    consensus={unifiedConsensus}
+                    riskSettings={riskSettings}
+                    onUpdateRiskSettings={setRiskSettings}
+                    hasActivePaperTrade={hasActivePaperTrade}
+                    onConfirmPaperEntry={handleQuickPaperEntry}
+                    lang={lang}
+                  />
+                </Suspense>
+              )}
 
               {/* ZONE 2: Dominant Large Candlestick Chart with Entry / SL / TP1 / TP2 + One-Click Paper Entry */}
               <div dir="ltr">
@@ -3239,7 +3456,7 @@ export const App: React.FC = () => {
                   unifiedVerdict={confluence}
                   tradeLevels={chartTradeLevels}
                   tradePlanMeta={chartTradePlanMeta}
-                  onQuickPaperEntry={handleQuickPaperEntry}
+                  onQuickPaperEntry={handlePaperEntryTrigger}
                   hasActivePaperTrade={hasActivePaperTrade}
                   highlightedAlert={highlightedAlert}
                   onClearAlertHighlight={() => setHighlightedAlertId(null)}
@@ -3254,232 +3471,57 @@ export const App: React.FC = () => {
                 />
               </div>
 
-              {/* ZONE 3: Single On-Demand Deep Inspection Bar (Horizontal swipe on mobile, zero accordion clutter) */}
-              <section
-                data-testid="overview-deep-dive"
-                className="rounded-xl border border-rm-border bg-rm-surface overflow-hidden"
-              >
-                <div
-                  role="tablist"
-                  aria-label={isFa ? "جزئیات عمیق نمای کلی" : "Overview deep inspection"}
-                  className="flex items-center justify-between gap-2 px-2.5 sm:px-3 py-2 bg-rm-header/50"
-                >
-                  <div className="flex flex-nowrap sm:flex-wrap items-center gap-1 overflow-x-auto no-scrollbar min-w-0 flex-1">
-                    {deepTabs.map((tab) => {
-                      const active = overviewDeepTab === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          data-testid={`overview-deep-tab-${tab.id}`}
-                          onClick={() =>
-                            setOverviewDeepTab((prev) => (prev === tab.id ? "closed" : tab.id))
-                          }
-                          className={`inline-flex items-center gap-1.5 rounded-md px-2.5 sm:px-3 min-h-[34px] text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                            active
-                              ? "bg-rm-accent text-rm-accent-contrast font-semibold"
-                              : "text-rm-body hover:bg-rm-elevated hover:text-rm-ink"
-                          }`}
-                        >
-                          <span>{isFa ? tab.labelFa : tab.labelEn}</span>
-                          <span
-                            dir="ltr"
-                            className={`font-mono text-[10.5px] tabular-nums ${
-                              active ? "opacity-90" : "text-rm-subtle"
-                            }`}
-                          >
-                            {tab.meta}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {overviewDeepTab !== "closed" && (
-                    <button
-                      type="button"
-                      onClick={() => setOverviewDeepTab("closed")}
-                      className="inline-flex items-center gap-1 rounded-md px-2 min-h-[34px] text-[11px] font-medium text-rm-muted hover:bg-rm-elevated hover:text-rm-ink whitespace-nowrap shrink-0 transition-colors"
-                    >
-                      <span className="hidden sm:inline">{isFa ? "بستن جزئیات" : "Collapse"}</span>
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-
-                {overviewDeepTab === "decision" && (
-                  <div className="border-t border-rm-border p-4">
-                    <ExecutiveDecisionBanner
-                      snapshot={snapshot}
-                      confluence={confluence}
-                      macro={macro}
-                      lang={lang}
-                      riskSettings={riskSettings}
-                      onUpdateRiskSettings={setRiskSettings}
-                      paperTrades={paperTrades}
-                      paperSummary={paperSummary}
-                      onClosePaperTrade={handleClosePaperTrade}
-                      onClearClosedTrades={handleClearClosedTrades}
-                      crossRisk={resolvedMultiAssetQuant?.risk ?? null}
-                      arenaChampion={arenaChampionAdvisory}
-                      onOpenArena={() => setActiveTab("arena")}
-                      onInspectChampionPosition={handleInspectArenaTradeOnChart}
-                    />
-                  </div>
-                )}
-
-                {overviewDeepTab === "bots" && (
-                  <div className="border-t border-rm-border p-4 space-y-4">
-                    <UnifiedBotStatusStrip
-                      aatStatus={cachedAatStatus}
-                      arenaState={arenaState}
-                      fvgState={fvgState}
-                      mirzaSummary={mirzaSummary}
-                      lang={lang}
-                      onNavigate={(tab) => setActiveTab(tab)}
-                      onOpenAnalytics={() => setActiveTab("research")}
-                      onPauseFvgAll={handlePauseFvgAutoFromGuard}
-                    />
-                    <WatchlistRadarStrip
-                      symbols={config.symbols}
-                      rows={watchlistRows}
-                      selectedSymbol={selectedSymbol}
-                      timeframe={selectedTimeframe}
-                      scanning={watchlistScanning}
-                      lastScannedUtc={watchlistLastUtc}
-                      lang={lang}
-                      onSelectSymbol={(sym) => {
-                        setSelectedSymbol(sym);
-                        setHighlightedAlertId(null);
-                        setHighlightedAuditRow(null);
-                        setHighlightedArenaTrade(null);
-                      }}
-                      onRefresh={() => void runWatchlistScan()}
-                    />
-                  </div>
-                )}
-
-                {overviewDeepTab === "mtf" && (
-                  <div className="border-t border-rm-border p-4 space-y-4">
-                    {/* Transparent 3-Step Setup Checklist */}
-                    <div data-testid="overview-setup-checklist" className="space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="font-semibold text-rm-ink">
-                          {isFa
-                            ? "چک‌لیست ۳ مرحله‌ای ستاپ (گرب نقدینگی · BOS · FVG)"
-                            : "3-Step Trade Logic (Liquidity Grab · BOS · FVG)"}
-                        </span>
-                        <span className="font-mono tabular-nums text-[11px] text-rm-muted">
-                          {isFa
-                            ? `${lgOverview.confluenceScore} از ۳ شرط فعال`
-                            : `${lgOverview.confluenceScore}/3 steps aligned`}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-rm-border rounded-lg border border-rm-border bg-rm-canvas">
-                        {lgOverview.checklist.map((step) => (
-                          <div key={step.id} className="px-3.5 py-2.5 space-y-0.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-semibold text-rm-ink">
-                                {isFa ? step.titleFa : step.titleEn}
-                              </span>
-                              <span
-                                className={`text-xs font-mono font-bold ${
-                                  step.done ? "text-rm-jade" : "text-rm-subtle"
-                                }`}
-                              >
-                                {step.done ? (isFa ? "تایید" : "OK") : "—"}
-                              </span>
-                            </div>
-                            <div className="text-[11px] font-mono tabular-nums text-rm-muted truncate">
-                              {isFa ? step.detailFa : step.detailEn}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    <MtfAlignmentStrip
-                      alignment={mtfAlignment}
-                      loading={mtfLoading}
-                      lang={lang}
-                    />
-
-                    {primaryAlert && (
-                      <div dir="ltr">
-                        <AlertCardList
-                          alerts={[primaryAlert]}
-                          highlightedAlertId={highlightedAlert?.id ?? null}
-                          onSelectAlert={(a) => {
-                            setHighlightedAuditRow(null);
-                            setHighlightedAlertId((prev) => (prev === a.id ? null : a.id));
-                          }}
-                        />
-                      </div>
-                    )}
-
-                    {alternateAlerts.length > 0 && (
-                      <div className="border-t border-rm-border pt-3 space-y-2">
-                        <button
-                          type="button"
-                          data-testid="toggle-alt-scenarios-btn"
-                          onClick={() => setShowAltScenarios((v) => !v)}
-                          className="inline-flex items-center gap-1.5 text-xs font-medium text-rm-muted hover:text-rm-ink transition-colors"
-                        >
-                          <span>
-                            {isFa
-                              ? `سناریوهای جایگزین و خلاف‌روند (${alternateAlerts.length})`
-                              : `Alternate / Counter-Verdict Scenarios (${alternateAlerts.length})`}
-                          </span>
-                          {showAltScenarios ? (
-                            <ChevronUp className="h-3.5 w-3.5" />
-                          ) : (
-                            <ChevronDown className="h-3.5 w-3.5" />
-                          )}
-                        </button>
-                        {showAltScenarios && (
-                          <div dir="ltr" data-testid="alt-scenarios-content">
-                            <AlertCardList
-                              alerts={alternateAlerts}
-                              highlightedAlertId={highlightedAlert?.id ?? null}
-                              onSelectAlert={(a) => {
-                                setHighlightedAuditRow(null);
-                                setHighlightedAlertId((prev) => (prev === a.id ? null : a.id));
-                              }}
-                            />
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {overviewDeepTab === "quant" && (
-                  <div className="border-t border-rm-border p-4 space-y-4" data-testid="confluence-details-content">
-                    {confluence && (
-                      <ConfluenceVerdictPanel
-                        symbol={snapshot.symbol}
-                        timeframe={snapshot.timeframe}
-                        verdict={confluence}
-                        lang={lang}
-                      />
-                    )}
-                    {resolvedMultiAssetQuant && (
-                      <MultiAssetQuantPanel
-                        symbol={snapshot.symbol}
-                        quant={resolvedMultiAssetQuant}
-                        lang={lang}
-                      />
-                    )}
-                    <p className="text-[11px] text-rm-muted pt-1 border-t border-rm-border">
-                      {isFa
-                        ? "توجه: پروفایل حجم (POC/VAH/VAL) تقریب مشتق‌شده از کندل‌های OHLCV است و داده مستقیم نوار صرافی (Tape) نیست."
-                        : "Note: Volume Profile (POC/VAH/VAL) is an OHLCV-derived approximation, not exchange tape."}
-                    </p>
-                  </div>
-                )}
-              </section>
+              {/* ZONE 3: Modular On-Demand Deep Inspection Bar (all 5 heavy tabs lazy-loaded) */}
+              <OverviewDeepDiveSection
+                lang={lang}
+                overviewDeepTab={overviewDeepTab}
+                onChangeTab={setOverviewDeepTab}
+                snapshot={snapshot}
+                confluence={confluence}
+                macro={macro}
+                riskSettings={riskSettings}
+                onUpdateRiskSettings={setRiskSettings}
+                paperTrades={paperTrades}
+                paperSummary={paperSummary}
+                onClosePaperTrade={handleClosePaperTrade}
+                onClearClosedTrades={handleClearClosedTrades}
+                resolvedMultiAssetQuant={resolvedMultiAssetQuant}
+                arenaChampionAdvisory={arenaChampionAdvisory}
+                onOpenArena={() => setActiveTab("arena")}
+                onInspectChampionPosition={handleInspectArenaTradeOnChart}
+                aatStatus={cachedAatStatus}
+                arenaState={arenaState}
+                fvgState={fvgState}
+                mirzaSummary={mirzaSummary}
+                onNavigateBot={(tab) => setActiveTab(tab)}
+                onOpenAnalytics={() => setActiveTab("research")}
+                onPauseFvgAll={handlePauseFvgAutoFromGuard}
+                watchlistSymbols={config.symbols}
+                watchlistRows={watchlistRows}
+                selectedSymbol={selectedSymbol}
+                selectedTimeframe={selectedTimeframe}
+                watchlistScanning={watchlistScanning}
+                watchlistLastUtc={watchlistLastUtc}
+                onSelectWatchlistSymbol={(sym) => {
+                  setSelectedSymbol(sym);
+                  setHighlightedAlertId(null);
+                  setHighlightedAuditRow(null);
+                  setHighlightedArenaTrade(null);
+                }}
+                onRefreshWatchlist={() => void runWatchlistScan()}
+                lgOverview={lgOverview}
+                mtfAlignment={mtfAlignment}
+                mtfLoading={mtfLoading}
+                primaryAlert={primaryAlert}
+                alternateAlerts={alternateAlerts}
+                highlightedAlertId={highlightedAlert?.id ?? null}
+                onSelectAlert={(a) => {
+                  setHighlightedAuditRow(null);
+                  setHighlightedAlertId((prev) => (prev === a.id ? null : a.id));
+                }}
+                showAltScenarios={showAltScenarios}
+                onToggleAltScenarios={() => setShowAltScenarios((v) => !v)}
+              />
             </div>
           );
         })()}
@@ -3753,22 +3795,90 @@ export const App: React.FC = () => {
         </Suspense>
       )}
 
-      {/* Slide-over Advanced Technical Details Drawer */}
-      <AdvancedTechDrawer
-        open={isTechDrawerOpen}
-        onClose={() => setIsTechDrawerOpen(false)}
-        lang={lang}
-        uiMode={uiMode}
-        onChangeUiMode={handleChangeUiMode}
-        snapshot={snapshot}
-        mlPipeline={mlPipeline}
-        aatStatus={cachedAatStatus}
-        onJumpToAatDesk={() => {
-          setActiveTab("aat");
-          setAatDeskRequestNonce((n) => n + 1);
-        }}
-        onJumpToTools={(section) => setActiveTab(section)}
-      />
+      {/* Slide-over Advanced Technical Details Drawer (lazy-loaded on open) */}
+      {isTechDrawerOpen && (
+        <Suspense fallback={null}>
+          <AdvancedTechDrawer
+            open={isTechDrawerOpen}
+            onClose={() => setIsTechDrawerOpen(false)}
+            lang={lang}
+            uiMode={uiMode}
+            onChangeUiMode={handleChangeUiMode}
+            snapshot={snapshot}
+            mlPipeline={mlPipeline}
+            aatStatus={cachedAatStatus}
+            onJumpToAatDesk={() => {
+              setActiveTab("aat");
+              setAatDeskRequestNonce((n) => n + 1);
+            }}
+            onJumpToTools={(section) => setActiveTab(section)}
+          />
+        </Suspense>
+      )}
+
+      {mobileMarketSheetOpen && (
+        <Suspense fallback={null}>
+          <MobileQuickMarketSheet
+            open={mobileMarketSheetOpen}
+            onClose={() => setMobileMarketSheetOpen(false)}
+            symbols={config.symbols}
+            selectedSymbol={selectedSymbol}
+            onSelectSymbol={setSelectedSymbol}
+            timeframes={profileInfo.timeframes}
+            selectedTimeframe={selectedTimeframe}
+            onSelectTimeframe={setSelectedTimeframe}
+            watchlistRows={watchlistRows}
+            scanning={scanning}
+            onRefresh={() => void handleFullMobileRefresh()}
+            lang={lang}
+          />
+        </Suspense>
+      )}
+
+      {mobileNavOpen && (
+        <Suspense fallback={null}>
+          <MobileWorkspaceSheet
+            open={mobileNavOpen}
+            onClose={() => setMobileNavOpen(false)}
+            activeTab={activeTab}
+            uiMode={uiMode}
+            onChangeUiMode={handleChangeUiMode}
+            lang={lang}
+            onToggleLang={() => setLang((l) => (l === "en" ? "fa" : "en"))}
+            isAdmin={isAdmin}
+            visibility={{
+              aat: isModuleVisible("aat"),
+              smc_macro: isModuleVisible("smc_macro"),
+              ai_history: isModuleVisible("ai_history"),
+              research: isModuleVisible("research"),
+              fvg: isModuleVisible("fvg"),
+              mirza: isModuleVisible("mirza"),
+            }}
+            onSelectTab={(tab) => selectTabSmoothly(tab)}
+            onOpenAdmin={() => {
+              setAdminInitialSection("overview");
+              selectTabSmoothly("admin");
+            }}
+            onOpenTechDrawer={() => setIsTechDrawerOpen(true)}
+            onOpenSettings={() => {
+              setSettingsInitialTab("settings");
+              setShowSettings(true);
+            }}
+            onSignOut={() => void handleSignOut()}
+            authBusy={authBusy}
+            themeId={activeThemeId}
+            customPalette={activeCustomPalette}
+            onSelectTheme={handleSelectTheme}
+            onOpenCustomizeTheme={() => {
+              handleSelectTheme("custom");
+              setSettingsInitialTab("settings");
+              setShowSettings(true);
+            }}
+            pwaUpdate={pwaUpdate}
+            wakeLock={wakeLock}
+          />
+        </Suspense>
+      )}
 
       <MobileBottomNav
         activeTab={activeTab}
@@ -3783,9 +3893,10 @@ export const App: React.FC = () => {
         }}
         firstVisibleToolsTab={firstVisibleToolsTab}
         hasAppUpdate={pwaUpdate.updateAvailable}
+        wakeLockActive={wakeLock.active}
         lang={lang}
         onSelectTab={(tab) => {
-          setActiveTab(tab);
+          selectTabSmoothly(tab);
           setMobileNavOpen(false);
         }}
         onOpenMoreMenu={() => setMobileNavOpen(true)}

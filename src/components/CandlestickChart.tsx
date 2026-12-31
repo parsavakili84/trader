@@ -22,7 +22,26 @@ import {
   ChevronsRight,
   Check,
   PlayCircle,
+  RotateCw,
+  Bell,
+  BellOff,
+  History,
+  AlignJustify,
 } from "lucide-react";
+import { toggleLandscapeOrientation, triggerHaptic } from "../lib/mobileExperience";
+import {
+  evaluateDrawingLineAlerts,
+  stepReplayCursor,
+  type ReplaySpeed,
+  type TriggeredDrawingAlert,
+} from "../quant/openTickEngine";
+import {
+  findClosestBarIndex,
+  fmtChartPrice as fmtPrice,
+  fmtChartTime as fmtTime,
+} from "./chart/chartHelpers";
+import { renderManualDrawingsLayer } from "./chart/ChartDrawingsRenderer";
+import { ChartReplayDock } from "./chart/ChartReplayDock";
 import { selectMajorSwingCallouts } from "../quant/structure";
 import {
   analyzeLiquidityGrabSetup,
@@ -101,21 +120,6 @@ interface CandlestickChartProps {
   onDrawingsCommitted?: (symbol: string, timeframe: string, drawings: ChartDrawing[]) => void;
 }
 
-function fmtPrice(p: number): string {
-  if (!Number.isFinite(p)) return "—";
-  const d = p >= 1000 ? 2 : p >= 10 ? 3 : 5;
-  return p.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
-}
-
-function fmtTime(sec: number, showDate: boolean): string {
-  const d = new Date(sec * 1000);
-  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const dd = String(d.getUTCDate()).padStart(2, "0");
-  const hh = String(d.getUTCHours()).padStart(2, "0");
-  const mi = String(d.getUTCMinutes()).padStart(2, "0");
-  return showDate ? `${mm}/${dd} ${hh}:${mi}` : `${hh}:${mi}`;
-}
-
 export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   snapshot,
   unifiedVerdict = null,
@@ -182,6 +186,13 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const [draftStart, setDraftStart] = useState<ChartDrawingPoint | null>(null);
   const [draftPreview, setDraftPreview] = useState<ChartDrawingPoint | null>(null);
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
+  // OpenTick Bar Replay & Drawing-Line Alert state
+  const [replayState, setReplayState] = useState<"off" | "paused" | "playing">("off");
+  const [replayCursor, setReplayCursor] = useState<number | null>(null);
+  const [replaySpeed, setReplaySpeed] = useState<ReplaySpeed>(1);
+  const [pickingReplayBar, setPickingReplayBar] = useState<boolean>(false);
+  const [lineAlertBanner, setLineAlertBanner] = useState<TriggeredDrawingAlert | null>(null);
+  const prevLiveCloseRef = useRef<{ symbol: string; close: number } | null>(null);
   const [themeTokens, setThemeTokens] = useState<ThemeTokens>(() => {
     const s = loadStoredThemeState();
     return resolveThemeTokens(s.themeId, s.customPalette);
@@ -230,21 +241,62 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     anchorFraction: 0.5,
   });
 
-  // Prevent stuck panning/pinching if user releases pointer outside the canvas
+  // TradingView-style long-press touch crosshair lock (260ms hold -> scrub OHLC HUD)
+  const [touchCrosshairActive, setTouchCrosshairActive] = useState(false);
+  const [landscapeLocked, setLandscapeLocked] = useState(false);
+  const touchCrosshairRef = useRef<{
+    active: boolean;
+    timerId: number | null;
+    startX: number;
+    startY: number;
+    lastBarIdx: number | null;
+  }>({
+    active: false,
+    timerId: null,
+    startX: 0,
+    startY: 0,
+    lastBarIdx: null,
+  });
+
+  const cancelTouchCrosshairTimer = useCallback(() => {
+    if (touchCrosshairRef.current.timerId !== null) {
+      window.clearTimeout(touchCrosshairRef.current.timerId);
+      touchCrosshairRef.current.timerId = null;
+    }
+  }, []);
+
+  // Prevent stuck panning/pinching/crosshair if user releases pointer outside the canvas
   useEffect(() => {
     const endDrag = () => {
       panDragRef.current.active = false;
       pinchRef.current.active = false;
+      cancelTouchCrosshairTimer();
+      if (touchCrosshairRef.current.active) {
+        touchCrosshairRef.current.active = false;
+        touchCrosshairRef.current.lastBarIdx = null;
+        setTouchCrosshairActive(false);
+        setHoverIdx(null);
+        setHoverCoords(null);
+      }
     };
     window.addEventListener("mouseup", endDrag);
     window.addEventListener("touchend", endDrag);
     window.addEventListener("touchcancel", endDrag);
     return () => {
+      cancelTouchCrosshairTimer();
       window.removeEventListener("mouseup", endDrag);
       window.removeEventListener("touchend", endDrag);
       window.removeEventListener("touchcancel", endDrag);
     };
-  }, []);
+  }, [cancelTouchCrosshairTimer]);
+
+  // Unlock orientation if user exits fullscreen
+  useEffect(() => {
+    if (!isFullscreen && landscapeLocked) {
+      void toggleLandscapeOrientation(false);
+      setLandscapeLocked(false);
+    }
+  }, [isFullscreen, landscapeLocked]);
 
   // Sync persisted drawings when symbol, timeframe, or cloud sync nonce changes
   useEffect(() => {
@@ -255,7 +307,59 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     setSelectedDrawingId(null);
     setPanOffset(0);
     setHoverIdx(null);
+    setReplayState("off");
+    setReplayCursor(null);
+    setPickingReplayBar(false);
+    setLineAlertBanner(null);
   }, [snapshot.symbol, snapshot.timeframe, drawingsSyncNonce]);
+
+  // OpenTick Bar Replay playback timer (ticks smoothly at 750ms per step batch)
+  useEffect(() => {
+    if (replayState !== "playing") return;
+    const id = window.setInterval(() => {
+      setReplayCursor((prev) => {
+        const cur = prev ?? Math.max(0, snapshot.bars.length - 1);
+        const { nextCursor, reachedEnd } = stepReplayCursor(cur, replaySpeed, snapshot.bars.length);
+        if (reachedEnd) {
+          setReplayState("paused");
+        }
+        return nextCursor;
+      });
+    }, 750);
+    return () => window.clearInterval(id);
+  }, [replayState, replaySpeed, snapshot.bars.length]);
+
+  // OpenTick Drawing-Line Price Cross Alert evaluation on live bars (runs even during replay using live price)
+  useEffect(() => {
+    const liveBars = snapshot.bars;
+    if (liveBars.length === 0) return;
+    const latest = liveBars[liveBars.length - 1];
+    const prevRec = prevLiveCloseRef.current;
+    prevLiveCloseRef.current = { symbol: snapshot.symbol, close: latest.close };
+
+    if (!prevRec || prevRec.symbol !== snapshot.symbol || prevRec.close === latest.close) {
+      return;
+    }
+
+    const hasAlertable = drawings.some(
+      (d) => d.alertEnabled && (d.type === "hline" || d.type === "trendline")
+    );
+    if (!hasAlertable) return;
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const { fired, updatedDrawings } = evaluateDrawingLineAlerts({
+      drawings,
+      prevPrice: prevRec.close,
+      currentPrice: latest.close,
+      nowSec,
+    });
+    if (fired.length > 0) {
+      triggerHaptic("warning");
+      setLineAlertBanner(fired[0]);
+      setDrawings(updatedDrawings);
+      saveDrawingsForScope(snapshot.symbol, snapshot.timeframe, updatedDrawings);
+    }
+  }, [snapshot.bars, snapshot.symbol, snapshot.timeframe, drawings]);
 
   const commitDrawings = useCallback(
     (next: ChartDrawing[]) => {
@@ -470,12 +574,17 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     const el = containerRef.current;
     if (!el) return;
     const updateSize = () => {
-      const w = Math.max(320, Math.floor(el.clientWidth));
+      const w = Math.max(300, Math.floor(el.clientWidth));
+      const isCompactMobile = w < 640;
       const h = isFullscreen
-        ? Math.max(420, Math.floor(window.innerHeight - 155))
+        ? Math.max(380, Math.floor(window.innerHeight - (isCompactMobile ? 128 : 155)))
         : showRsiPane
-          ? 590
-          : 510;
+          ? isCompactMobile
+            ? 425
+            : 590
+          : isCompactMobile
+            ? 350
+            : 510;
       setSize({ width: w, height: h });
     };
     updateSize();
@@ -488,7 +597,13 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     };
   }, [showRsiPane, isFullscreen]);
 
-  const bars = snapshot.bars;
+  const bars = useMemo(
+    () =>
+      replayState !== "off" && replayCursor !== null
+        ? snapshot.bars.slice(0, Math.max(15, Math.min(snapshot.bars.length, replayCursor + 1)))
+        : snapshot.bars,
+    [snapshot.bars, replayState, replayCursor]
+  );
   const totalBars = bars.length;
 
   // Strictly causal Liquidity Grab ("گرب سقف و کف") + BOS + FVG setup detector
@@ -498,18 +613,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const activePositionBox = useMemo<ChartPositionBox | null>(() => {
     if (bars.length === 0) return null;
     const lastIdx = bars.length - 1;
-    const findClosestBarIdx = (timeSec: number) => {
-      let bestIdx = lastIdx;
-      let bestDiff = Infinity;
-      for (let i = 0; i < bars.length; i++) {
-        const d = Math.abs(bars[i].time - timeSec);
-        if (d < bestDiff) {
-          bestDiff = d;
-          bestIdx = i;
-        }
-      }
-      return bestIdx;
-    };
+    const findClosestBarIdx = (timeSec: number) => findClosestBarIndex(bars, timeSec);
 
     if (highlightedArenaTrade && highlightedArenaTrade.symbol === snapshot.symbol) {
       const anchorIndex = findClosestBarIdx(highlightedArenaTrade.openedBarTime);
@@ -811,16 +915,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       const slots = totalSlots || count;
       if (slots <= 0 || totalBars === 0) return padLeft;
       const stepX = plotW / slots;
-      // Binary/linear search closest bar
-      let bestIdx = startIdx;
-      let bestDiff = Infinity;
-      for (let i = 0; i < totalBars; i++) {
-        const diff = Math.abs(bars[i].time - timeSec);
-        if (diff < bestDiff) {
-          bestDiff = diff;
-          bestIdx = i;
-        }
-      }
+      const bestIdx = findClosestBarIndex(bars, timeSec);
       const stepSec =
         totalBars > 1 ? Math.max(60, bars[totalBars - 1].time - bars[totalBars - 2].time) : 3600;
       const fractionalShift = (timeSec - bars[bestIdx].time) / stepSec;
@@ -897,8 +992,12 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     } = chartGeom;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.floor(W * dpr);
-    canvas.height = Math.floor(H * dpr);
+    const targetW = Math.floor(W * dpr);
+    const targetH = Math.floor(H * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     ctx.fillStyle = themeTokens.chartBg;
@@ -2093,100 +2192,33 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     }
 
     // 16. Persisted Manual Drawings + Active Draft Preview
-    const drawManualItem = (
-      d: Omit<ChartDrawing, "id" | "createdAt"> & { id?: string },
-      isDraft: boolean
-    ) => {
-      const isSelected = d.id && d.id === selectedDrawingId;
-      const x1 = timeToX(d.p1.time);
-      const y1 = priceToY(d.p1.price);
-      const x2 = timeToX(d.p2.time);
-      const y2 = priceToY(d.p2.price);
-
-      ctx.save();
-      if (d.type === "hline") {
-        const clampedY = Math.max(padTop, Math.min(padTop + priceHeight, y1));
-        const hColor = isSelected ? amberInk : neutralPillInk;
-        ctx.strokeStyle = hColor;
-        ctx.lineWidth = isSelected ? 2 : 1.4;
-        ctx.setLineDash(isDraft ? [4, 3] : [6, 3]);
-        ctx.beginPath();
-        ctx.moveTo(Math.max(padLeft, x1), clampedY);
-        ctx.lineTo(padLeft + plotW, clampedY);
-        ctx.stroke();
-
-        // Price tag on right axis
-        ctx.fillStyle = hColor;
-        ctx.fillRect(padLeft + plotW + 2, clampedY - 8, W - (padLeft + plotW) - 5, 16);
-        ctx.fillStyle = pickAccessibleInk(hColor, "#FFFFFF", "#080C10");
-        ctx.font = "bold 10px ui-monospace, SFMono-Regular, Menlo, monospace";
-        ctx.textAlign = "left";
-        ctx.fillText(fmtPrice(d.p1.price), padLeft + plotW + 6, clampedY + 3.5);
-      } else if (d.type === "trendline") {
-        ctx.strokeStyle = isSelected ? amberInk : themeTokens.textPrimary;
-        ctx.lineWidth = isSelected ? 2.2 : 1.6;
-        if (isDraft) ctx.setLineDash([4, 3]);
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.stroke();
-
-        if (isSelected || isDraft) {
-          ctx.fillStyle = amberInk;
-          ctx.beginPath();
-          ctx.arc(x1, y1, 3.5, 0, Math.PI * 2);
-          ctx.arc(x2, y2, 3.5, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      } else if (d.type === "rect") {
-        const rx = Math.min(x1, x2);
-        const ry = Math.min(y1, y2);
-        const rw = Math.max(4, Math.abs(x2 - x1));
-        const rh = Math.max(4, Math.abs(y2 - y1));
-        ctx.fillStyle = isSelected ? "rgba(251, 191, 36, 0.16)" : "rgba(56, 189, 248, 0.13)";
-        ctx.fillRect(rx, ry, rw, rh);
-        ctx.strokeStyle = isSelected ? amberInk : neutralPillInk;
-        ctx.lineWidth = isSelected ? 1.8 : 1.1;
-        ctx.strokeRect(rx, ry, rw, rh);
-      } else if (d.type === "measure") {
-        const rx = Math.min(x1, x2);
-        const ry = Math.min(y1, y2);
-        const rw = Math.max(4, Math.abs(x2 - x1));
-        const rh = Math.max(4, Math.abs(y2 - y1));
-        const priceDiff = d.p2.price - d.p1.price;
-        const pctDiff = d.p1.price > 0 ? (priceDiff / d.p1.price) * 100 : 0;
-        const up = priceDiff >= 0;
-        ctx.fillStyle = up ? "rgba(16, 185, 129, 0.16)" : "rgba(244, 63, 94, 0.16)";
-        ctx.fillRect(rx, ry, rw, rh);
-        ctx.strokeStyle = up ? bullMain : bearMain;
-        ctx.lineWidth = 1.2;
-        ctx.strokeRect(rx, ry, rw, rh);
-
-        const barsEst = Math.max(1, Math.round(Math.abs(x2 - x1) / Math.max(1, stepX)));
-        const mCcy = classifyAssetClass(snapshot.symbol) === "FOREX" ? "" : "$";
-        const label = `${up ? "+" : "-"}${mCcy}${fmtPrice(Math.abs(priceDiff))} (${up ? "+" : ""}${pctDiff.toFixed(2)}%) · ${barsEst}b`;
-        ctx.font = "bold 10px ui-monospace, SFMono-Regular, Menlo, monospace";
-        const tw = ctx.measureText(label).width;
-        const lx = rx + rw / 2;
-        const ly = ry + rh / 2;
-        ctx.fillStyle = labelBoxBg;
-        ctx.fillRect(lx - tw / 2 - 5, ly - 8, tw + 10, 16);
-        ctx.fillStyle = up ? bullInk : bearInk;
-        ctx.textAlign = "center";
-        ctx.fillText(label, lx, ly + 3.5);
-      }
-      ctx.restore();
-    };
-
-    for (const d of drawings) {
-      drawManualItem(d, false);
-    }
-    if (draftStart && draftPreview && activeTool !== "none" && activeTool !== "select" && activeTool !== "hline") {
-      drawManualItem(
-        { type: activeTool, p1: draftStart, p2: draftPreview },
-        true
-      );
-    }
+    renderManualDrawingsLayer({
+      ctx,
+      drawings,
+      selectedDrawingId,
+      draftStart,
+      draftPreview,
+      activeTool,
+      symbol: snapshot.symbol,
+      W,
+      padLeft,
+      padTop,
+      plotW,
+      priceHeight,
+      stepX,
+      timeToX,
+      priceToY,
+      themeTokens,
+      colors: {
+        bullMain,
+        bearMain,
+        bullInk,
+        bearInk,
+        amberInk,
+        neutralPillInk,
+        labelBoxBg,
+      },
+    });
 
     // 17. Optional RSI Divergence Pane
     if (showRsiPane) {
@@ -2364,6 +2396,23 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     const rect = e.currentTarget.getBoundingClientRect();
     const relX = e.clientX - rect.left;
     const isOnPriceAxis = relX > chartGeom.padLeft + chartGeom.plotW;
+
+    // OpenTick Bar Replay: if user is picking a bar to start replay from, snap cursor to clicked bar
+    if (pickingReplayBar && !isOnPriceAxis && chartGeom.count > 0) {
+      const slots = chartGeom.totalSlots || chartGeom.count;
+      const stepX = chartGeom.plotW / Math.max(1, slots);
+      const localIdx = Math.max(
+        0,
+        Math.min(chartGeom.count - 1, Math.floor((relX - chartGeom.padLeft) / stepX))
+      );
+      const chosenGlobalIdx = Math.max(15, Math.min(snapshot.bars.length - 2, startIdx + localIdx));
+      setReplayCursor(chosenGlobalIdx);
+      setReplayState("paused");
+      setPickingReplayBar(false);
+      setPanOffset(0);
+      triggerHaptic("tap");
+      return;
+    }
 
     // Dragging on the right price axis scales candles vertically (TradingView-style)
     if (isOnPriceAxis) {
@@ -2605,6 +2654,12 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       icon: <Square className="h-3.5 w-3.5" />,
     },
     {
+      id: "fib",
+      labelEn: "Fibonacci Retracement",
+      labelFa: "فیبوناچی اصلاحی (Fib)",
+      icon: <AlignJustify className="h-3.5 w-3.5" />,
+    },
+    {
       id: "measure",
       labelEn: "Price / Bar Measure",
       labelFa: "اندازه‌گیری قیمت و درصد",
@@ -2784,6 +2839,36 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           >
             Auto
           </button>
+          {/* OpenTick-Style Bar Replay Trigger */}
+          <button
+            type="button"
+            data-testid="chart-replay-btn"
+            onClick={() => {
+              triggerHaptic("tap");
+              if (replayState !== "off") {
+                setReplayState("off");
+                setReplayCursor(null);
+                setPickingReplayBar(false);
+              } else {
+                const defaultCut = Math.max(
+                  15,
+                  Math.floor(snapshot.bars.length * 0.65)
+                );
+                setReplayCursor(defaultCut);
+                setReplayState("paused");
+                setPanOffset(0);
+              }
+            }}
+            title={isFa ? "بازپخش کندل به کندل (Bar Replay)" : "Bar Replay (practice reading price action)"}
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+              replayState !== "off"
+                ? "border-rm-accent/70 bg-rm-accent/20 text-rm-accent-hover"
+                : "border-rm-border bg-rm-canvas text-rm-muted hover:border-rm-border-strong hover:text-rm-ink"
+            }`}
+          >
+            <History className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{isFa ? "بازپخش" : "Replay"}</span>
+          </button>
           <button
             type="button"
             data-testid="chart-snapshot-btn"
@@ -2794,6 +2879,27 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           >
             <Camera className="h-3.5 w-3.5" />
           </button>
+          {isFullscreen && (
+            <button
+              type="button"
+              data-testid="chart-landscape-btn"
+              onClick={async () => {
+                triggerHaptic("tap");
+                const next = !landscapeLocked;
+                const ok = await toggleLandscapeOrientation(next);
+                if (ok) setLandscapeLocked(next);
+              }}
+              title={isFa ? "چرخش افقی نمودار" : "Toggle landscape chart"}
+              aria-label={isFa ? "چرخش افقی نمودار" : "Toggle landscape chart"}
+              className={`lg:hidden rounded-md border p-1 transition-colors ${
+                landscapeLocked
+                  ? "border-rm-accent/70 bg-rm-accent/20 text-rm-accent-hover"
+                  : "border-rm-border bg-rm-canvas text-rm-muted hover:border-rm-border-strong hover:text-rm-ink"
+              }`}
+            >
+              <RotateCw className="h-3.5 w-3.5" />
+            </button>
+          )}
           <button
             type="button"
             data-testid="chart-fullscreen-btn"
@@ -3081,6 +3187,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           onTouchStart={(e) => {
             if (e.touches.length === 2) {
               // 2-finger pinch-to-zoom anchored at midpoint
+              cancelTouchCrosshairTimer();
+              touchCrosshairRef.current.active = false;
+              setTouchCrosshairActive(false);
               panDragRef.current.active = false;
               const dx = e.touches[0].clientX - e.touches[1].clientX;
               const dy = e.touches[0].clientY - e.touches[1].clientY;
@@ -3098,20 +3207,47 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             } else if (e.touches.length === 1 && activeTool === "none") {
               pinchRef.current.active = false;
               const rect = e.currentTarget.getBoundingClientRect();
-              const relX = e.touches[0].clientX - rect.left;
+              const touch = e.touches[0];
+              const relX = touch.clientX - rect.left;
+              const relY = touch.clientY - rect.top;
+              const isYAxis = relX > chartGeom.padLeft + chartGeom.plotW;
               panDragRef.current = {
                 active: true,
-                mode: relX > chartGeom.padLeft + chartGeom.plotW ? "yaxis" : "plot",
-                startX: e.touches[0].clientX,
-                startY: e.touches[0].clientY,
+                mode: isYAxis ? "yaxis" : "plot",
+                startX: touch.clientX,
+                startY: touch.clientY,
                 startOffset: panOffset,
                 startYScale: yScale,
                 startYPanFrac: yPanFrac,
               };
+
+              // Arm 260ms long-press crosshair lock when pressing inside plot area
+              cancelTouchCrosshairTimer();
+              if (!isYAxis && chartGeom.count > 0) {
+                touchCrosshairRef.current.startX = touch.clientX;
+                touchCrosshairRef.current.startY = touch.clientY;
+                touchCrosshairRef.current.timerId = window.setTimeout(() => {
+                  panDragRef.current.active = false;
+                  touchCrosshairRef.current.active = true;
+                  setTouchCrosshairActive(true);
+                  triggerHaptic("tap");
+                  const slots = chartGeom.totalSlots || chartGeom.count;
+                  const stepX = chartGeom.plotW / Math.max(1, slots);
+                  const localIdx = Math.max(
+                    0,
+                    Math.min(chartGeom.count - 1, Math.floor((relX - chartGeom.padLeft) / stepX))
+                  );
+                  const barIdx = startIdx + localIdx;
+                  touchCrosshairRef.current.lastBarIdx = barIdx;
+                  setHoverIdx(barIdx);
+                  setHoverCoords({ x: relX, y: relY });
+                }, 260);
+              }
             }
           }}
           onTouchMove={(e) => {
             if (e.touches.length === 2 && pinchRef.current.active) {
+              cancelTouchCrosshairTimer();
               const dx = e.touches[0].clientX - e.touches[1].clientX;
               const dy = e.touches[0].clientY - e.touches[1].clientY;
               const dist = Math.max(10, Math.hypot(dx, dy));
@@ -3126,7 +3262,30 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               });
               setVisibleCount(next.visibleCount);
               setPanOffset(next.panOffset);
+            } else if (e.touches.length === 1 && touchCrosshairRef.current.active) {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const relX = e.touches[0].clientX - rect.left;
+              const relY = e.touches[0].clientY - rect.top;
+              const slots = chartGeom.totalSlots || chartGeom.count;
+              const stepX = chartGeom.plotW / Math.max(1, slots);
+              const localIdx = Math.max(
+                0,
+                Math.min(chartGeom.count - 1, Math.floor((relX - chartGeom.padLeft) / stepX))
+              );
+              const barIdx = startIdx + localIdx;
+              if (barIdx !== touchCrosshairRef.current.lastBarIdx) {
+                touchCrosshairRef.current.lastBarIdx = barIdx;
+              }
+              setHoverIdx(barIdx);
+              setHoverCoords({ x: relX, y: relY });
             } else if (e.touches.length === 1 && panDragRef.current.active && activeTool === "none") {
+              const moveDist = Math.hypot(
+                e.touches[0].clientX - touchCrosshairRef.current.startX,
+                e.touches[0].clientY - touchCrosshairRef.current.startY
+              );
+              if (moveDist > 8) {
+                cancelTouchCrosshairTimer();
+              }
               if (panDragRef.current.mode === "yaxis") {
                 const dy = panDragRef.current.startY - e.touches[0].clientY;
                 const nextScale = Math.max(0.35, Math.min(3.5, panDragRef.current.startYScale * Math.exp(dy * 0.006)));
@@ -3157,6 +3316,78 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           }`}
         />
 
+        {/* Floating Mobile Long-Press OHLC Crosshair HUD (stays above finger for clear reading) */}
+        {touchCrosshairActive && hoverIdx !== null && bars[hoverIdx] && (() => {
+          const b = bars[hoverIdx];
+          const barChgPct = b.open > 0 ? ((b.close - b.open) / b.open) * 100 : 0;
+          const isUp = b.close >= b.open;
+          return (
+            <div
+              data-testid="mobile-touch-ohlc-hud"
+              dir="ltr"
+              className="pointer-events-none absolute top-2 inset-x-2 z-20 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 rounded-lg border border-rm-accent/55 bg-rm-header/95 backdrop-blur-md px-2.5 py-1.5 text-[10.5px] font-mono tabular-nums shadow-lg"
+            >
+              <span className="text-rm-muted">{fmtTime(b.time, true)}</span>
+              <span className="flex items-center gap-1.5 text-rm-ink">
+                <span>O {fmtPrice(b.open)}</span>
+                <span>H {fmtPrice(b.high)}</span>
+                <span>L {fmtPrice(b.low)}</span>
+                <span className={isUp ? "text-rm-jade font-semibold" : "text-rm-crimson font-semibold"}>
+                  C {fmtPrice(b.close)} ({barChgPct >= 0 ? "+" : ""}{barChgPct.toFixed(2)}%)
+                </span>
+              </span>
+            </div>
+          );
+        })()}
+
+        {/* Triggered Drawing-Line Price Cross Alert Toast (OpenTick geometry engine) */}
+        {lineAlertBanner && (
+          <div
+            data-testid="drawing-line-alert-toast"
+            dir={isFa ? "rtl" : "ltr"}
+            className="absolute top-2.5 inset-x-3 sm:inset-x-auto sm:start-3 z-20 flex items-center justify-between gap-2.5 rounded-lg border border-rm-amber/60 bg-rm-header/95 backdrop-blur-md px-3 py-2 text-xs text-rm-amber shadow-lg"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Bell className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate font-medium">
+                {isFa
+                  ? `عبور قیمت از خط ${lineAlertBanner.drawingType === "hline" ? "افقی" : "روند"} (${fmtPrice(lineAlertBanner.linePrice)}) ← ${fmtPrice(lineAlertBanner.currentPrice)}`
+                  : `Price crossed ${lineAlertBanner.drawingType} (${fmtPrice(lineAlertBanner.linePrice)}) → ${fmtPrice(lineAlertBanner.currentPrice)}`}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLineAlertBanner(null)}
+              aria-label={isFa ? "بستن هشدار" : "Dismiss alert"}
+              className="text-rm-muted hover:text-rm-ink shrink-0"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Pick Replay Bar Prompt Pill */}
+        {pickingReplayBar && (
+          <div
+            dir={isFa ? "rtl" : "ltr"}
+            className="absolute top-2.5 left-3 z-20 flex items-center gap-2 rounded-md border border-rm-accent/60 bg-rm-header/95 px-3 py-1.5 text-xs text-rm-accent shadow-md"
+          >
+            <History className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              {isFa
+                ? "روی هر کندل کلیک کنید تا بازپخش از همان نقطه شروع شود"
+                : "Tap any candle on the chart to start replay from that bar"}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPickingReplayBar(false)}
+              className="text-rm-muted hover:text-rm-ink"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Active Drawing Prompt Pill (top-left inside canvas when tool active) */}
         {activeTool !== "none" && activeToolMeta && (
           <div className="absolute top-2.5 left-3 z-10 flex items-center gap-2 rounded-md border border-rm-accent/50 bg-rm-header/95 px-2.5 py-1 text-[11px] text-rm-accent-hover shadow-sm">
@@ -3166,8 +3397,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               {activeTool === "select"
                 ? selectedDrawingId
                   ? isFa
-                    ? " · برای حذف Delete بزنید"
-                    : " · Press Delete or trash"
+                    ? " · انتخاب شد"
+                    : " · Selected"
                   : isFa
                     ? " · روی ترسیم کلیک کنید"
                     : " · Click a drawing"
@@ -3183,19 +3414,69 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                       ? " · نقطه اول را انتخاب کنید"
                       : " · Click start point"}
             </span>
-            {selectedDrawingId && activeTool === "select" && (
-              <button
-                type="button"
-                onClick={() => {
-                  commitDrawings(drawings.filter((d) => d.id !== selectedDrawingId));
-                  setSelectedDrawingId(null);
-                }}
-                aria-label="Delete selected drawing"
-                className="rounded bg-rm-crimson/20 px-1.5 py-0.5 text-rm-crimson-ink hover:bg-rm-crimson/35"
-              >
-                <Trash2 className="h-3 w-3" />
-              </button>
-            )}
+            {selectedDrawingId && activeTool === "select" && (() => {
+              const sel = drawings.find((d) => d.id === selectedDrawingId);
+              const alertable = sel && (sel.type === "hline" || sel.type === "trendline");
+              return (
+                <>
+                  {alertable && (
+                    <button
+                      type="button"
+                      data-testid="toggle-drawing-line-alert-btn"
+                      onClick={() => {
+                        triggerHaptic("tap");
+                        const next = drawings.map((d) =>
+                          d.id === selectedDrawingId
+                            ? { ...d, alertEnabled: !d.alertEnabled, lastAlertAtSec: 0 }
+                            : d
+                        );
+                        commitDrawings(next);
+                      }}
+                      title={
+                        sel.alertEnabled
+                          ? isFa
+                            ? "حذف هشدار عبور قیمت از خط"
+                            : "Remove line-cross alert"
+                          : isFa
+                            ? "تنظیم هشدار عبور قیمت از این خط"
+                            : "Alert when price crosses this line"
+                      }
+                      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium ${
+                        sel.alertEnabled
+                          ? "bg-rm-amber/25 text-rm-amber"
+                          : "bg-rm-elevated text-rm-body hover:text-rm-ink"
+                      }`}
+                    >
+                      {sel.alertEnabled ? (
+                        <BellOff className="h-3 w-3" />
+                      ) : (
+                        <Bell className="h-3 w-3" />
+                      )}
+                      <span>
+                        {sel.alertEnabled
+                          ? isFa
+                            ? "هشدار روشن"
+                            : "Alert On"
+                          : isFa
+                            ? "هشدار خط"
+                            : "Line Alert"}
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      commitDrawings(drawings.filter((d) => d.id !== selectedDrawingId));
+                      setSelectedDrawingId(null);
+                    }}
+                    aria-label="Delete selected drawing"
+                    className="rounded bg-rm-crimson/20 px-1.5 py-0.5 text-rm-crimson-ink hover:bg-rm-crimson/35"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </>
+              );
+            })()}
             <button
               type="button"
               onClick={() => {
@@ -3209,6 +3490,40 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
+        )}
+
+        {/* OpenTick-Style Floating Bar Replay Dock (Mobile & Desktop Thumb-Friendly) */}
+        {replayState !== "off" && replayCursor !== null && (
+          <ChartReplayDock
+            isFa={isFa}
+            replayState={replayState}
+            replayCursor={replayCursor}
+            totalSnapshotBars={snapshot.bars.length}
+            replaySpeed={replaySpeed}
+            onTogglePlay={() => setReplayState((s) => (s === "playing" ? "paused" : "playing"))}
+            onStepBack={() => {
+              setReplayState("paused");
+              setReplayCursor((c) => Math.max(15, (c ?? 15) - 1));
+            }}
+            onStepForward={() => {
+              setReplayState("paused");
+              setReplayCursor((c) => Math.min(snapshot.bars.length - 1, (c ?? 15) + 1));
+            }}
+            onChangeSpeed={setReplaySpeed}
+            onScrubCursor={(cursor) => {
+              setReplayState("paused");
+              setReplayCursor(cursor);
+            }}
+            onPickBar={() => {
+              setReplayState("paused");
+              setPickingReplayBar(true);
+            }}
+            onExit={() => {
+              setReplayState("off");
+              setReplayCursor(null);
+              setPickingReplayBar(false);
+            }}
+          />
         )}
 
         {/* Top-Right Floating Draw Tool Menu + Magnet Snap + Undo + Clear */}

@@ -12,8 +12,6 @@ import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
   SESSION_COOKIE_NAME,
-  USERNAME_MAX_LENGTH,
-  USERNAME_MIN_LENGTH,
   buildSessionCookieOptions,
   constantTimeHexEqual,
   generateOtpCode,
@@ -136,7 +134,6 @@ function maskEmail(email: string): string {
 
 const VALID_SYMBOL = /^[A-Z0-9]{3,16}$/;
 const VALID_SCOPE = /^[A-Z0-9]{3,16}__[a-z0-9]{2,8}$/;
-const VALID_ID = /^[a-zA-Z0-9_.-]{1,128}$/;
 
 function sanitizeUserDocId(rawId: string): string {
   return `u_${sha256Hex(rawId).slice(0, 40)}`;

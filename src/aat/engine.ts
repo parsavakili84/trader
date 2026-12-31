@@ -82,7 +82,6 @@ import {
   type AatDataClassification,
   type AatDecisionRecord,
   type AatEquityPoint,
-  type AatHorizon,
   type AatLearningCalibrationConfig,
   type AatLedgerEntry,
   type AatLinUcbState,

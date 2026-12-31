@@ -490,7 +490,6 @@ function evaluateFvgVote(
 
   const triggered = summary?.triggeredPlan ?? null;
   const topPlan = summary?.topActivePlan ?? null;
-  const activePlan = triggered ?? topPlan;
 
   let direction: VoteDirection = "WAIT";
   let signedScore = 0;

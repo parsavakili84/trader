@@ -6,7 +6,7 @@
  * 4. Feed staleness check (latest closed candle age > 2.5 * timeframe step)
  */
 
-import { isMetalsMarketCurrentlyClosed, isScheduledMarketClosure } from "./marketSchedule";
+import { getMarketSchedule, isMetalsMarketCurrentlyClosed, isScheduledMarketClosure } from "./marketSchedule";
 import { TIMEFRAME_MS } from "./syntheticData";
 import type { HygieneIssue, HygieneReport, OhlcBar, Timeframe } from "./types";
 
@@ -96,7 +96,10 @@ export function runDataHygieneGate(
   }
 
   // 3. Missing-bar gap detection (instrument-aware: skips scheduled COMEX/Forex closures)
+  const schedule = getMarketSchedule(symbol);
+  const recentWindowStartIdx = Math.max(1, cleanBars.length - 48);
   let gapsDetected = 0;
+  let recentGapsDetected = 0;
   for (let i = 1; i < cleanBars.length; i++) {
     const deltaMs = (cleanBars[i].time - cleanBars[i - 1].time) * 1000;
     if (deltaMs > stepMs * 1.1) {
@@ -104,6 +107,9 @@ export function runDataHygieneGate(
         continue;
       }
       gapsDetected += 1;
+      if (i >= recentWindowStartIdx) {
+        recentGapsDetected += 1;
+      }
       const missingCount = Math.max(1, Math.round(deltaMs / stepMs) - 1);
       issues.push({
         code: "MISSING_BAR_GAP",
@@ -141,10 +147,18 @@ export function runDataHygieneGate(
   const denominator = Math.max(1, ordered.length - unclosedDropped);
   const passRatePct = Math.round(((denominator - badTicksRejected) / denominator) * 1000) / 10;
 
+  // On 24/7 crypto feeds, any gap degrades feed health.
+  // On scheduled-session COMEX/Forex feeds, an isolated historical regional holiday gap
+  // (>48 bars ago) does not degrade live execution as long as the recent 48 bars are clean.
+  const materialGaps =
+    schedule.kind === "CRYPTO_24_7"
+      ? gapsDetected > 0
+      : recentGapsDetected > 0 || gapsDetected > 2;
+
   let status: HygieneReport["status"] = "HEALTHY";
   if (isStale || cleanBars.length < 60) {
     status = "STALE";
-  } else if (badTicksRejected > 0 || gapsDetected > 0) {
+  } else if (badTicksRejected > 0 || materialGaps) {
     status = "DEGRADED";
   }
 

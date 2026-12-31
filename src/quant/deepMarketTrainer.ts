@@ -309,7 +309,7 @@ function runCausalEpisode(params: {
   slipRate: number;
   lossPatterns?: LossPatternEntry[];
 }): SimRunOutput {
-  const { brain, series, symbol, startBar, endBar, stochastic, seed, feeRate, slipRate, lossPatterns } = params;
+  const { brain, series, symbol, startBar, endBar, stochastic, feeRate, slipRate, lossPatterns } = params;
   const startEq = 10_000;
   let equity = startEq;
   let peakEq = startEq;

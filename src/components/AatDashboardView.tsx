@@ -25,7 +25,6 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
-  Settings,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,

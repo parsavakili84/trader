@@ -10,6 +10,8 @@ import {
 } from "lucide-react";
 import type { WorkspaceTab } from "../quant/types";
 
+import { triggerHaptic } from "../lib/mobileExperience";
+
 export interface MobileNavVisibility {
   overview: boolean;
   arena: boolean;
@@ -25,6 +27,7 @@ interface MobileBottomNavProps {
   visibility: MobileNavVisibility;
   firstVisibleToolsTab: WorkspaceTab | null;
   hasAppUpdate: boolean;
+  wakeLockActive?: boolean;
   lang: "fa" | "en";
   onSelectTab: (tab: WorkspaceTab) => void;
   onOpenMoreMenu: () => void;
@@ -46,11 +49,17 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   visibility,
   firstVisibleToolsTab,
   hasAppUpdate,
+  wakeLockActive = false,
   lang,
   onSelectTab,
   onOpenMoreMenu,
 }) => {
   const isFa = lang === "fa";
+
+  const selectWithHaptic = (tab: WorkspaceTab) => {
+    triggerHaptic("tap");
+    onSelectTab(tab);
+  };
 
   const candidateSlots: Array<NavSlot & { enabled: boolean }> = [
     {
@@ -61,7 +70,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       active: activeTab === "overview",
       enabled: visibility.overview,
       icon: LayoutDashboard,
-      onClick: () => onSelectTab("overview"),
+      onClick: () => selectWithHaptic("overview"),
     },
     {
       key: "arena",
@@ -71,7 +80,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       active: activeTab === "arena",
       enabled: visibility.arena,
       icon: Trophy,
-      onClick: () => onSelectTab("arena"),
+      onClick: () => selectWithHaptic("arena"),
     },
     {
       key: "fvg",
@@ -81,7 +90,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       active: activeTab === "fvg",
       enabled: visibility.fvg,
       icon: Crosshair,
-      onClick: () => onSelectTab("fvg"),
+      onClick: () => selectWithHaptic("fvg"),
     },
     {
       key: "mirza",
@@ -91,7 +100,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       active: activeTab === "mirza",
       enabled: visibility.mirza,
       icon: Layers,
-      onClick: () => onSelectTab("mirza"),
+      onClick: () => selectWithHaptic("mirza"),
     },
     {
       key: "aat",
@@ -101,7 +110,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       active: activeTab === "aat",
       enabled: visibility.aat,
       icon: Bot,
-      onClick: () => onSelectTab("aat"),
+      onClick: () => selectWithHaptic("aat"),
     },
     {
       key: "tools",
@@ -112,7 +121,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       enabled: visibility.tools && firstVisibleToolsTab !== null,
       icon: Wrench,
       onClick: () => {
-        if (firstVisibleToolsTab) onSelectTab(firstVisibleToolsTab);
+        if (firstVisibleToolsTab) selectWithHaptic(firstVisibleToolsTab);
       },
     },
   ];
@@ -152,7 +161,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
               onClick={slot.onClick}
               data-testid={slot.testId}
               aria-current={slot.active ? "page" : undefined}
-              className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[48px] px-1 transition-colors active:opacity-80 ${
+              className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[48px] px-1 transition-all active:scale-95 ${
                 slot.active
                   ? "text-rm-accent"
                   : "text-rm-muted hover:text-rm-ink"
@@ -172,13 +181,16 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           );
         })}
 
-        {/* 5th Slot: Full Drawer (AAT, Tools, Admin, Settings, Theme, PWA Update) */}
+        {/* 5th Slot: Thumb-Zone Bottom Sheet (AAT, Quant Lab, Wake Lock, Haptics, PWA Update) */}
         <button
           type="button"
-          onClick={onOpenMoreMenu}
+          onClick={() => {
+            triggerHaptic("tap");
+            onOpenMoreMenu();
+          }}
           data-testid="mobile-bottom-tab-more"
           aria-label={isFa ? "منوی بیشتر و تنظیمات" : "More sections & settings"}
-          className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[48px] px-1 transition-colors active:opacity-80 ${
+          className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[48px] px-1 transition-all active:scale-95 ${
             isMoreActive
               ? "text-rm-accent"
               : "text-rm-muted hover:text-rm-ink"
@@ -192,11 +204,16 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           )}
           <span className="relative inline-flex">
             <Menu className="h-[19px] w-[19px] shrink-0" />
-            {moreAlertCount > 0 && (
+            {moreAlertCount > 0 ? (
               <span className="absolute -top-1.5 -end-2.5 min-w-[14px] h-[14px] px-1 rounded-full bg-rm-jade text-[9px] font-mono font-bold text-rm-accent-contrast flex items-center justify-center tabular-nums">
                 {moreAlertCount}
               </span>
-            )}
+            ) : wakeLockActive ? (
+              <span
+                aria-label={isFa ? "بیدار ماندن صفحه فعال" : "Screen wake lock active"}
+                className="absolute -top-0.5 -end-1.5 h-2 w-2 rounded-full bg-rm-jade"
+              />
+            ) : null}
           </span>
           <span className="text-[10.5px] leading-none font-medium tracking-tight whitespace-nowrap truncate max-w-full">
             {isFa ? "بیشتر" : "More"}

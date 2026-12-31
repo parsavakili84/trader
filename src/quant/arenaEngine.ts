@@ -755,10 +755,6 @@ export class TradingArenaEngine {
     this.dirty = true;
   }
 
-  private getAgent(id: string): ArenaAgentState | undefined {
-    return this.agents.find((a) => a.id === id);
-  }
-
   private buildAccountContext(agent: ArenaAgentState, symbol: string): AccountPsychologyContext {
     const eq = Math.max(1, agent.equityUsd);
     const openOnSym = agent.openPositions.find((p) => p.symbol === symbol);
@@ -2707,7 +2703,6 @@ export class TradingArenaEngine {
     this.agents.forEach((a) => this.refreshAgentEquity(a));
     const ranked = [...this.agents].sort((a, b) => b.fitnessScore - a.fitnessScore);
     const champion = ranked[0];
-    const runnerUp = ranked[1] ?? champion;
     const bankruptCount = this.agents.filter((a) => a.status === "BANKRUPT").length;
     const totalTrades = this.agents.reduce((s, a) => s + a.totalTrades, 0);
     const avgRuin =

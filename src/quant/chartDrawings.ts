@@ -3,7 +3,14 @@
  * Purely client-side visual annotations — never interferes with quant math.
  */
 
-export type DrawingTool = "none" | "trendline" | "hline" | "rect" | "measure" | "select";
+export type DrawingTool =
+  | "none"
+  | "trendline"
+  | "hline"
+  | "rect"
+  | "fib"
+  | "measure"
+  | "select";
 
 export interface ChartDrawingPoint {
   time: number; // Unix seconds (snapped to nearest bar or interpolated)
@@ -12,10 +19,12 @@ export interface ChartDrawingPoint {
 
 export interface ChartDrawing {
   id: string;
-  type: "trendline" | "hline" | "rect" | "measure";
+  type: "trendline" | "hline" | "rect" | "fib" | "measure";
   p1: ChartDrawingPoint;
   p2: ChartDrawingPoint;
   createdAt: number;
+  alertEnabled?: boolean;
+  lastAlertAtSec?: number;
 }
 
 const DRAWINGS_KEY = "market_radar_drawings_v1";

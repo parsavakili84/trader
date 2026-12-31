@@ -417,3 +417,154 @@ export const OfflineIndicator: React.FC<OfflineIndicatorProps> = ({ lang }) => {
     </div>
   );
 };
+
+const INSTALL_BANNER_DISMISS_KEY = "radar_market_pwa_install_banner_dismissed_v1";
+
+interface PwaMobileInstallBannerProps {
+  lang: UiLang;
+}
+
+export const PwaMobileInstallBanner: React.FC<PwaMobileInstallBannerProps> = ({
+  lang,
+}) => {
+  const isFa = lang === "fa";
+  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const [dismissed, setDismissed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(INSTALL_BANNER_DISMISS_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [showIosGuide, setShowIosGuide] = useState(false);
+
+  if (isInstalled || dismissed || (!isInstallable && !isIOS)) {
+    return null;
+  }
+
+  const handleDismiss = () => {
+    setDismissed(true);
+    try {
+      window.localStorage.setItem(INSTALL_BANNER_DISMISS_KEY, "1");
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleInstall = async () => {
+    if (isIOS) {
+      setShowIosGuide(true);
+      return;
+    }
+    const accepted = await install();
+    if (accepted) {
+      setDismissed(true);
+    }
+  };
+
+  return (
+    <>
+      <div
+        dir={isFa ? "rtl" : "ltr"}
+        data-testid="pwa-mobile-install-banner"
+        className="lg:hidden flex items-center justify-between gap-2.5 rounded-xl border border-rm-accent/45 bg-rm-surface px-3 py-2.5 text-rm-ink"
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-rm-accent/35 bg-rm-accent/12 text-rm-accent">
+            <Download className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-rm-ink truncate">
+              {isFa ? "نصب اپلیکیشن رادار مارکت" : "Install Radar Market App"}
+            </div>
+            <div className="text-[11px] text-rm-muted truncate">
+              {isFa
+                ? "اجرای تمام‌صفحه، سریع‌تر و دسترسی آفلاین"
+                : "Fullscreen app experience with offline access"}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => void handleInstall()}
+            data-testid="pwa-mobile-banner-install-btn"
+            className="min-h-[36px] rounded-lg bg-rm-accent px-3 text-xs font-semibold text-rm-accent-contrast hover:bg-rm-accent-hover active:scale-95 transition-transform whitespace-nowrap"
+          >
+            {isFa ? "نصب" : "Install"}
+          </button>
+          <button
+            type="button"
+            onClick={handleDismiss}
+            aria-label={isFa ? "بستن پیشنهاد نصب" : "Dismiss install banner"}
+            className="inline-flex items-center justify-center min-h-[36px] min-w-[36px] rounded-lg text-rm-muted hover:text-rm-ink"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      {showIosGuide && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-3 sm:p-4"
+          onClick={() => setShowIosGuide(false)}
+        >
+          <div
+            dir={isFa ? "rtl" : "ltr"}
+            className="w-full max-w-sm rounded-3xl sm:rounded-xl border border-rm-border bg-rm-surface p-5 space-y-3 text-rm-ink pb-safe"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold">
+                {isFa ? "نصب روی آیفون و آیپد (Safari)" : "Install on iPhone / iPad (Safari)"}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowIosGuide(false)}
+                className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-rm-muted hover:text-rm-ink"
+                aria-label={isFa ? "بستن" : "Close"}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <ol className="space-y-2 text-xs text-rm-body leading-relaxed list-decimal list-inside">
+              <li>
+                {isFa ? (
+                  <>
+                    دکمه اشتراک‌گذاری پایین Safari (
+                    <Share className="inline h-3.5 w-3.5 text-rm-accent mx-0.5" />) را لمس کنید.
+                  </>
+                ) : (
+                  <>
+                    Tap the Share button (
+                    <Share className="inline h-3.5 w-3.5 text-rm-accent mx-0.5" />) in Safari.
+                  </>
+                )}
+              </li>
+              <li>
+                {isFa
+                  ? "گزینه «Add to Home Screen» (افزودن به صفحه اصلی) را انتخاب کنید."
+                  : 'Select "Add to Home Screen".'}
+              </li>
+              <li>
+                {isFa
+                  ? "روی «Add» بزنید تا برنامه با آیکون اختصاصی و حالت تمام‌صفحه اجرا شود."
+                  : 'Tap "Add" to launch Radar Market as a standalone app.'}
+              </li>
+            </ol>
+            <button
+              type="button"
+              onClick={() => setShowIosGuide(false)}
+              className="w-full min-h-[44px] rounded-xl bg-rm-accent text-xs font-semibold text-rm-accent-contrast hover:bg-rm-accent-hover transition-colors"
+            >
+              {isFa ? "متوجه شدم" : "Got it"}
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};

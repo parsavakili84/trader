@@ -528,7 +528,6 @@ interface FirestoreBatchLike {
 
 export class AuthAndSyncStore {
   private db: (FirestoreLike & { batch?: () => FirestoreBatchLike }) | null = null;
-  private tursoClient: import("@libsql/client").Client | null = null;
   private initPromise: Promise<void> | null = null;
   private backendMode: StorageBackendMode = "firestore";
   private storageNotice: string | null = null;
@@ -626,12 +625,10 @@ export class AuthAndSyncStore {
 
   setTursoClientForTesting(client: import("@libsql/client").Client | null): void {
     if (client) {
-      this.tursoClient = client;
       this.db = new TursoKvFirestoreAdapter(client);
       this.backendMode = "turso";
       this.storageNotice = null;
     } else {
-      this.tursoClient = null;
       this.db = null;
       this.backendMode = "local-fallback";
     }
@@ -660,7 +657,6 @@ export class AuthAndSyncStore {
             updated_at TEXT NOT NULL,
             PRIMARY KEY (collection, doc_id)
           )`);
-          this.tursoClient = client;
           this.db = new TursoKvFirestoreAdapter(client);
           this.backendMode = "turso";
           this.storageNotice = null;

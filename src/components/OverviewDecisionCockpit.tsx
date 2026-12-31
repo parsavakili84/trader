@@ -8,6 +8,7 @@ import {
   Minus,
   PauseCircle,
   PlayCircle,
+  Share2,
   ShieldAlert,
   SlidersHorizontal,
   TrendingDown,
@@ -20,6 +21,11 @@ import {
 } from "../quant/unifiedBotConsensus";
 import type { RiskCalcSettings } from "../quant/paperAndRisk";
 import { classifyAssetClass } from "../quant/multiAssetQuant";
+import {
+  shareOrCopyText,
+  supportsNativeMobileShare,
+  triggerHaptic,
+} from "../lib/mobileExperience";
 
 interface OverviewDecisionCockpitProps {
   consensus: UnifiedBotConsensus;
@@ -53,7 +59,6 @@ export const OverviewDecisionCockpit: React.FC<OverviewDecisionCockpitProps> = (
   hasActivePaperTrade = false,
 }) => {
   const isFa = lang === "fa";
-  const [copied, setCopied] = useState(false);
   const [showRiskEditor, setShowRiskEditor] = useState(false);
   const guard = consensus.quantGuard;
 
@@ -117,14 +122,18 @@ export const OverviewDecisionCockpit: React.FC<OverviewDecisionCockpitProps> = (
   const waitPct = (consensus.waitVotes / totalActive) * 100;
   const sellPct = (consensus.sellVotes / totalActive) * 100;
 
+  const canNativeShare = supportsNativeMobileShare();
+  const [shareFeedback, setShareFeedback] = useState<"copied" | "shared" | null>(null);
+
   const handleCopyPlan = async () => {
     const text = formatTradePlanClipboardText(consensus, lang);
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2200);
-    } catch {
-      // ignore clipboard errors in restricted frames
+    const outcome = await shareOrCopyText({
+      title: `${consensus.symbol} · ${consensus.timeframe.toUpperCase()} — Radar Market`,
+      text,
+    });
+    if (outcome === "shared" || outcome === "copied") {
+      setShareFeedback(outcome);
+      window.setTimeout(() => setShareFeedback(null), 2200);
     }
   };
 
@@ -323,27 +332,44 @@ export const OverviewDecisionCockpit: React.FC<OverviewDecisionCockpitProps> = (
               type="button"
               onClick={() => void handleCopyPlan()}
               data-testid="cockpit-copy-plan-btn"
-              className="inline-flex items-center justify-center gap-1.5 rounded-md border border-rm-border bg-rm-canvas px-2.5 sm:px-3 min-h-[38px] text-xs font-medium text-rm-ink hover:border-rm-accent/60 whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 rounded-md border border-rm-border bg-rm-canvas px-2.5 sm:px-3 min-h-[40px] sm:min-h-[38px] text-xs font-medium text-rm-ink hover:border-rm-accent/60 active:scale-95 whitespace-nowrap shrink-0 transition-all"
             >
-              {copied ? <Check className="h-3.5 w-3.5 text-rm-jade" /> : <Copy className="h-3.5 w-3.5" />}
+              {shareFeedback ? (
+                <Check className="h-3.5 w-3.5 text-rm-jade" />
+              ) : canNativeShare ? (
+                <Share2 className="h-3.5 w-3.5 text-rm-accent" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
               <span>
-                {copied
+                {shareFeedback === "shared"
                   ? isFa
-                    ? "کپی شد"
-                    : "Copied"
-                  : isFa
-                    ? "کپی پلن"
-                    : "Copy"}
+                    ? "ارسال شد"
+                    : "Shared"
+                  : shareFeedback === "copied"
+                    ? isFa
+                      ? "کپی شد"
+                      : "Copied"
+                    : canNativeShare
+                      ? isFa
+                        ? "اشتراک‌گذاری"
+                        : "Share"
+                      : isFa
+                        ? "کپی پلن"
+                        : "Copy"}
               </span>
             </button>
 
             {plan && onQuickPaperEntry && (
               <button
                 type="button"
-                onClick={onQuickPaperEntry}
+                onClick={() => {
+                  triggerHaptic("success");
+                  onQuickPaperEntry();
+                }}
                 disabled={hasActivePaperTrade}
                 data-testid="cockpit-quick-entry-btn"
-                className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 sm:px-3.5 min-h-[38px] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 sm:px-3.5 min-h-[40px] sm:min-h-[38px] text-xs font-semibold whitespace-nowrap shrink-0 active:scale-95 transition-all ${
                   hasActivePaperTrade
                     ? "border border-rm-jade/40 bg-rm-jade/12 text-rm-jade cursor-default"
                     : isBuy

@@ -632,6 +632,30 @@ test("COMEX market-hours calendar skips maintenance/weekend closures on XAUUSD a
   const nfpEvent = eventsJan2027.find((e) => e.category === "NFP" && e.id.startsWith("cal-nfp-2027-1"));
   assert.ok(nfpEvent, "January 2027 NFP event should be present");
   assert.equal(nfpEvent.timestampUtc, "2027-01-08T13:30:00.000Z");
+
+  // Forex Spot (EURUSD) Friday 22:00 UTC -> Monday 00:00 UTC (includes Sun 23:00 UTC closed)
+  const fxStartSec = Math.floor(Date.UTC(2026, 11, 18, 0, 0, 0) / 1000); // Fri Dec 18, 2026
+  const fxBars: OhlcBar[] = [];
+  for (let h = 0; h < 140; h++) {
+    const t = fxStartSec + h * 3600;
+    const d = new Date(t * 1000);
+    const dow = d.getUTCDay();
+    const hr = d.getUTCHours();
+    if (dow === 6 || dow === 0 || (dow === 5 && hr >= 22)) continue;
+    fxBars.push({
+      time: t,
+      closeTime: (t + 3600) * 1000,
+      open: 1.08,
+      high: 1.082,
+      low: 1.078,
+      close: 1.081,
+      volume: 0,
+    });
+  }
+  const fxNowMs = fxBars[fxBars.length - 1].closeTime + 60_000;
+  const fxHygiene = runDataHygieneGate(fxBars, "1h", fxNowMs, "EURUSD");
+  assert.equal(fxHygiene.gapsDetected, 0, "Forex Spot Fri 22:00 -> Mon 00:00 weekend must NOT flag gaps on EURUSD");
+  assert.equal(fxHygiene.status, "HEALTHY");
 });
 
 test("ML guardrail mutes Pillar 3 when unvalidated and keeps top driver impacts mathematically consistent", () => {

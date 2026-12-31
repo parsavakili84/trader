@@ -112,7 +112,7 @@ export const SyncSaveButton: React.FC<SyncSaveButtonProps> = ({
       disabled={isSaving}
       title={tooltipTitle}
       aria-label={tooltipTitle}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed ${badgeColor} ${className}`}
+      className={`inline-flex items-center gap-1.5 px-2.5 min-h-[38px] sm:min-h-[34px] py-1.5 text-xs font-medium rounded-lg border transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed ${badgeColor} ${className}`}
       dir={isRtl ? "rtl" : "ltr"}
     >
       {icon}

@@ -419,6 +419,13 @@ export class ArenaService {
     }
   }
 
+  public stopBackgroundBackupLoop(): void {
+    if (this.internalTimer) {
+      clearInterval(this.internalTimer);
+      this.internalTimer = null;
+    }
+  }
+
   /**
    * Non-blocking hook called by `GET /api/health` (cronjob ping).
    * Wakes all 3 independent market profiles in parallel without blocking HTTP response.

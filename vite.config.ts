@@ -58,11 +58,43 @@ export default defineConfig({
         theme_color: "#0B0F17",
         background_color: "#0B0F17",
         display: "standalone",
+        display_override: ["standalone", "minimal-ui"],
         orientation: "any",
         start_url: "/",
         scope: "/",
         dir: "rtl",
         lang: "fa",
+        categories: ["finance", "utilities"],
+        shortcuts: [
+          {
+            name: "نمای کلی بازار",
+            short_name: "نمای کلی",
+            description: "مشاهده تصمیم یکپارچه و نمودار زنده",
+            url: "/?tab=overview",
+            icons: [{ src: "pwa-192x192.png", sizes: "192x192", type: "image/png" }],
+          },
+          {
+            name: "آرنای ربات‌ها",
+            short_name: "آرنا",
+            description: "رقابت زنده ۸ بات هوشمند بازار",
+            url: "/?tab=arena",
+            icons: [{ src: "pwa-192x192.png", sizes: "192x192", type: "image/png" }],
+          },
+          {
+            name: "ربات FVG / شکار نقدینگی",
+            short_name: "FVG",
+            description: "سیگنال‌های دقیق شکار نقدینگی و iFVG",
+            url: "/?tab=fvg",
+            icons: [{ src: "pwa-192x192.png", sizes: "192x192", type: "image/png" }],
+          },
+          {
+            name: "پژوهش و آزمایشگاه کوانت",
+            short_name: "پژوهش",
+            description: "ماتریس همبستگی، مونت‌کارلو و بررسی ریسک",
+            url: "/?tab=research",
+            icons: [{ src: "pwa-192x192.png", sizes: "192x192", type: "image/png" }],
+          },
+        ],
         icons: [
           {
             src: "pwa-192x192.png",
@@ -149,6 +181,11 @@ export default defineConfig({
               name: "icons-vendor",
               test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
               priority: 20,
+            },
+            {
+              name: "chart-ui",
+              test: /[\\/]src[\\/]components[\\/](CandlestickChart\.tsx|chart[\\/])/,
+              priority: 18,
             },
             {
               name: "quant-engine",
