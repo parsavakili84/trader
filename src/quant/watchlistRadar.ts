@@ -35,6 +35,8 @@ export interface WatchlistRadarRow {
   invalidationLevel?: number;
   target1_5R?: number;
   target2R?: number;
+  /** Trailing close-to-close returns for real multi-asset correlation-regime & risk-parity analysis */
+  recentReturns?: number[];
   error?: string;
 }
 
@@ -52,6 +54,16 @@ export function buildWatchlistRowFromSnapshot(params: {
   const refClose = bars[refIdx]?.close ?? lastClose;
   const changePct =
     refClose > 0 ? Math.round(((lastClose - refClose) / refClose) * 10000) / 100 : 0;
+
+  const recentReturns: number[] = [];
+  const startRetIdx = Math.max(1, bars.length - 60);
+  for (let i = startRetIdx; i < bars.length; i++) {
+    const prev = bars[i - 1]?.close;
+    const curr = bars[i]?.close;
+    if (Number.isFinite(prev) && prev > 0 && Number.isFinite(curr)) {
+      recentReturns.push(Math.round(((curr - prev) / prev) * 1e6) / 1e6);
+    }
+  }
 
   const confluence = computeUnifiedConfluence({
     snapshot,
@@ -89,6 +101,7 @@ export function buildWatchlistRowFromSnapshot(params: {
     invalidationLevel: verdict.numericLevels?.invalidationLevel,
     target1_5R: verdict.numericLevels?.target1_5R,
     target2R: verdict.numericLevels?.target2R,
+    recentReturns,
   };
 }
 

@@ -3492,7 +3492,15 @@ export const App: React.FC = () => {
             </div>
 
             <div dir="ltr">
-              <AdvancedResearchView snapshot={snapshot} />
+              <AdvancedResearchView
+                snapshot={snapshot}
+                lang={lang}
+                paperTrades={paperTrades}
+                initialBalance={riskSettings.accountBalanceUsd}
+                watchlistRows={watchlistRows}
+                watchlistScanning={watchlistScanning}
+                onTriggerWatchlistScan={() => void runWatchlistScan()}
+              />
             </div>
           </div>
         )}

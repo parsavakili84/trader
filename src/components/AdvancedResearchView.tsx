@@ -1,15 +1,24 @@
 import React, { useState } from "react";
 import { CheckCircle2, XCircle, AlertTriangle, Shield } from "lucide-react";
 import type { AnalysisSnapshot, MarketRegime } from "../quant/types";
+import type { PaperTrade } from "../quant/paperAndRisk";
+import type { WatchlistRadarRow } from "../quant/watchlistRadar";
 import { GlossaryTerm } from "./GlossaryTerm";
 import { AdvancedBacktestAnalyticsPanel } from "./AdvancedBacktestAnalyticsPanel";
+import { AlphaFactorZooLabPanel } from "./AlphaFactorZooLabPanel";
 import { loadPaperTrades } from "../quant/paperAndRisk";
 
 interface AdvancedResearchViewProps {
   snapshot: AnalysisSnapshot;
+  lang?: "en" | "fa";
+  paperTrades?: PaperTrade[];
+  initialBalance?: number;
+  watchlistRows?: Record<string, WatchlistRadarRow>;
+  watchlistScanning?: boolean;
+  onTriggerWatchlistScan?: () => void;
 }
 
-type ResearchSubTab = "outcomes" | "regime" | "governance" | "analytics";
+type ResearchSubTab = "outcomes" | "regime" | "governance" | "analytics" | "alpha_lab";
 
 const REGIMES: MarketRegime[] = [
   "TRENDING_BULL",
@@ -32,9 +41,18 @@ function fmtUtcShort(sec: number): string {
   return `${mm}-${dd} ${hh}:${mi}`;
 }
 
-export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snapshot }) => {
+export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({
+  snapshot,
+  lang = "en",
+  paperTrades,
+  initialBalance = 10000,
+  watchlistRows,
+  watchlistScanning = false,
+  onTriggerWatchlistScan,
+}) => {
   const [subTab, setSubTab] = useState<ResearchSubTab>("outcomes");
   const { research, regime, hygiene } = snapshot;
+  const isFa = lang === "fa";
 
   return (
     <div className="space-y-4" data-testid="advanced-research-view">
@@ -42,10 +60,26 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rm-border pb-3">
         <div className="flex flex-wrap items-center gap-1.5" role="tablist">
           {[
-            { id: "outcomes" as const, label: "Outcomes & Calibration" },
-            { id: "regime" as const, label: "Regime Matrix & Drift (PSI)" },
-            { id: "governance" as const, label: "Champion vs. Shadow & Hygiene Log" },
-            { id: "analytics" as const, label: "Equity Curve & Drawdowns" },
+            {
+              id: "outcomes" as const,
+              label: isFa ? "نتایج و کالیبراسیون" : "Outcomes & Calibration",
+            },
+            {
+              id: "regime" as const,
+              label: isFa ? "ماتریس رژیم و PSI" : "Regime Matrix & Drift (PSI)",
+            },
+            {
+              id: "governance" as const,
+              label: isFa ? "قهرمان/سایه و بهداشت داده" : "Champion vs. Shadow & Hygiene",
+            },
+            {
+              id: "analytics" as const,
+              label: isFa ? "مونت‌کارلو، DSR و Risk X-Ray" : "Monte Carlo, DSR & Risk X-Ray",
+            },
+            {
+              id: "alpha_lab" as const,
+              label: isFa ? "آزمایشگاه آلفا و ریسک‌پاریتی" : "Alpha Zoo & Risk Parity",
+            },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -713,12 +747,24 @@ export const AdvancedResearchView: React.FC<AdvancedResearchViewProps> = ({ snap
         </div>
       )}
 
-      {/* TAB 4: EQUITY CURVE & DRAWDOWNS */}
+      {/* TAB 4: MONTE CARLO, DSR & RISK X-RAY */}
       {subTab === "analytics" && (
         <AdvancedBacktestAnalyticsPanel
-          trades={loadPaperTrades()}
-          initialBalance={10000}
-          lang="en"
+          trades={paperTrades ?? loadPaperTrades()}
+          signalOutcomes={snapshot.research.outcomes}
+          initialBalance={initialBalance}
+          lang={lang}
+        />
+      )}
+
+      {/* TAB 5: ALPHA FACTOR ZOO & RISK PARITY LAB */}
+      {subTab === "alpha_lab" && (
+        <AlphaFactorZooLabPanel
+          snapshot={snapshot}
+          watchlistRows={watchlistRows}
+          watchlistScanning={watchlistScanning}
+          onTriggerWatchlistScan={onTriggerWatchlistScan}
+          lang={lang}
         />
       )}
     </div>
